@@ -16,49 +16,19 @@ Please include your tablet model (iPad or Android tablet), OS version, printer m
 
 ## Screenshots
 
-### Multi-color 3MF Prepare, Preview, and Network Print (Android tablet)
-
 Three captures of Orca Slicer Mobile 0.4.0 running on an Android tablet (`arm64-v8a`), showing desktop-style OrcaSlicer UI, multi-part/multi-color `.3mf` import (`T0`–`T3` on Snapmaker U1), native 4-color slicing with automatic Prime Tower placement, and direct network print confirmation.
 
-#### Multi-color 3MF Prepare workspace
+### Multi-color 3MF Prepare workspace
 
 ![Multi-color 4-part 3MF model prepared on Snapmaker U1 with 25-icon desktop toolbar and Filament grid](docs/images/07-android-multicolor-prepare.jpg)
 
-#### Multi-color 3D toolpath preview and Prime Tower
+### Multi-color 3D toolpath preview and Prime Tower
 
 ![4-color 3D toolpath preview across 1,250 layers with automatically placed Prime Tower](docs/images/08-android-multicolor-preview.jpg)
 
-#### Direct network Print dialog with toolhead assignment
+### Direct network Print dialog with toolhead assignment
 
 ![Start print confirmation dialog showing Octo/Klipper host and T0–T3 toolhead assignment](docs/images/09-android-network-print.jpg)
-
-### Earlier iPad Simulator captures (December 5, 2026)
-
-Six genuine captures of Orca Slicer Mobile 0.4.0 running in the **13-inch iPad Pro (M5) Simulator**, captured December 5, 2026. They demonstrate the implemented workflow, not physical printer or Apple Pencil validation. The device screen is intentionally disconnected. The system status bar follows the simulator's locale; the app interface is English.
-
-#### Prepare and transform
-
-![English Prepare workspace with model transform handles](docs/images/01-prepare.png)
-
-#### Interactive cut plane and connectors
-
-![Interactive cut plane and connector controls](docs/images/02-cut.png)
-
-#### Full 3D toolpath preview
-
-![Full model shown in the rotatable 3D toolpath preview](docs/images/03-preview.png)
-
-#### Select a layer range
-
-![Two slider handles select the visible layer range](docs/images/04-layer-range.png)
-
-#### Printer connection
-
-![English device interface with LAN connection controls](docs/images/05-device.png)
-
-#### Orca printer profiles and round beds
-
-![FLSun delta printer with its round bed in Orca Slicer Mobile](docs/images/06-delta-bed.png)
 
 ## Current capabilities
 
