@@ -211,6 +211,29 @@ static void append_project_asset(const std::string& path,const std::string& name
         throw std::runtime_error("Could not save tablet project metadata");
 }
 
+static const char* volume_type_name(ModelVolumeType type) {
+    switch (type) {
+        case ModelVolumeType::MODEL_PART: return "part";
+        case ModelVolumeType::NEGATIVE_VOLUME: return "negative";
+        case ModelVolumeType::PARAMETER_MODIFIER: return "modifier";
+        case ModelVolumeType::SUPPORT_ENFORCER: return "supportEnforcer";
+        case ModelVolumeType::SUPPORT_BLOCKER: return "supportBlocker";
+        default: return "part";
+    }
+}
+
+static int volume_extruder(const ModelObject* object, const ModelVolume* volume) {
+    if (volume) {
+        if (auto* opt = volume->config.get().option<ConfigOptionInt>("extruder"); opt && opt->value > 0)
+            return opt->value;
+    }
+    if (object) {
+        if (auto* opt = object->config.get().option<ConfigOptionInt>("extruder"); opt && opt->value > 0)
+            return opt->value;
+    }
+    return 1;
+}
+
 static json import_model(const json& request) {
     std::string source=request.at("path"), directory=request.at("directory");
     std::filesystem::create_directories(directory);
@@ -230,27 +253,110 @@ static json import_model(const json& request) {
     else if(extension==".step"||extension==".stp") {bool cancelled=false;Step reader(source);if(reader.load()!=Step::Step_Status::LOAD_SUCCESS || reader.mesh(&model,cancelled,false,.03,.5)!=Step::Step_Status::MESH_SUCCESS)throw std::runtime_error("Could not read STEP file.");model.add_default_instances();}
     else if(extension==".3mf") {En3mfType type=En3mfType::From_Other;Semver version;model=Model::read_from_archive(source,&config,&substitutions,type,LoadStrategy::AddDefaultInstances|LoadStrategy::LoadModel|LoadStrategy::LoadConfig,&plates,&resources.presets,&version);}
     else model=Model::read_from_file(source, &config, &substitutions, LoadStrategy::AddDefaultInstances | LoadStrategy::LoadModel | LoadStrategy::LoadConfig, &plates);
-    json objects=json::array(); size_t total=0;
+
+    json settings = config_values(config);
+    if (extension == ".3mf" &&
+        (!settings.contains("filament_colour") ||
+         !settings["filament_colour"].is_string() ||
+         settings["filament_colour"].get<std::string>().empty())) {
+        try {
+            ProjectZip zip(source);
+            auto projText = zip.read("Metadata/project_settings.config", 8 * 1024 * 1024, true);
+            if (!projText.empty()) {
+                auto parsed = json::parse(projText, nullptr, false);
+                if (parsed.is_object() && parsed.contains("filament_colour")) {
+                    const auto& fc = parsed["filament_colour"];
+                    if (fc.is_array()) {
+                        std::string joined;
+                        for (const auto& c : fc) {
+                            if (!c.is_string()) continue;
+                            if (!joined.empty()) joined.push_back(';');
+                            joined += c.get<std::string>();
+                        }
+                        if (!joined.empty()) settings["filament_colour"] = joined;
+                    } else if (fc.is_string() && !fc.get<std::string>().empty()) {
+                        settings["filament_colour"] = fc.get<std::string>();
+                    }
+                }
+            }
+        } catch (...) {
+            // Optional metadata extraction should never fail geometry import.
+        }
+    }
+
+    json objects=json::array(); size_t total=0; size_t outIndex=0;
     for (size_t i=0;i<model.objects.size();++i) {
         auto* object=model.objects[i];
-        auto mesh=object->mesh();
-        total+=mesh.its.indices.size();
-        if (total>600000) throw std::runtime_error("The project exceeds 600,000 triangles; simplify it before importing.");
-        auto box=mesh.bounding_box();
-        auto file=directory+"/object-"+std::to_string(i)+".stl";
-        if (!store_stl(file.c_str(), &mesh, true)) throw std::runtime_error("Could not convert model");
         json ranges=json::array();
-        for(const auto& [range,settings]:object->layer_config_ranges) if(auto* height=settings.get().option<ConfigOptionFloat>("layer_height")) ranges.push_back({range.first,range.second,height->value});
-        json volumeDetails=json::array();
-        for(const auto* v:object->volumes)volumeDetails.push_back({
-          {"type",int(v->type())},{"materialPaint",!v->mmu_segmentation_facets.empty()},
-          {"supportPaint",!v->supported_facets.empty()},{"seamPaint",!v->seam_facets.empty()},
-          {"fuzzyPaint",!v->fuzzy_skin_facets.empty()}});
-        objects.push_back({{"volumeDetails",volumeDetails},{"layerRanges",ranges},{"name",object->name},{"path",file},{"center",{box.center().x(),box.center().y(),box.min.z()}},
-            {"settings",config_values(object->config.get())},{"volumes",object->volumes.size()}});
+        for(const auto& [range,cfg]:object->layer_config_ranges)
+            if(auto* height=cfg.get().option<ConfigOptionFloat>("layer_height"))
+                ranges.push_back({range.first,range.second,height->value});
+
+        std::vector<const ModelVolume*> orderedVolumes;
+        orderedVolumes.reserve(object->volumes.size());
+        for (const auto* v : object->volumes)
+            if (v->is_model_part()) orderedVolumes.push_back(v);
+        for (const auto* v : object->volumes)
+            if (!v->is_model_part()) orderedVolumes.push_back(v);
+        if (orderedVolumes.empty()) continue;
+
+        const size_t instanceCount = std::max<size_t>(1, object->instances.size());
+        for (size_t instIdx = 0; instIdx < instanceCount; ++instIdx) {
+            const ModelInstance* inst = instIdx < object->instances.size() ? object->instances[instIdx] : nullptr;
+            std::string rootId;
+            for (const auto* v : orderedVolumes) {
+                if (rootId.empty() && !v->is_model_part()) continue;
+                TriangleMesh mesh(v->mesh());
+                mesh.transform(v->get_matrix());
+                if (inst) inst->transform_mesh(&mesh);
+                if (mesh.its.indices.empty()) continue;
+                total += mesh.its.indices.size();
+                if (total > 600000)
+                    throw std::runtime_error("The project exceeds 600,000 triangles; simplify it before importing.");
+                auto box = mesh.bounding_box();
+                const std::string itemId = "imp-" + std::to_string(outIndex);
+                auto file = directory + "/object-" + std::to_string(outIndex++) + ".stl";
+                if (!store_stl(file.c_str(), &mesh, true))
+                    throw std::runtime_error("Could not convert model");
+
+                const bool isRoot = rootId.empty();
+                if (isRoot) rootId = itemId;
+
+                std::string name = v->name;
+                if (name.empty() || (orderedVolumes.size() == 1 && !object->name.empty()))
+                    name = object->name;
+                if (name.empty()) name = v->name;
+
+                json itemSettings = isRoot ? config_values(object->config.get()) : json::object();
+                for (auto& [k, val] : config_values(v->config.get()).items()) itemSettings[k] = val;
+
+                json volumeDetails = json::array({{
+                    {"type", int(v->type())},
+                    {"materialPaint", !v->mmu_segmentation_facets.empty()},
+                    {"supportPaint", !v->supported_facets.empty()},
+                    {"seamPaint", !v->seam_facets.empty()},
+                    {"fuzzyPaint", !v->fuzzy_skin_facets.empty()}
+                }});
+
+                json entry = {
+                    {"id", itemId},
+                    {"volumeType", volume_type_name(v->type())},
+                    {"volumeDetails", volumeDetails},
+                    {"layerRanges", isRoot ? ranges : json::array()},
+                    {"name", name},
+                    {"path", file},
+                    {"center", {box.center().x(), box.center().y(), box.min.z()}},
+                    {"filament", volume_extruder(object, v)},
+                    {"settings", itemSettings},
+                    {"volumes", isRoot ? orderedVolumes.size() : size_t(1)}
+                };
+                if (!isRoot) entry["parentId"] = rootId;
+                objects.push_back(std::move(entry));
+            }
+        }
     }
-    return {{"objects",objects},{"settings",config_values(config)},
-      {"notice","Desktop 3MF imported as geometry and settings. Painting, modifiers, and embedded project files are not yet imported; the original file is unchanged."}};
+    return {{"objects",objects},{"settings",settings},
+      {"notice","Desktop 3MF imported as geometry, multi-part volumes, and settings. Per-face painting is not yet imported; the original file is unchanged."}};
 }
 static json write_project(const json& request) {
     Model model;

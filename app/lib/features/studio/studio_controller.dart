@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../domain/mesh.dart';
+import '../../domain/model_file_format.dart';
 import '../../domain/plate_layout.dart';
 import '../../domain/cut_plane.dart';
 import '../../domain/scene.dart';
@@ -30,7 +31,8 @@ class StudioController extends ChangeNotifier {
     this.setupStore,
     this.connectionStore,
     this.hostClient = const PrintHostClient(),
-  });
+    WorkspaceEngine? workspaceEngine,
+  }) : _native = workspaceEngine ?? const WorkspaceEngine();
   final PrintHostClient hostClient;
   List<SceneObject> objects = [];
   List<String> plates = ['Plate 1'];
@@ -966,7 +968,7 @@ class StudioController extends ChangeNotifier {
   final cloud = CloudController();
   String? printPackage;
   final _slicer = SlicerEngine();
-  final _native = WorkspaceEngine();
+  final WorkspaceEngine _native;
   final List<_Snapshot> _undo = [], _redo = [];
   SceneObject? get selection => _selectedIds.length == 1
       ? objects.where((o) => o.id == selectedId).firstOrNull
@@ -3315,7 +3317,9 @@ class StudioController extends ChangeNotifier {
       acceptedTypeGroups: [
         XTypeGroup(
           label: '3D models and projects',
-          extensions: const ['stl', '3mf', 'step', 'stp', 'obj', 'amf', 'svg'],
+          extensions: isAndroid
+              ? null
+              : const ['stl', '3mf', 'step', 'stp', 'obj', 'amf', 'svg'],
           mimeTypes: isAndroid ? const ['*/*'] : null,
           uniformTypeIdentifiers: const ['public.data'],
         ),
@@ -3323,6 +3327,138 @@ class StudioController extends ChangeNotifier {
     );
     if (files.isEmpty) return;
     await importFiles(files);
+  }
+
+  void _applyImportedFilaments(
+    int requiredSlots, {
+    required List<String> importedColors,
+    required bool applyExistingColors,
+  }) {
+    if (!supportsMultiColor || baseProfile.isEmpty) return;
+    final names = [...filamentNames];
+    if (names.isEmpty) return;
+    final maxAllowed = isFixedMultiExtruder
+        ? math.max(1, printer.extruders)
+        : 16;
+    final targetCount = requiredSlots
+        .clamp(names.length, maxAllowed)
+        .clamp(1, maxAllowed);
+    final needsExpand = targetCount > names.length;
+    final canColorExisting = applyExistingColors && importedColors.isNotEmpty;
+    if (!needsExpand && !canColorExisting) return;
+
+    final next = Map<String, dynamic>.from(baseProfile);
+    final oldCount = names.length;
+    if (needsExpand) {
+      while (names.length < targetCount) {
+        names.add(names.first);
+      }
+      for (final key in next.keys.toList()) {
+        if (key == 'filament_settings_id' ||
+            key == 'filament_colour' ||
+            key == 'filament_map' ||
+            key == 'flush_volumes_matrix' ||
+            key == 'flush_volumes_vector' ||
+            key == 'nozzle_diameter' ||
+            key == 'extruder_colour' ||
+            key == 'extruder_offset' ||
+            key == 'printable_area' ||
+            key == 'extruder_printable_area') {
+          continue;
+        }
+        final val = next[key];
+        if (val is List &&
+            val.length == oldCount &&
+            (filamentKeys.contains(key) || key.startsWith('filament_'))) {
+          final seed = val.isNotEmpty ? val.first : '0';
+          next[key] = [
+            ...val,
+            for (var i = oldCount; i < targetCount; i++) seed,
+          ];
+        }
+      }
+    }
+
+    final existingColors = [...filamentColorHexes];
+    final colors = List<String>.generate(targetCount, (i) {
+      if ((canColorExisting || i >= oldCount) && i < importedColors.length) {
+        return importedColors[i];
+      }
+      if (i < existingColors.length) return existingColors[i];
+      return FilamentPalette.defaultHexForSlot(i);
+    });
+
+    final maxExt = math.max(1, printer.extruders);
+    final existingMap = [...filamentExtruderMap];
+    final mapInts = List<int>.generate(targetCount, (i) {
+      if (i < existingMap.length) return existingMap[i].clamp(1, maxExt);
+      return maxExt > 1 ? (i % maxExt) + 1 : 1;
+    });
+
+    final matrix = FlushVolumeCalculator.computeMatrix(
+      colors: [for (final hex in colors) FilamentPalette.parseHex(hex)],
+      extruderMap: mapInts,
+    );
+    next['filament_settings_id'] = names;
+    next['filament_colour'] = colors;
+    next['filament_map'] = [for (final e in mapInts) '$e'];
+    next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
+    next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+      matrix,
+      targetCount,
+    );
+    if (printer.extruders > 1) {
+      next['extruder_colour'] = List<String>.generate(
+        printer.extruders,
+        (extIdx) => extIdx < colors.length
+            ? colors[extIdx]
+            : FilamentPalette.defaultHexForSlot(extIdx),
+      );
+    }
+    baseProfile = next;
+    _filamentColorVersion++;
+  }
+
+  List<SceneObject> _normalizeImportedPlacement(
+    List<SceneObject> imported, {
+    required bool preserveInBoundsPosition,
+  }) {
+    if (imported.isEmpty) return imported;
+    var minX = double.infinity, minY = double.infinity, minZ = double.infinity;
+    var maxX = double.negativeInfinity,
+        maxY = double.negativeInfinity,
+        maxZ = double.negativeInfinity;
+    for (final o in imported) {
+      final b = o.bounds;
+      minX = math.min(minX, b[0]);
+      minY = math.min(minY, b[1]);
+      minZ = math.min(minZ, b[2]);
+      maxX = math.max(maxX, b[3]);
+      maxY = math.max(maxY, b[4]);
+      maxZ = math.max(maxZ, b[5]);
+    }
+    final dz = minZ.abs() > 0.01 ? -minZ : 0.0;
+    final area = usableArea;
+    final outOfBed =
+        !preserveInBoundsPosition ||
+        !printer.containsRect([minX, minY, maxX, maxY]) ||
+        minX < area[0] - 0.01 ||
+        minY < area[1] - 0.01 ||
+        maxX > area[2] + 0.01 ||
+        maxY > area[3] + 0.01;
+    final dx = outOfBed ? printer.bed / 2 - (minX + maxX) / 2 : 0.0;
+    final dy = outOfBed ? printer.depth / 2 - (minY + maxY) / 2 : 0.0;
+    if (dx == 0.0 && dy == 0.0 && dz == 0.0) return imported;
+    return [
+      for (final o in imported)
+        o.copyWith(
+          position: [
+            o.position[0] + dx,
+            o.position[1] + dy,
+            o.position[2] + dz,
+          ],
+        ),
+    ];
   }
 
   Future<void> importFiles(List<XFile> files) async {
@@ -3333,164 +3469,265 @@ class StudioController extends ChangeNotifier {
         if (await file.length() > 100 * 1024 * 1024) {
           throw const FormatException('Files must not exceed 100 MB.');
         }
-        if (file.name.toLowerCase().endsWith('.stl')) {
-          final mesh = await compute(_parseStl, (
-            await file.readAsBytes(),
-            file.name,
-          ));
+        final bytes = await file.readAsBytes();
+        if (bytes.length > 100 * 1024 * 1024) {
+          throw const FormatException('Files must not exceed 100 MB.');
+        }
+        final detected = ModelFileFormat.detect(
+          bytes: bytes,
+          name: file.name,
+          path: file.path,
+          mimeType: file.mimeType,
+        );
+        if (detected == null) {
+          throw const FormatException(
+            'Unsupported file format. Supported formats: 3MF, STL, STEP, OBJ, AMF, SVG.',
+          );
+        }
+        if (detected.isStl) {
+          final mesh = await compute(_parseStl, (bytes, detected.displayName));
           addMesh(mesh);
         } else {
-          final source = File('${temp.path}/${_id()}-${file.name}');
-          await source.writeAsBytes(await file.readAsBytes());
-          final result = await _native.call({
-            'operation': 'import',
-            'path': source.path,
-            'directory': '${temp.path}/${_id()}',
-          });
-          final loaded = <SceneObject>[];
-          final tablet = result['tablet'] as Map<String, dynamic>?;
-          final names = tablet == null
-              ? plates
-              : List<String>.from(tablet['plates'] as List);
-          if (names.isEmpty || names.length > 100) {
-            throw const FormatException('Invalid build plates.');
-          }
-          final importedIds = {
-            for (final raw in result['objects'] as List)
-              if (raw['id'] is String) raw['id'] as String: _id(),
-          };
-          for (final raw in result['objects'] as List) {
-            if (raw['parentId'] != null &&
-                !importedIds.containsKey(raw['parentId'])) {
+          final source = File(
+            '${temp.path}/${_id()}-import.${detected.extension}',
+          );
+          final extractDir = Directory('${temp.path}/${_id()}');
+          try {
+            await source.writeAsBytes(bytes);
+            final result = await _native.call({
+              'operation': 'import',
+              'path': source.path,
+              'directory': extractDir.path,
+            });
+            final rawObjects = result['objects'] as List;
+            if (rawObjects.isEmpty) {
               throw const FormatException(
-                'The parent object of a volume is missing.',
+                'The selected file contains no printable geometry.',
               );
             }
-            final f = File(raw['path'] as String);
-            final mesh = await compute(_parseStl, (
-              await f.readAsBytes(),
-              raw['name'] as String,
-            ));
-            List<double> vector(String key, List<double> fallback) {
-              final v = raw[key] == null
-                  ? fallback
-                  : (raw[key] as List)
-                        .map((v) => (v as num).toDouble())
-                        .toList();
-              if (v.length != 3 || v.any((v) => !v.isFinite)) {
-                throw const FormatException('Invalid object coordinates.');
+            var loaded = <SceneObject>[];
+            final tablet = result['tablet'] as Map<String, dynamic>?;
+            final names = tablet == null
+                ? plates
+                : List<String>.from(tablet['plates'] as List);
+            if (names.isEmpty || names.length > 100) {
+              throw const FormatException('Invalid build plates.');
+            }
+            final importedIds = {
+              for (final raw in rawObjects)
+                if (raw['id'] is String) raw['id'] as String: _id(),
+            };
+            var hasUnimportedDesktopFeatures = false;
+            var maxImportedFilament = 1;
+            for (var i = 0; i < rawObjects.length; i++) {
+              final raw = rawObjects[i] as Map;
+              if (raw['parentId'] != null &&
+                  !importedIds.containsKey(raw['parentId'])) {
+                throw const FormatException(
+                  'The parent object of a volume is missing.',
+                );
               }
-              return v;
-            }
-
-            final index = tablet == null ? activePlate : raw['plate'] as int;
-            if (index < 0 || index >= names.length) {
-              throw const FormatException('Invalid object plate.');
-            }
-            final position = tablet != null
-                ? vector('position', [0, 0, 0])
-                : file.name.toLowerCase().endsWith('.3mf')
-                ? vector('center', [printer.bed / 2, printer.depth / 2, 0])
-                : [printer.bed / 2, printer.depth / 2, 0.0];
-            loaded.add(
-              SceneObject(
-                id: importedIds[raw['id']] ?? _id(),
-                parentId: raw['parentId'] == null
-                    ? null
-                    : importedIds[raw['parentId']],
-                volumeType: raw['volumeType'] as String? ?? 'part',
-                paint: SceneObject.readPaint(raw['paint'], mesh.triangleCount),
-                name: mesh.name,
-                mesh: mesh,
-                plate: index,
-                position: position,
-                rotation: vector('rotation', [0, 0, 0]),
-                scale: vector('scale', [1, 1, 1]),
-                printable: raw['printable'] as bool? ?? true,
-                filament: raw['filament'] as int? ?? 1,
-                layerRanges: (raw['layerRanges'] as List? ?? [])
-                    .map(
-                      (r) => (r as List)
+              final rawName = (raw['name'] as String? ?? '').trim();
+              final objectName = rawName.isNotEmpty
+                  ? rawName
+                  : rawObjects.length == 1
+                  ? detected.baseName
+                  : '${detected.baseName} ${i + 1}';
+              final f = File(raw['path'] as String);
+              final mesh = await compute(_parseStl, (
+                await f.readAsBytes(),
+                objectName,
+              ));
+              List<double> vector(String key, List<double> fallback) {
+                final v = raw[key] == null
+                    ? fallback
+                    : (raw[key] as List)
                           .map((v) => (v as num).toDouble())
-                          .toList(),
-                    )
-                    .toList(),
-                layerProfile: (raw['layerProfile'] as List? ?? [])
-                    .map((v) => (v as num).toDouble())
-                    .toList(),
-                overrides: Map<String, String>.from(
-                  raw['settings'] as Map? ?? {},
+                          .toList();
+                if (v.length != 3 || v.any((v) => !v.isFinite)) {
+                  throw const FormatException('Invalid object coordinates.');
+                }
+                return v;
+              }
+
+              final index = tablet == null ? activePlate : raw['plate'] as int;
+              if (index < 0 || index >= names.length) {
+                throw const FormatException('Invalid object plate.');
+              }
+              final position = tablet != null
+                  ? vector('position', [0, 0, 0])
+                  : vector('center', [printer.bed / 2, printer.depth / 2, 0]);
+              final rawOverrides = Map<String, String>.from(
+                raw['settings'] as Map? ?? {},
+              );
+              var objectFilament = raw['filament'] as int? ?? 1;
+              if (tablet == null) {
+                final extStr = rawOverrides.remove('extruder');
+                final parsedExt = extStr == null ? null : int.tryParse(extStr);
+                if (raw['filament'] == null &&
+                    parsedExt != null &&
+                    parsedExt >= 1) {
+                  objectFilament = parsedExt;
+                }
+                if (objectFilament > maxImportedFilament) {
+                  maxImportedFilament = objectFilament;
+                }
+                final details = raw['volumeDetails'] as List? ?? const [];
+                for (final d in details) {
+                  if (d is Map &&
+                      (d['materialPaint'] == true ||
+                          d['supportPaint'] == true ||
+                          d['seamPaint'] == true ||
+                          d['fuzzyPaint'] == true)) {
+                    hasUnimportedDesktopFeatures = true;
+                  }
+                }
+              }
+              loaded.add(
+                SceneObject(
+                  id: importedIds[raw['id']] ?? _id(),
+                  parentId: raw['parentId'] == null
+                      ? null
+                      : importedIds[raw['parentId']],
+                  volumeType: raw['volumeType'] as String? ?? 'part',
+                  paint: SceneObject.readPaint(
+                    raw['paint'],
+                    mesh.triangleCount,
+                  ),
+                  name: mesh.name,
+                  mesh: mesh,
+                  plate: index,
+                  position: position,
+                  rotation: vector('rotation', [0, 0, 0]),
+                  scale: vector('scale', [1, 1, 1]),
+                  printable: raw['printable'] as bool? ?? true,
+                  filament: objectFilament,
+                  layerRanges: (raw['layerRanges'] as List? ?? [])
+                      .map(
+                        (r) => (r as List)
+                            .map((v) => (v as num).toDouble())
+                            .toList(),
+                      )
+                      .toList(),
+                  layerProfile: (raw['layerProfile'] as List? ?? [])
+                      .map((v) => (v as num).toDouble())
+                      .toList(),
+                  overrides: rawOverrides,
                 ),
-              ),
-            );
-          }
-          if (loaded.fold(0, (n, o) => n + o.mesh.triangleCount) > 600000) {
-            throw const FormatException(
-              'The project exceeds 600,000 triangles.',
-            );
-          }
-          for (final object in loaded) {
-            if (![
-                  'part',
-                  'negative',
-                  'modifier',
-                  'supportEnforcer',
-                  'supportBlocker',
-                ].contains(object.volumeType) ||
-                (object.parentId == null && object.volumeType != 'part') ||
-                (object.parentId != null &&
-                    !loaded.any(
-                      (p) =>
-                          p.id == object.parentId &&
-                          p.parentId == null &&
-                          p.plate == object.plate,
-                    ))) {
-              throw const FormatException('Invalid volume assignment.');
-            }
-          }
-          _checkpoint();
-          if (tablet != null) {
-            final profile = PrinterProfile.values
-                .where((p) => p.id == tablet['printer'])
-                .firstOrNull;
-            if (profile == null) {
-              throw const FormatException(
-                'Unknown printer preset in the project.',
               );
             }
-            printer = profile;
-            plates = names;
-            final locks = tablet['lockedPlates'];
-            lockedPlates = (locks is List ? locks : const [])
-                .whereType<int>()
-                .where((i) => i >= 0 && i < names.length)
-                .toSet();
-            activePlate = (tablet['activePlate'] as int).clamp(
-              0,
-              plates.length - 1,
-            );
-            objects = loaded;
-            projectName = tablet['name'] as String;
-            baseProfile = Map<String, dynamic>.from(tablet['profile'] as Map);
-            overrides = Map<String, String>.from(tablet['settings'] as Map);
-            processName = baseProfile['print_settings_id'] as String;
-            filamentName =
-                (baseProfile['filament_settings_id'] as List).first as String;
-            await _refreshSchema();
-          } else {
-            objects = [...objects, ...loaded];
+            if (loaded.fold(0, (n, o) => n + o.mesh.triangleCount) > 600000) {
+              throw const FormatException(
+                'The project exceeds 600,000 triangles.',
+              );
+            }
+            for (final object in loaded) {
+              if (![
+                    'part',
+                    'negative',
+                    'modifier',
+                    'supportEnforcer',
+                    'supportBlocker',
+                  ].contains(object.volumeType) ||
+                  (object.parentId == null && object.volumeType != 'part') ||
+                  (object.parentId != null &&
+                      !loaded.any(
+                        (p) =>
+                            p.id == object.parentId &&
+                            p.parentId == null &&
+                            p.plate == object.plate,
+                      ))) {
+                throw const FormatException('Invalid volume assignment.');
+              }
+            }
+            _checkpoint();
+            if (tablet != null) {
+              final profile = PrinterProfile.values
+                  .where((p) => p.id == tablet['printer'])
+                  .firstOrNull;
+              if (profile == null) {
+                throw const FormatException(
+                  'Unknown printer preset in the project.',
+                );
+              }
+              printer = profile;
+              plates = names;
+              final locks = tablet['lockedPlates'];
+              lockedPlates = (locks is List ? locks : const [])
+                  .whereType<int>()
+                  .where((i) => i >= 0 && i < names.length)
+                  .toSet();
+              activePlate = (tablet['activePlate'] as int).clamp(
+                0,
+                plates.length - 1,
+              );
+              objects = loaded;
+              projectName = tablet['name'] as String;
+              baseProfile = Map<String, dynamic>.from(tablet['profile'] as Map);
+              overrides = Map<String, String>.from(tablet['settings'] as Map);
+              processName = baseProfile['print_settings_id'] as String;
+              filamentName =
+                  (baseProfile['filament_settings_id'] as List).first as String;
+              _filamentColorVersion++;
+              await _refreshSchema();
+            } else {
+              if (detected.is3mf) {
+                final hadObjects = objects.isNotEmpty;
+                final importedColors = ModelFileFormat.parseFilamentColors(
+                  (result['settings'] as Map?)?['filament_colour'] as String?,
+                );
+                _applyImportedFilaments(
+                  maxImportedFilament,
+                  importedColors: importedColors,
+                  applyExistingColors: !hadObjects,
+                );
+                final maxSlot = math.max(1, filamentNames.length);
+                loaded = [
+                  for (final o in loaded)
+                    o.copyWith(
+                      filament: supportsMultiColor
+                          ? o.filament.clamp(1, maxSlot)
+                          : 1,
+                    ),
+                ];
+                loaded = _normalizeImportedPlacement(
+                  loaded,
+                  preserveInBoundsPosition: true,
+                );
+              } else {
+                loaded = _normalizeImportedPlacement(
+                  loaded,
+                  preserveInBoundsPosition: false,
+                );
+              }
+              objects = [...objects, ...loaded];
+            }
+            selectedId =
+                loaded.where((o) => o.plate == activePlate).firstOrNull?.id ??
+                plateObjects.firstOrNull?.id;
+            _changed();
+            status = tablet != null
+                ? 'Project opened'
+                : detected.is3mf
+                ? (loaded.length == 1
+                      ? '3MF imported'
+                      : '3MF imported (${loaded.length} objects)')
+                : 'Geometry imported';
+            if (tablet == null &&
+                detected.is3mf &&
+                hasUnimportedDesktopFeatures) {
+              error = result['notice'] as String?;
+            }
+          } finally {
+            if (await source.exists()) {
+              await source.delete().catchError((_) => source);
+            }
+            if (await extractDir.exists()) {
+              await extractDir
+                  .delete(recursive: true)
+                  .catchError((_) => extractDir);
+            }
           }
-          selectedId = plateObjects.firstOrNull?.id;
-          _changed();
-          status = tablet != null ? 'Project opened' : 'Geometry imported';
-          if (tablet == null && file.name.toLowerCase().endsWith('.3mf')) {
-            error = result['notice'] as String?;
-          }
-          await Directory(
-            result['objects'].isEmpty
-                ? '${temp.path}/none'
-                : File(result['objects'][0]['path'] as String).parent.path,
-          ).delete(recursive: true).catchError((_) => Directory(temp.path));
         }
       }
     });
@@ -3678,7 +3915,7 @@ class StudioController extends ChangeNotifier {
       acceptedTypeGroups: [
         XTypeGroup(
           label: 'G-Code',
-          extensions: const ['gcode'],
+          extensions: isAndroid ? null : const ['gcode'],
           mimeTypes: isAndroid ? const ['*/*'] : null,
           uniformTypeIdentifiers: const ['public.data'],
         ),

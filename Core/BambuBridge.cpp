@@ -7,6 +7,9 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include <nlohmann/json.hpp>
 #include <tbb/global_control.h>
 #include <tbb/task_arena.h>
@@ -37,6 +40,101 @@ void bs_job_cancel(BSJob* j) { if (j) { j->cancelled = true; j->print.cancel(); 
 const char* bs_job_result(const BSJob* j) { return j ? j->result.c_str() : ""; }
 const char* bs_job_error(const BSJob* j) { return j ? j->error.c_str() : "Could not allocate slicing job"; }
 void bs_job_destroy(BSJob* j) { delete j; }
+
+// Places the prime tower safely inside the printable area and clear of models
+// when the user has not pinned wipe_tower_x / wipe_tower_y explicitly.
+static void bs_auto_place_prime_tower(const Model& model, DynamicPrintConfig& config, double layer_height) {
+    if (!config.opt_bool("enable_prime_tower")) return;
+    const auto* area = config.option<ConfigOptionPoints>("printable_area");
+    if (!area || area->values.size() < 3) return;
+
+    std::vector<unsigned int> slots;
+    double max_height = 0.0;
+    Polygons obstacles;
+    for (const auto* object : model.objects) {
+        const auto mesh = object->mesh();
+        if (mesh.empty()) continue;
+        const auto box = mesh.bounding_box();
+        max_height = std::max(max_height, box.max.z());
+        Points pts;
+        pts.reserve(mesh.its.vertices.size());
+        for (const auto& v : mesh.its.vertices)
+            pts.emplace_back(scaled<coord_t>(v.x()), scaled<coord_t>(v.y()));
+        if (pts.size() >= 3) {
+            auto hull = Geometry::convex_hull(std::move(pts));
+            for (auto& expanded : offset(hull, float(scaled<double>(5.0))))
+                obstacles.push_back(std::move(expanded));
+        }
+        const int obj_ext = object->config.has("extruder") ? object->config.opt_int("extruder") : 1;
+        for (const auto* vol : object->volumes) {
+            if (!vol->is_model_part()) continue;
+            int ext = vol->config.has("extruder") ? vol->config.opt_int("extruder") : obj_ext;
+            if (ext <= 0) ext = obj_ext > 0 ? obj_ext : 1;
+            const unsigned int slot = static_cast<unsigned int>(std::max(0, ext - 1));
+            if (std::find(slots.begin(), slots.end(), slot) == slots.end())
+                slots.push_back(slot);
+        }
+    }
+    if (slots.size() < 2 || max_height <= 0.0) return;
+    std::sort(slots.begin(), slots.end());
+
+    const auto tower_type = resolve_wipe_tower_type(config);
+    const auto fp = estimate_wipe_tower_footprint(config, tower_type, slots, layer_height, max_height);
+    if (fp.width <= 0.0 || fp.depth <= 0.0) return;
+
+    Polygon outline = estimate_wipe_tower_first_layer_outline(config, tower_type, fp.width, fp.depth, fp.height);
+    if (outline.empty()) {
+        outline = Polygon({
+            Point(0, 0),
+            Point(scaled<coord_t>(fp.width), 0),
+            Point(scaled<coord_t>(fp.width), scaled<coord_t>(fp.depth)),
+            Point(0, scaled<coord_t>(fp.depth)),
+        });
+    }
+    if (const auto* rot = config.option<ConfigOptionFloat>("wipe_tower_rotation_angle"); rot && rot->value != 0.0)
+        outline.rotate(Geometry::deg2rad(rot->value));
+
+    const double brim = std::max(0.0, fp.brim_width);
+    Polygon footprint = outline;
+    if (brim > 0.0) {
+        auto grown = offset(outline, float(scaled<double>(brim + 1.0)));
+        if (!grown.empty()) footprint = grown.front();
+    }
+    const BoundingBox fbox = get_extents(footprint);
+
+    double bed_min_x = 1e9, bed_min_y = 1e9, bed_max_x = -1e9, bed_max_y = -1e9;
+    for (const auto& p : area->values) {
+        bed_min_x = std::min(bed_min_x, p.x());
+        bed_min_y = std::min(bed_min_y, p.y());
+        bed_max_x = std::max(bed_max_x, p.x());
+        bed_max_y = std::max(bed_max_y, p.y());
+    }
+    if (const auto* excl = config.option<ConfigOptionPoints>("bed_exclude_area"); excl && excl->values.size() >= 3) {
+        Points epts;
+        for (const auto& p : excl->values)
+            epts.emplace_back(scaled<coord_t>(p.x()), scaled<coord_t>(p.y()));
+        obstacles.push_back(Geometry::convex_hull(std::move(epts)));
+    }
+
+    constexpr double pad = 4.0;
+    double x_lo = bed_min_x + pad - unscaled<double>(fbox.min.x());
+    double x_hi = bed_max_x - pad - unscaled<double>(fbox.max.x());
+    double y_lo = bed_min_y + pad - unscaled<double>(fbox.min.y());
+    double y_hi = bed_max_y - pad - unscaled<double>(fbox.max.y());
+    if (x_lo > x_hi) { const double mid = (bed_min_x + bed_max_x) * 0.5 - unscaled<double>(fbox.center().x()); x_lo = x_hi = mid; }
+    if (y_lo > y_hi) { const double mid = (bed_min_y + bed_max_y) * 0.5 - unscaled<double>(fbox.center().y()); y_lo = y_hi = mid; }
+
+    const BoundingBox anchor_bounds(
+        Point(scaled<coord_t>(x_lo), scaled<coord_t>(y_lo)),
+        Point(scaled<coord_t>(x_hi), scaled<coord_t>(y_hi))
+    );
+    const Point target(scaled<coord_t>(x_lo), scaled<coord_t>(y_hi));
+    auto placed = nearest_clear_wipe_tower_anchor(anchor_bounds, footprint, obstacles, target);
+    const double final_x = placed ? unscaled<double>(placed->x()) : x_lo;
+    const double final_y = placed ? unscaled<double>(placed->y()) : y_hi;
+    config.set_key_value("wipe_tower_x", new ConfigOptionFloats({final_x}));
+    config.set_key_value("wipe_tower_y", new ConfigOptionFloats({final_y}));
+}
 
 int bs_job_run(BSJob* job, const float* triangles, size_t triangle_count,
                const char* profile_path, const char* options_json, const char* output_path) {
@@ -114,6 +212,9 @@ int bs_job_run(BSJob* job, const float* triangles, size_t triangle_count,
                 throw std::runtime_error("Invalid printer origin");
             for (auto* object : model.objects) object->translate(Vec3d(origin[0],origin[1],0));
         }
+        const bool user_pinned_tower = options.contains("overrides") &&
+            (options["overrides"].contains("wipe_tower_x") || options["overrides"].contains("wipe_tower_y"));
+        if (!user_pinned_tower) bs_auto_place_prime_tower(model, config, layer);
         // Same vendor detection as the upstream Orca command-line slicer.
         job->print.is_BBL_printer() = config.opt_string("printer_model").compare(0,9,"Bambu Lab") == 0;
         if (job->print.is_BBL_printer()) {
