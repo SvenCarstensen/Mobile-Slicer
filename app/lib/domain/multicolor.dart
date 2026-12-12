@@ -286,3 +286,159 @@ class AmsTrayMatcher {
     return result;
   }
 }
+
+/// Experimental per-extruder mixed nozzle diameter helpers for multi-extruder /
+/// multi-toolhead printers (OrcaSlicer 2.5.3).
+///
+/// OrcaSlicer validates extrusion widths against both `min_nozzle_diameter` and
+/// `max_nozzle_diameter` and enforces `layer_height <= min_nozzle_diameter` and
+/// `initial_layer_print_height <= min_nozzle_diameter`. Converting fixed-mm
+/// line widths into nozzle-relative percentages (`%`) lets each extruder print
+/// at its own physical nozzle width within a single project.
+class MixedNozzleHelper {
+  static const List<double> standardDiameters = [
+    0.2,
+    0.25,
+    0.4,
+    0.6,
+    0.8,
+    1.0,
+  ];
+
+  static const List<String> lineWidthKeys = [
+    'line_width',
+    'initial_layer_line_width',
+    'outer_wall_line_width',
+    'inner_wall_line_width',
+    'sparse_infill_line_width',
+    'internal_solid_infill_line_width',
+    'top_surface_line_width',
+    'support_line_width',
+  ];
+
+  static bool hasMixedSizes(List<double> diameters) {
+    if (diameters.length < 2) return false;
+    final first = diameters.first;
+    return diameters.any((d) => (d - first).abs() > 0.001);
+  }
+
+  static double minDiameter(List<double> diameters, {double fallback = 0.4}) =>
+      diameters.isEmpty ? fallback : diameters.reduce(math.min);
+
+  static double maxDiameter(List<double> diameters, {double fallback = 0.4}) =>
+      diameters.isEmpty ? fallback : diameters.reduce(math.max);
+
+  static double minLayerHeightFor(double nozzle) =>
+      (((nozzle * 0.20) * 100).round() / 100.0).clamp(0.04, 0.32);
+
+  static double maxLayerHeightFor(double nozzle) =>
+      (((nozzle * 0.75) * 100).round() / 100.0).clamp(0.08, 0.80);
+
+  /// Conservative shared maximum layer height (`<= 0.75 * minNozzle`, rounded
+  /// down to 0.02 mm steps) compatible with OrcaSlicer's smallest-nozzle check.
+  static double recommendedMaxLayerHeight(double minNozzle) {
+    final stepped = ((minNozzle * 0.75) * 50.0).floor() / 50.0;
+    return math.max(0.04, stepped);
+  }
+
+  static String formatDiameter(double diameter) {
+    final fixed = diameter.toStringAsFixed(2);
+    if (fixed.endsWith('0')) {
+      return diameter.toStringAsFixed(1);
+    }
+    return fixed;
+  }
+
+  static String summaryLabel(List<double> diameters) {
+    if (diameters.isEmpty) return '0.4 mm';
+    if (!hasMixedSizes(diameters)) {
+      return '${formatDiameter(diameters.first)} mm';
+    }
+    final unique = <double>[];
+    for (final d in diameters) {
+      if (!unique.any((u) => (u - d).abs() <= 0.001)) {
+        unique.add(d);
+      }
+    }
+    unique.sort();
+    return '${unique.map(formatDiameter).join(' / ')} mm (Experimental)';
+  }
+
+  static String perToolheadSummary(
+    List<double> diameters, {
+    required bool isBambu,
+  }) => [
+    for (var i = 0; i < diameters.length; i++)
+      '${FilamentPalette.toolheadLabel(i + 1, diameters.length, isBambu: isBambu, compact: true)} ${formatDiameter(diameters[i])} mm',
+  ].join(' · ');
+
+  static String? _rawSetting(
+    String key,
+    Map<String, String> overrides,
+    Map<String, dynamic> baseProfile,
+    Map<String, String> schemaValues,
+  ) {
+    if (overrides.containsKey(key)) return overrides[key];
+    final fromSchema = schemaValues[key];
+    if (fromSchema != null && fromSchema.trim().isNotEmpty) return fromSchema;
+    final fromBase = baseProfile[key];
+    if (fromBase is List && fromBase.isNotEmpty) return '${fromBase.first}';
+    if (fromBase != null) return '$fromBase';
+    return null;
+  }
+
+  /// Returns an updated override map with nozzle-agnostic percentage line widths
+  /// and safe shared layer heights whenever [diameters] contains mixed sizes.
+  static Map<String, String> buildNozzleAgnosticOverrides({
+    required Map<String, String> existingOverrides,
+    required Map<String, dynamic> baseProfile,
+    required Map<String, String> schemaValues,
+    required double referenceNozzle,
+    required List<double> diameters,
+  }) {
+    final result = <String, String>{...existingOverrides};
+    if (!hasMixedSizes(diameters)) return result;
+
+    final ref = referenceNozzle > 0.05 ? referenceNozzle : 0.4;
+    for (final key in lineWidthKeys) {
+      final raw = _rawSetting(key, existingOverrides, baseProfile, schemaValues)
+          ?.trim();
+      if (raw == null || raw.isEmpty || raw == '0' || raw.endsWith('%')) {
+        continue;
+      }
+      final mm = double.tryParse(raw);
+      if (mm != null && mm > 0) {
+        final pct = ((mm / ref) * 100.0).round().clamp(100, 125);
+        result[key] = '$pct%';
+      }
+    }
+
+    final rawBridge = _rawSetting(
+      'bridge_line_width',
+      existingOverrides,
+      baseProfile,
+      schemaValues,
+    )?.trim();
+    if (rawBridge != null &&
+        rawBridge.isNotEmpty &&
+        rawBridge != '0' &&
+        !rawBridge.endsWith('%')) {
+      final mm = double.tryParse(rawBridge);
+      if (mm != null && mm > 0) {
+        result['bridge_line_width'] = '100%';
+      }
+    }
+
+    final maxSafeLayer = recommendedMaxLayerHeight(minDiameter(diameters));
+    for (final key in const ['layer_height', 'initial_layer_print_height']) {
+      final raw = _rawSetting(key, existingOverrides, baseProfile, schemaValues)
+          ?.trim();
+      final val = raw == null ? null : double.tryParse(raw);
+      if (val != null && val > maxSafeLayer + 0.001) {
+        result[key] = maxSafeLayer.toStringAsFixed(2);
+      }
+    }
+
+    return result;
+  }
+}

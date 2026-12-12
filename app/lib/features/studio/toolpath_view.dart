@@ -97,6 +97,34 @@ class _ToolpathViewState extends State<ToolpathView> {
     final firstLayer = c.previewFirstLayer.clamp(0, layer);
     return Column(
       children: [
+        if (c.hasMixedNozzleSizes)
+          Container(
+            key: const Key('preview-mixed-nozzles-warning'),
+            width: double.infinity,
+            color: const Color(0xff4a2511),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.warning_amber_rounded,
+                  size: 18,
+                  color: Color(0xffffb74d),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'EXPERIMENTAL: Mixed nozzle sizes (${c.perToolheadNozzleSummary}). '
+                    'Inspect every layer, wall overlap, and the Prime Tower carefully before printing.',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xffffe0b2),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.all(12),
           child: Wrap(
@@ -171,7 +199,7 @@ class _ToolpathViewState extends State<ToolpathView> {
                         const SizedBox(width: 5),
                         Text(
                           c.isMultiExtruder
-                              ? 'T$ext · ${ext < c.filamentNames.length ? c.filamentNames[ext] : 'Filament ${ext + 1}'}'
+                              ? 'T$ext${c.hasMixedNozzleSizes && ext >= 0 && ext < c.nozzleDiameters.length ? ' (${MixedNozzleHelper.formatDiameter(c.nozzleDiameters[ext])} mm)' : ''} · ${ext < c.filamentNames.length ? c.filamentNames[ext] : 'Filament ${ext + 1}'}'
                               : 'F${ext + 1} · ${ext < c.filamentNames.length ? c.filamentNames[ext] : 'Filament ${ext + 1}'}',
                           style: const TextStyle(fontSize: 11),
                         ),

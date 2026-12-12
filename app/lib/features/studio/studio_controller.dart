@@ -851,6 +851,45 @@ class StudioController extends ChangeNotifier {
     return List<double>.filled(count, printer.nozzle);
   }
 
+  /// True when a multi-extruder printer has at least two different nozzle sizes
+  /// configured in this project (experimental OrcaSlicer 2.5.3 mode).
+  bool get hasMixedNozzleSizes =>
+      printer.extruders > 1 && MixedNozzleHelper.hasMixedSizes(nozzleDiameters);
+
+  double get minNozzleDiameter =>
+      MixedNozzleHelper.minDiameter(nozzleDiameters, fallback: printer.nozzle);
+
+  double get maxNozzleDiameter =>
+      MixedNozzleHelper.maxDiameter(nozzleDiameters, fallback: printer.nozzle);
+
+  String get nozzleSummaryLabel =>
+      MixedNozzleHelper.summaryLabel(nozzleDiameters);
+
+  String get perToolheadNozzleSummary => MixedNozzleHelper.perToolheadSummary(
+    nozzleDiameters,
+    isBambu: printer.isBambu,
+  );
+
+  /// True when the active plate actually prints with at least two different
+  /// physical nozzle diameters.
+  bool plateUsesMixedNozzles(int plate) {
+    if (!hasMixedNozzleSizes) return false;
+    final used = usedFilamentsOnPlate(plate);
+    if (used.length < 2) return false;
+    final map = filamentExtruderMap;
+    final diameters = nozzleDiameters;
+    final activeDiameters = <double>[
+      for (final slot in used)
+        diameters[(map[(slot - 1).clamp(0, map.length - 1)] - 1).clamp(
+          0,
+          diameters.length - 1,
+        )],
+    ];
+    return MixedNozzleHelper.hasMixedSizes(activeDiameters);
+  }
+
+  Map<String, String?>? _preMixedNozzleOverrides;
+
   /// Hex color strings (`#RRGGBB`) for each project filament slot.
   List<String> get filamentColorHexes {
     final count = math.max(1, filamentNames.length);
@@ -1307,6 +1346,7 @@ class StudioController extends ChangeNotifier {
     busy = true;
     printer = value;
     overrides = {};
+    _preMixedNozzleOverrides = null;
     objects = objects.map((o) => o.copyWith(layerProfile: const [])).toList();
     _changed();
     try {
@@ -1568,6 +1608,82 @@ class StudioController extends ChangeNotifier {
     _changed();
     await _run('Adding filament …', _refreshSchema);
   }
+
+  /// Sets per-extruder nozzle diameters for multi-extruder printers.
+  ///
+  /// When mixed nozzle sizes are selected (experimental OrcaSlicer 2.5.3 mode),
+  /// fixed-mm line widths are converted to nozzle-relative percentages (`%`)
+  /// and layer heights exceeding the smallest nozzle's limit are clamped so
+  /// OrcaSlicer can slice every extruder at its physical nozzle width.
+  Future<void> setExtruderNozzleDiameters(
+    List<double> diameters, {
+    bool convertLineWidthsToPercent = true,
+  }) async {
+    final count = math.max(1, printer.extruders);
+    if (busy || count <= 1 || diameters.length != count) return;
+    final cleaned = [
+      for (final d in diameters)
+        double.parse(d.clamp(0.15, 2.0).toStringAsFixed(2)),
+    ];
+    final wasMixed = hasMixedNozzleSizes;
+    final nowMixed = MixedNozzleHelper.hasMixedSizes(cleaned);
+
+    _checkpoint();
+    final next = Map<String, dynamic>.from(baseProfile);
+    next['nozzle_diameter'] = [
+      for (final d in cleaned) MixedNozzleHelper.formatDiameter(d),
+    ];
+    next['min_layer_height'] = [
+      for (final d in cleaned)
+        MixedNozzleHelper.minLayerHeightFor(d).toStringAsFixed(2),
+    ];
+    next['max_layer_height'] = [
+      for (final d in cleaned)
+        MixedNozzleHelper.maxLayerHeightFor(d).toStringAsFixed(2),
+    ];
+    baseProfile = next;
+
+    if (nowMixed && convertLineWidthsToPercent) {
+      final adjusted = MixedNozzleHelper.buildNozzleAgnosticOverrides(
+        existingOverrides: overrides,
+        baseProfile: baseProfile,
+        schemaValues: values,
+        referenceNozzle: printer.nozzle,
+        diameters: cleaned,
+      );
+      if (!wasMixed) {
+        _preMixedNozzleOverrides = {
+          for (final key in adjusted.keys)
+            if (overrides[key] != adjusted[key]) key: overrides[key],
+        };
+      }
+      overrides = adjusted;
+    } else if (!nowMixed && wasMixed && _preMixedNozzleOverrides != null) {
+      final restored = Map<String, String>.from(overrides);
+      for (final entry in _preMixedNozzleOverrides!.entries) {
+        if (entry.value == null) {
+          restored.remove(entry.key);
+        } else {
+          restored[entry.key] = entry.value!;
+        }
+      }
+      overrides = restored;
+      _preMixedNozzleOverrides = null;
+    }
+
+    status = nowMixed
+        ? 'Experimental mixed nozzles active ($perToolheadNozzleSummary)'
+        : 'Nozzle diameters set to ${MixedNozzleHelper.formatDiameter(cleaned.first)} mm';
+    _changed();
+    await _run('Updating nozzle configuration …', _refreshSchema);
+  }
+
+  /// Resets all physical extruders back to the printer profile's uniform
+  /// default nozzle diameter and restores any auto-adjusted overrides.
+  Future<void> resetUniformNozzleDiameters() => setExtruderNozzleDiameters(
+    List<double>.filled(math.max(1, printer.extruders), printer.nozzle),
+    convertLineWidthsToPercent: false,
+  );
 
   /// Updates the display/3MF/purge color of project filament [slot].
   void setFilamentColor(int slot, Color color) {
@@ -3786,7 +3902,16 @@ class StudioController extends ChangeNotifier {
           if (_cancel || _disposed) throw SlicingCancelled();
           final path = '${dir.path}/plate-${index + 1}-${_id()}.gcode';
           final usedSlots = usedFilamentsOnPlate(index);
-          final sliceOverrides = <String, String>{...overrides};
+          var sliceOverrides = <String, String>{...overrides};
+          if (hasMixedNozzleSizes) {
+            sliceOverrides = MixedNozzleHelper.buildNozzleAgnosticOverrides(
+              existingOverrides: sliceOverrides,
+              baseProfile: baseProfile,
+              schemaValues: values,
+              referenceNozzle: printer.nozzle,
+              diameters: nozzleDiameters,
+            );
+          }
           if (usedSlots.length > 1 &&
               !sliceOverrides.containsKey('enable_prime_tower')) {
             sliceOverrides['enable_prime_tower'] = '1';
@@ -3795,13 +3920,16 @@ class StudioController extends ChangeNotifier {
               !sliceOverrides.containsKey('filament_map_mode')) {
             sliceOverrides['filament_map_mode'] = 'Manual';
           }
+          final effectiveLayerHeight =
+              double.tryParse(
+                sliceOverrides['layer_height'] ?? setting('layer_height'),
+              ) ??
+              printer.defaultLayer;
           final data = {
             'objects': parts,
             if (printer.isBambu) 'package_path': '$path.3mf',
             'origin': [printer.originX, printer.originY],
-            'layer_height':
-                double.tryParse(setting('layer_height')) ??
-                printer.defaultLayer,
+            'layer_height': effectiveLayerHeight,
             'walls': int.tryParse(setting('wall_loops')) ?? 2,
             'infill':
                 int.tryParse(

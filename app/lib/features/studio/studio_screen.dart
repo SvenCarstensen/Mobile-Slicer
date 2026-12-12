@@ -835,6 +835,46 @@ class _StudioScreenState extends State<StudioScreen>
                         ),
                       ),
                   ],
+                  if (c.hasMixedNozzleSizes) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      key: const Key('print-mixed-nozzles-warning'),
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xff4a2511),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: const Color(0xffff9800),
+                          width: 1.4,
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.warning_amber_rounded,
+                            color: Color(0xffffb74d),
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'EXPERIMENTAL MIXED NOZZLES (${c.perToolheadNozzleSummary}): '
+                              'Mixed nozzle printing is experimental. Double-check that the physically installed nozzles, '
+                              'tool offsets, and sliced toolpaths match before starting.',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: Color(0xffffe0b2),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   const Text(
                     'Clear the build plate and make sure filament is loaded. '

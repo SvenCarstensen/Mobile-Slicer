@@ -125,6 +125,20 @@ class _SettingsPanelState extends State<SettingsPanel> {
         ),
         actions: [
           if (c.isMultiExtruder)
+            TextButton.icon(
+              key: const Key('toolheads-dialog-mixed-nozzles'),
+              onPressed: () {
+                Navigator.pop(ctx);
+                showMixedNozzlesDialog(context, c);
+              },
+              icon: const Icon(
+                Icons.warning_amber_rounded,
+                size: 15,
+                color: Color(0xffffb74d),
+              ),
+              label: const Text('Nozzle sizes (Exp.)'),
+            ),
+          if (c.isMultiExtruder)
             TextButton(
               onPressed: () {
                 for (final slot in c.physicalFilamentIndices) {
@@ -698,15 +712,164 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-                  child: Text(
-                    '${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} × ${c.printer.height.toInt()} mm · ${PrinterModelGroup.formatNozzleDiameter(c.printer.nozzle)} · '
-                    '${c.isFixedMultiExtruder ? 'Toolheads: ${c.printer.extruders}' : c.isMultiExtruder ? 'Nozzles: ${c.printer.extruders} + AMS' : c.supportsMultiColor ? 'AMS / Multi-color' : 'Single color'}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: Color(0xff9a9aa2),
-                    ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} × ${c.printer.height.toInt()} mm · ${c.nozzleSummaryLabel} · '
+                          '${c.isFixedMultiExtruder ? 'Toolheads: ${c.printer.extruders}' : c.isMultiExtruder ? 'Nozzles: ${c.printer.extruders} + AMS' : c.supportsMultiColor ? 'AMS / Multi-color' : 'Single color'}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: c.hasMixedNozzleSizes
+                                ? const Color(0xffffb74d)
+                                : const Color(0xff9a9aa2),
+                          ),
+                        ),
+                      ),
+                      if (c.isMultiExtruder)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: InkWell(
+                            key: const Key('sidebar-mixed-nozzles'),
+                            onTap: c.busy
+                                ? null
+                                : () => showMixedNozzlesDialog(context, c),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.hasMixedNozzleSizes
+                                    ? const Color(0xff4a2511)
+                                    : orcaInputBg,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: c.hasMixedNozzleSizes
+                                      ? const Color(0xffff9800)
+                                      : orcaInputBorder,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (c.hasMixedNozzleSizes) ...[
+                                    const Icon(
+                                      Icons.warning_amber_rounded,
+                                      size: 12,
+                                      color: Color(0xffffb74d),
+                                    ),
+                                    const SizedBox(width: 3),
+                                  ],
+                                  Text(
+                                    'Nozzles',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.hasMixedNozzleSizes
+                                          ? const Color(0xffffcc80)
+                                          : const Color(0xffd0d0d5),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
+                if (c.hasMixedNozzleSizes)
+                  Container(
+                    key: const Key('mixed-nozzles-sidebar-warning'),
+                    margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                    padding: const EdgeInsets.fromLTRB(9, 7, 8, 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xff4a2511),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: const Color(0xffff9800)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(
+                              Icons.warning_amber_rounded,
+                              size: 15,
+                              color: Color(0xffffb74d),
+                            ),
+                            SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                'EXPERIMENTAL: Mixed nozzles active',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xffffcc80),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '${c.perToolheadNozzleSummary}\n'
+                          'Shared layer height ≤ ${MixedNozzleHelper.recommendedMaxLayerHeight(c.minNozzleDiameter).toStringAsFixed(2)} mm · Prime Tower experimental. Verify Preview & offsets before printing.',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            height: 1.3,
+                            color: Color(0xffffe0b2),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 0,
+                                ),
+                                minimumSize: const Size(0, 22),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                foregroundColor: const Color(0xffffcc80),
+                              ),
+                              onPressed: c.busy
+                                  ? null
+                                  : () => showMixedNozzlesDialog(context, c),
+                              child: const Text(
+                                'Edit',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            TextButton(
+                              key: const Key('mixed-nozzles-sidebar-reset'),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 0,
+                                ),
+                                minimumSize: const Size(0, 22),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                foregroundColor: Colors.white70,
+                              ),
+                              onPressed: c.busy
+                                  ? null
+                                  : c.resetUniformNozzleDiameters,
+                              child: const Text(
+                                'Reset',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 _filamentSection(),
                 _heading(
                   'Process',

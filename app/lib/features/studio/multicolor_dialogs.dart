@@ -194,6 +194,30 @@ Future<void> showFilamentSlotDialog(
                         ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      key: const Key('filament-slot-mixed-nozzles'),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 4,
+                        ),
+                        foregroundColor: const Color(0xffffb74d),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx, false);
+                        showMixedNozzlesDialog(context, c);
+                      },
+                      icon: const Icon(Icons.warning_amber_rounded, size: 15),
+                      label: const Text(
+                        'Configure nozzle sizes per extruder (Experimental)',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -722,6 +746,373 @@ Future<void> showAddMixedFilamentDialog(
       oneBasedComponents: [firstSlot, secondSlot],
       ratios: [firstRatio, 1.0 - firstRatio],
       customName: name,
+    );
+  }
+}
+
+/// Opens the experimental per-extruder mixed nozzle size editor with prominent
+/// safety/experimental warnings and mandatory user acknowledgement.
+Future<void> showMixedNozzlesDialog(
+  BuildContext context,
+  StudioController c,
+) async {
+  if (!c.isMultiExtruder) return;
+  final count = c.printer.extruders;
+  final current = List<double>.from(c.nozzleDiameters);
+  final selected = List<double>.from(current);
+  final options = <double>{
+    ...MixedNozzleHelper.standardDiameters,
+    c.printer.nozzle,
+    ...current,
+  }.toList()..sort();
+
+  var convertToPercent = true;
+  var acknowledged = false;
+
+  final result = await showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) {
+        final isMixed = MixedNozzleHelper.hasMixedSizes(selected);
+        final minNozzle = MixedNozzleHelper.minDiameter(
+          selected,
+          fallback: c.printer.nozzle,
+        );
+        final maxSafeLayer = MixedNozzleHelper.recommendedMaxLayerHeight(
+          minNozzle,
+        );
+        final canApply = !isMixed || acknowledged;
+
+        return AlertDialog(
+          key: const Key('mixed-nozzles-dialog'),
+          title: const Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: Color(0xffffb300),
+                size: 22,
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Nozzle Sizes per Extruder (Experimental)',
+                  style: TextStyle(fontSize: 17),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 500,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    key: const Key('mixed-nozzles-experimental-warning'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xff4a2511),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: const Color(0xffff9800),
+                        width: 1.4,
+                      ),
+                    ),
+                    child: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.science_outlined,
+                              color: Color(0xffffcc80),
+                              size: 18,
+                            ),
+                            SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'EXPERIMENTAL FEATURE — USE WITH CAUTION',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4,
+                                  color: Color(0xffffcc80),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: 6),
+                        Text(
+                          'Mixed nozzle sizes within a single project are still in an experimental stage in OrcaSlicer 2.5.3 and Orca Slicer Mobile:\n'
+                          '• All extruders on a plate share ONE layer height (clamped to the smallest active nozzle).\n'
+                          '• Prime Tower generation with mixed nozzle sizes is experimental and may behave unexpectedly.\n'
+                          '• Fixed-mm line widths must be converted to percentages (%) so each nozzle scales its extrusion width.\n'
+                          '• Always inspect the 3D Preview layer by layer and verify your physically installed nozzles, tool offsets, flow, and Pressure Advance before printing.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.4,
+                            color: Color(0xffffe0b2),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    '${c.printer.label} · $count physical extruders (preset default: ${PrinterModelGroup.formatNozzleDiameter(c.printer.nozzle)})',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.white70,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  for (var extIdx = 0; extIdx < count; extIdx++) ...[
+                    Builder(
+                      builder: (_) {
+                        final oneBased = extIdx + 1;
+                        final mappedSlot = c.filamentExtruderMap.indexOf(
+                          oneBased,
+                        );
+                        final swatch = mappedSlot >= 0 &&
+                                mappedSlot < c.filamentColors.length
+                            ? c.filamentColors[mappedSlot]
+                            : FilamentPalette.parseHex(
+                                FilamentPalette.defaultHexForSlot(extIdx),
+                              );
+                        final diffFromDefault =
+                            (selected[extIdx] - c.printer.nozzle).abs() > 0.001;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xff242428),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: diffFromDefault
+                                  ? const Color(0xffff9800)
+                                  : const Color(0xff4a4a51),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 22,
+                                height: 22,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: swatch,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: Colors.white24),
+                                ),
+                                child: Text(
+                                  FilamentPalette.toolheadLabel(
+                                    oneBased,
+                                    count,
+                                    isBambu: c.printer.isBambu,
+                                    compact: true,
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: FilamentPalette.contrastText(swatch),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      FilamentPalette.toolheadLabel(
+                                        oneBased,
+                                        count,
+                                        isBambu: c.printer.isBambu,
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Text(
+                                      diffFromDefault
+                                          ? 'Custom nozzle (experimental)'
+                                          : 'Preset default nozzle',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        color: diffFromDefault
+                                            ? const Color(0xffffb74d)
+                                            : Colors.white54,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 126,
+                                child: DropdownButtonFormField<double>(
+                                  key: Key('mixed-nozzle-dropdown-$extIdx'),
+                                  initialValue: options.firstWhere(
+                                    (o) => (o - selected[extIdx]).abs() < 0.001,
+                                    orElse: () => options.first,
+                                  ),
+                                  isDense: true,
+                                  decoration: const InputDecoration(
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                  items: [
+                                    for (final d in options)
+                                      DropdownMenuItem(
+                                        value: d,
+                                        child: Text(
+                                          '${MixedNozzleHelper.formatDiameter(d)} mm',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v == null) return;
+                                    set(() => selected[extIdx] = v);
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xff2b2b30),
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Text(
+                      isMixed
+                          ? 'Active configuration: ${MixedNozzleHelper.summaryLabel(selected)}\n'
+                              'Shared layer height limit: ≤ ${maxSafeLayer.toStringAsFixed(2)} mm (based on smallest nozzle ${MixedNozzleHelper.formatDiameter(minNozzle)} mm)'
+                          : 'Uniform nozzle size: ${MixedNozzleHelper.formatDiameter(selected.first)} mm across all $count extruders.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isMixed
+                            ? const Color(0xffffcc80)
+                            : Colors.white70,
+                      ),
+                    ),
+                  ),
+                  if (isMixed) ...[
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      key: const Key('mixed-nozzles-percent-checkbox'),
+                      value: convertToPercent,
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text(
+                        'Convert fixed line widths (mm) to nozzle-relative percentages (%) automatically',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      onChanged: (v) => set(() => convertToPercent = v ?? true),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Material(
+                        color: const Color(0xff3c1f14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(5),
+                          side: BorderSide(
+                            color: acknowledged
+                                ? const Color(0xff009688)
+                                : const Color(0xffff9800),
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          child: CheckboxListTile(
+                            key: const Key('mixed-nozzles-ack-checkbox'),
+                            value: acknowledged,
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: const Text(
+                              'I understand mixed nozzle printing is experimental and will verify the 3D Preview, physical nozzles, and tool offsets before printing.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xffffe0b2),
+                              ),
+                            ),
+                            onChanged: (v) =>
+                                set(() => acknowledged = v ?? false),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('mixed-nozzles-reset'),
+              onPressed: () => Navigator.pop(ctx, 'reset'),
+              child: Text(
+                'Reset all to ${MixedNozzleHelper.formatDiameter(c.printer.nozzle)} mm',
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              key: const Key('mixed-nozzles-apply'),
+              style: isMixed
+                  ? FilledButton.styleFrom(
+                      backgroundColor: const Color(0xffc76a00),
+                      foregroundColor: Colors.white,
+                    )
+                  : null,
+              onPressed: canApply ? () => Navigator.pop(ctx, 'apply') : null,
+              icon: Icon(
+                isMixed ? Icons.warning_amber_rounded : Icons.check,
+                size: 16,
+              ),
+              label: Text(isMixed ? 'Apply (Experimental)' : 'Apply'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  if (result == 'reset') {
+    await c.resetUniformNozzleDiameters();
+  } else if (result == 'apply') {
+    await c.setExtruderNozzleDiameters(
+      selected,
+      convertLineWidthsToPercent: convertToPercent,
     );
   }
 }
