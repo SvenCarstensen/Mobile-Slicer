@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import '../../platform/model_viewport.dart';
 
 /// Touch-sized controls using the original desktop plate icons.
 class PlateToolbar extends StatelessWidget {
@@ -19,14 +20,14 @@ class PlateToolbar extends StatelessWidget {
       IconButton(
         tooltip: label,
         onPressed: action,
-        padding: const EdgeInsets.all(4),
-        constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+        padding: const EdgeInsets.all(3),
+        constraints: const BoxConstraints.tightFor(width: 36, height: 36),
         icon: Opacity(
           opacity: action == null ? .45 : 1,
           child: SvgPicture.asset(
             'assets/icons/plate/$asset.svg',
-            width: 40,
-            height: 40,
+            width: 30,
+            height: 30,
             excludeFromSemantics: true,
           ),
         ),
@@ -38,19 +39,126 @@ class PlateToolbar extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         _button('close', 'Remove build plate', onRemove),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         _button('orient', 'Auto orient', onOrient),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         _button('arrange', 'Arrange objects on the build plate', onArrange),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         _button(
           locked ? 'locked' : 'unlocked',
           locked ? 'Unlock build plate' : 'Lock build plate',
           onLock,
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 3),
         _button('settings', 'Plate settings', onSettings),
       ],
     ),
   );
+
+  static const double stripWidth = 40.0;
+  static const double iconGap = 12.0;
+  static const double stripHeight = 5 * stripWidth + 4 * iconGap; // 248.0
+
+  /// Returns true when the projected in-plane icon strip overlaps the viewport.
+  static bool isVisible(PlateControlLayout layout, Size viewportSize) =>
+      layout.corners.any(
+        (p) =>
+            p.dx >= -16 &&
+            p.dx <= viewportSize.width + 16 &&
+            p.dy >= -16 &&
+            p.dy <= viewportSize.height + 16,
+      );
+
+  /// Builds a perspective-transformed 5-icon strip lying strictly in the 3D
+  /// plane of the build plate and rotating with it (matching desktop OrcaSlicer).
+  static List<Widget> positionedForPlate({
+    required PlateControlLayout layout,
+    required Size viewportSize,
+    required bool locked,
+    String? plateLabel,
+    VoidCallback? onRemove,
+    VoidCallback? onOrient,
+    VoidCallback? onArrange,
+    VoidCallback? onLock,
+    VoidCallback? onSettings,
+  }) {
+    if (layout.matrix.length != 16 ||
+        viewportSize.isEmpty ||
+        layout.matrix.any((v) => !v.isFinite)) {
+      return const [];
+    }
+
+    final suffix = plateLabel == null ? '' : ' ($plateLabel)';
+    final items = <(String, String, VoidCallback?)>[
+      (
+        'close',
+        plateLabel == null ? 'Remove build plate' : 'Remove $plateLabel',
+        onRemove,
+      ),
+      ('orient', 'Auto orient$suffix', onOrient),
+      (
+        'arrange',
+        plateLabel == null
+            ? 'Arrange objects on the build plate'
+            : 'Arrange objects on $plateLabel',
+        onArrange,
+      ),
+      (
+        locked ? 'locked' : 'unlocked',
+        plateLabel == null
+            ? (locked ? 'Unlock build plate' : 'Lock build plate')
+            : (locked ? 'Unlock $plateLabel' : 'Lock $plateLabel'),
+        onLock,
+      ),
+      ('settings', 'Plate settings$suffix', onSettings),
+    ];
+
+    final plateOpacity = layout.active ? 1.0 : 0.78;
+    return [
+      Positioned(
+        key: ValueKey('plate-${layout.plate}-plane-controls'),
+        left: 0,
+        top: 0,
+        width: stripWidth,
+        height: stripHeight,
+        child: Transform(
+          alignment: Alignment.topLeft,
+          transform: Matrix4.fromList(layout.matrix),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const SizedBox(height: iconGap),
+                SizedBox(
+                  key: ValueKey('plate-${layout.plate}-icon-${items[i].$1}'),
+                  width: stripWidth,
+                  height: stripWidth,
+                  child: Tooltip(
+                    message: items[i].$2,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(4),
+                        onTap: items[i].$3,
+                        child: Opacity(
+                          opacity:
+                              (items[i].$3 == null ? 0.45 : 1.0) * plateOpacity,
+                          child: SvgPicture.asset(
+                            'assets/icons/plate/${items[i].$1}.svg',
+                            width: stripWidth,
+                            height: stripWidth,
+                            excludeFromSemantics: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
 }

@@ -26,24 +26,78 @@ extension _ModelEditing on _StudioScreenState {
                   ? null
                   : (v) => c.configurePaint(tool: v, value: 1),
             ),
-            const SizedBox(width: 16),
-            DropdownButton<int>(
-              value: c.paintValue.clamp(
-                0,
-                c.paintTool == 'material' ? c.filamentNames.length : 2,
+            const SizedBox(width: 12),
+            if (c.paintTool == 'material') ...[
+              ChoiceChip(
+                label: const Text('Eraser', style: TextStyle(fontSize: 11)),
+                selected: c.paintValue == 0,
+                visualDensity: VisualDensity.compact,
+                onSelected: c.busy ? null : (_) => c.configurePaint(value: 0),
               ),
-              items: [
-                const DropdownMenuItem(value: 0, child: Text('Eraser')),
-                if (c.paintTool == 'material')
-                  for (var i = 1; i <= c.filamentNames.length; i++)
-                    DropdownMenuItem(value: i, child: Text('Filament $i')),
-                if (c.paintTool != 'material') ...[
-                  const DropdownMenuItem(value: 1, child: Text('Enforce')),
-                  const DropdownMenuItem(value: 2, child: Text('Block')),
-                ],
+              const SizedBox(width: 6),
+              for (var i = 0; i < c.filamentNames.length; i++) ...[
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: InkWell(
+                    key: Key('paint-filament-${i + 1}'),
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: c.busy
+                        ? null
+                        : () => c.configurePaint(value: i + 1),
+                    child: Container(
+                      height: 28,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: c.filamentColors[i],
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: c.paintValue == i + 1
+                              ? Colors.white
+                              : Colors.white24,
+                          width: c.paintValue == i + 1 ? 2.2 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            c.filamentIsMixedFlags[i]
+                                ? 'M'
+                                : c.isMultiExtruder
+                                ? '${i + 1} · ${c.toolheadLabelForSlot(i, compact: true)}'
+                                : '${i + 1}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: FilamentPalette.contrastText(
+                                c.filamentColors[i],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ],
-              onChanged: c.busy ? null : (v) => c.configurePaint(value: v),
-            ),
+              if (c.isDynamicMultiMaterial && c.filamentNames.length < 16)
+                IconButton(
+                  tooltip: 'Add filament',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: c.busy ? null : () => c.addQuickFilament(),
+                  icon: const Icon(Icons.add_circle_outline),
+                ),
+            ] else
+              DropdownButton<int>(
+                value: c.paintValue.clamp(0, 2),
+                items: const [
+                  DropdownMenuItem(value: 0, child: Text('Eraser')),
+                  DropdownMenuItem(value: 1, child: Text('Enforce')),
+                  DropdownMenuItem(value: 2, child: Text('Block')),
+                ],
+                onChanged: c.busy ? null : (v) => c.configurePaint(value: v),
+              ),
             SizedBox(
               width: 180,
               child: Slider(

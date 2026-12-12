@@ -2,6 +2,80 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Icon update — build 0.4.0 (9)
+
+Build 9 integrates the approved desktop-inspired Orca icon. The artwork and original-logo attribution are retained in `docs/branding/orca-slicer-mobile-icon-v2.png` and its JSON metadata. Regenerate the icon catalog from the repository root with `swift scripts/make_icon.swift`.
+
+All 15 distinct icon PNGs were verified against the asset catalog for their exact dimensions and RGB format without alpha. The 1024px marketing image and the icon extracted from the archived iPad app were visually checked. The device release build and archive succeeded. Runtime source is unchanged from build 8, whose 73 Flutter tests passed. No new physical-device validation is claimed. Build 9 was signed with the company distribution certificate, passed strict signature verification, and uploaded successfully at 17:05 CET on December 10, 2026 (`EXPORT SUCCEEDED`). Apple completed processing and accepted the external Beta App Review submission on December 10, 2026. The verified group status is **Waiting for Review**. Build 9 is assigned to **Internal validation** and **Closed beta (outside France)**; both have zero testers. Automatic tester notification is off, and no public link is enabled. Approval has not yet been granted. Build 8 was withdrawn from review and detached from both groups for this update; it has zero individual testers. The build 8 state below describes its earlier submission.
+
+### Build 9 testing focus
+
+New in 0.4.0 (9): the approved desktop-inspired Orca app icon. Check the icon on the iPad Home Screen, in Spotlight and Settings after installing the update, then launch the app and reopen an existing project. Slicing, editing and printer functionality are unchanged from build 8. The closed beta remains invitation-only and excludes France.
+
+## Company-account beta identity and first submission — December 10, 2026
+
+The new **Orca Slicer Mobile** record is created in **AppCreation GmbH**:
+
+| Field | Value |
+| --- | --- |
+| App Store Connect app ID | `6845617682` |
+| Bundle ID | `de.appcreation.orcaslicermobile` |
+| Apple Developer team | `XD4PFLFCHB` |
+| Current candidate | **0.4.0 (9)**; submitted, **Waiting for Review** |
+| Platform | iPad only, arm64, iPadOS 18.0+ |
+| Access | Closed beta by email invitation; no public signup link |
+| Geography | Testers outside France only |
+
+English beta description, feedback address, privacy/source URLs, review notes and business contact details are saved. Review sign-in is not required: preparation, local slicing and preview work without an account or printer. The **Internal validation** group exists with automatic build distribution disabled and zero testers. The external **Closed beta (outside France)** group also exists with zero testers and no public link. Build 8 was initially assigned to both groups and submitted with automatic tester notification disabled. Its accepted export-compliance answers and Waiting for Review state were verified, then it was withdrawn and detached from both groups for the build 9 update. Build 9 has now replaced it in both groups and is waiting for Apple review. No tester invitations or public App Store submission have been sent.
+
+Xcode's **Custom → App Store Connect → Upload** workflow signed build 8 with the existing **Cloud Managed Apple Distribution** certificate for AppCreation GmbH and the matching **iOS Team Store Provisioning Profile: de.appcreation.orcaslicermobile**. The verified upload summary shows team `XD4PFLFCHB`, arm64, version 0.4.0 (8), `beta-reports-active=true` and `get-task-allow=false`. Xcode confirmed **App upload complete: Orca Slicer Mobile 0.4.0 (8) uploaded**. App Store Connect accepted the build, its standard-encryption / no-France answers, and the external Beta App Review submission. The original group status was **Waiting for Review**; build 8 is now **Ready to Submit**, withdrawn in favor of build 9. The exported IPA passes `codesign --verify --deep --strict`; its Info.plist confirms the new bundle ID, iPad-only device family, iPadOS 18.0 minimum and version/build.
+
+Local validation: release build and unsigned archive succeeded; 73 Flutter tests passed. Flutter 3.50.2 / Dart 3.14.2 refreshed SDK-pinned packages and reports existing Material import deprecations. Physical iPad, Pencil and printer validation is still pending. No new feature parity is claimed for build 8.
+
+The new bundle ID creates a separate installation. Export projects from an older app before removing it, then import them into the new one. App-container files and Keychain sessions do not migrate automatically. The maintainer reported removing the old individual-account app; its former build 7 approval does not apply to the company app.
+
+### Closed-beta operating procedure
+
+1. Wait for Apple to approve submitted build 0.4.0 (9). Processing and external review submission are complete.
+2. Use the existing external group **Closed beta (outside France)**. Keep its public link off and control build/tester assignments manually.
+3. Obtain each tester's email address and confirm that they will test outside France before inviting them. Do not publish email addresses, printer codes or account tokens in GitHub issues.
+4. After Apple approves this app's build, start external testing if the build is awaiting manual release, then add only the intended testers. Do not treat old-account approval or store-country settings as TestFlight approval or a geographic installation block.
+5. Collect TestFlight screenshots/crash feedback and reproducible reports. Validate actual iPad/Pencil/printer combinations before making compatibility claims.
+
+### Build 8 testing instructions
+
+This free, independent, unofficial closed beta is not offered in France. It uses a new company bundle ID and installs separately from earlier TestFlight apps. Export/import projects if moving from an older installation.
+
+- Check launch and layout on 11-inch and 13-inch Apple-silicon iPads in both orientations.
+- Import a small STL/3MF or add a primitive. Test touch and Apple Pencil selection and moving, rotating and scaling single/multiple objects.
+- Try painting, modifier volumes, cut-plane handles, pin/dovetail connector placement, and save/reopen.
+- Slice locally, rotate the Preview bed, and move both layer-slider handles. The full selected layer interval should remain visible.
+- Optionally test a user-owned Bambu printer over LAN: status, supported camera, AMS controls and file transfer. Inspect profiles and toolpaths before printing. Other printer profiles currently support G-code export only.
+- Bambu Cloud print upload/start and signing-key import are not included. Optional account login is limited to device information/history.
+- Report iPad model/iPadOS, printer/firmware, steps and screenshots through TestFlight or mail@appcreation.de. Do not include access codes, account tokens or private model files.
+
+### Repeating the company upload
+
+Build the release configuration with `flutter build ios --release --no-codesign`, then archive Runner for generic iOS with `CODE_SIGNING_ALLOWED=NO`. Keep archives and distribution logs in ignored `Build/` directories. Open the archive in Xcode Organizer, choose **Distribute App → Custom → App Store Connect → Upload**, select **AppCreation GmbH**, include symbols, disable version/build-number management, leave **TestFlight internal testing only** off, and choose automatic signing. Verify the team, bundle ID and build in the final summary before uploading.
+
+Build 9 also verified a repeatable command-line upload using the existing Xcode account and cloud-managed company certificate. Set `method=app-store-connect`, `destination=upload`, `signingStyle=automatic`, `teamID=XD4PFLFCHB`, `manageAppVersionAndBuildNumber=false`, `testFlightInternalTestingOnly=false`, and `uploadSymbols=true` in the export options, then run:
+
+```sh
+xcodebuild -exportArchive \
+  -archivePath Build/app-store/0.4.0-9/OrcaSlicerMobile.xcarchive \
+  -exportOptionsPlist Build/app-store/0.4.0-9/ExportOptions-upload.plist \
+  -exportPath Build/app-store/0.4.0-9/Uploaded \
+  -allowProvisioningUpdates
+```
+
+The explicit export `teamID` resolves the unsigned archive's missing signing-team metadata. Upload logs and the signed IPA are retained under the ignored build directory. Use a new build number and matching paths for subsequent uploads.
+
+The default Organizer shortcut rejects an unsigned archive without team metadata; the Custom workflow allows explicit team selection and uses Apple's existing cloud-managed distribution certificate. Do not substitute the individual-account certificate or export its key. The historical manual-signing recipe below applies only when a valid matching local distribution identity/profile is available.
+
+## Historical individual-account release
+
+The remaining sections describe the December 5 upload under `de.appcreation.orcamobile`. Build 7 was observed as approved on December 10 before migration. Builds 6 and 7 were detached from all test groups, with zero individual testers. They must not be redistributed for the company migration.
+
 ## Release identity
 
 - App: **Orca Slicer Mobile**
@@ -13,7 +87,7 @@ This is an independent, unofficial project, not affiliated with or endorsed by O
 
 The former Apple app record (`6842894550`, `de.appcreation.bambustudioipad`) was removed on December 5, 2026. Its Bambu-based 0.3.0 (5) upload and review state are historical. The new **Orca Slicer Mobile** record uses its own bundle identifier and the **Orca Slicer Mobile TestFlight 2026** App Store provisioning profile. This is a separate installation and does not inherit the previous app's data or review approval.
 
-Build **0.4.0 (7)** was archived, signed and uploaded successfully on December 5, 2026 at 20:17 CET. It removes Bambu Cloud print upload/start and signing credentials. Apple processing is complete and the replacement build was submitted for external Beta App Review on December 5, 2026. Its verified status is **Waiting for Review**. The English beta description and review notes are saved and describe the removal. The superseded build **0.4.0 (6)** was removed from both tester groups and withdrawn from Beta App Review; it has no assigned groups or individual testers.
+Build **0.4.0 (7)** was archived, signed and uploaded successfully on December 5, 2026 at 20:17 CET. It removes Bambu Cloud print upload/start and signing credentials. Apple processing is complete and the replacement build was submitted for external Beta App Review on December 5, 2026. Its initial status was **Waiting for Review**; approval was subsequently observed on December 10 before distribution was stopped. The English beta description and review notes are saved and describe the removal. The superseded build **0.4.0 (6)** was removed from both tester groups and withdrawn from Beta App Review; it has no assigned groups or individual testers.
 
 Standard encryption outside Apple's operating system remains in the binary for LAN, camera and account connections. Build 7 has saved, accepted export-compliance answers for standard encryption outside Apple’s operating system and **No** distribution in France. Review sign-in is marked not required because local preparation, slicing and preview need no account.
 
@@ -74,4 +148,4 @@ The new app record, App Store provisioning profile, archive signature and bundle
 
 The build 6 migration passed 79 Flutter unit/widget tests, static analysis, all 1,209 native machine-profile slicing checks, 19 UIKit/Metal tests, seven Bambu archive/checksum checks and 130 standalone cloud protocol/crypto checks. Existing editing, project, device and camera regressions pass after adapting tilted-object test fixtures to Orca's support requirements. Real devices and printers remain untested. Historical 0.3.0 (5) review results do not transfer to the new app.
 
-Build 7 is assigned to **Internal validation** and **Early testers (outside France)**; both groups contain zero testers. Internal automatic distribution and automatic tester notification for this external submission are disabled. The external group has no public link. Build 6 remains unassigned and was withdrawn from review. No testers have been invited through this update. After Apple approves build 7, enable external testing and invite only eligible testers outside France.
+Build 7 was originally assigned to **Internal validation** and **Early testers (outside France)**, both with zero testers. Both assignments were removed on December 10, 2026. Build 6 remains unassigned and was withdrawn from review. No testers have been invited through these updates. The existing individual-account builds should not be redistributed as part of the company-account migration.

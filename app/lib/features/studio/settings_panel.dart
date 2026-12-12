@@ -1,10 +1,25 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'multicolor_dialogs.dart';
+import 'printer_connection_dialog.dart';
 import 'printer_picker.dart';
+import 'printer_setup_wizard.dart';
 import 'studio_controller.dart';
+import '../../domain/multicolor.dart';
+import '../../domain/printer_models.dart';
 
 const orcaAccent = Color(0xff009688),
-    panelColor = Color(0xff2e2f34),
-    lineColor = Color(0xff45464c);
+    orcaAccentDark = Color(0xff00675b),
+    orcaTitleBar = Color(0xff242428),
+    orcaTabBar = Color(0xff2d2d30),
+    panelColor = Color(0xff2d2d31),
+    orcaSectionBg = Color(0xff36363c),
+    orcaInputBg = Color(0xff242428),
+    orcaInputBorder = Color(0xff4a4a51),
+    orcaActiveFill = Color(0xff223c3c),
+    orcaModifiedColor = Color(0xffff8a3d),
+    lineColor = Color(0xff4c4c55);
 
 class SettingsPanel extends StatefulWidget {
   final StudioController controller;
@@ -17,6 +32,495 @@ class _SettingsPanelState extends State<SettingsPanel> {
   String category = 'Quality', query = '';
   bool advanced = true, objectMode = false;
   StudioController get c => widget.controller;
+
+  Future<void> _syncDeviceFilaments() async {
+    if (!mounted) return;
+    if (c.printer.isBambu) {
+      if (c.network.connected && c.network.trays.isNotEmpty) {
+        final count = await c.syncFilamentsFromAms();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Synchronized $count filaments from AMS.')),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Connect your Bambu Lab printer in the Device tab to sync AMS trays.',
+            ),
+            action: SnackBarAction(
+              label: 'Device',
+              onPressed: () => c.setTab(2),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    final diameters = c.nozzleDiameters;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${c.printer.label} · Toolheads'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                c.isFixedMultiExtruder
+                    ? 'This Orca profile provides ${c.printer.extruders} fixed physical toolheads (T0–T${c.printer.extruders - 1}).'
+                    : 'Multi-material slots mapped across ${c.printer.extruders} extruder(s).',
+                style: const TextStyle(fontSize: 12, color: Colors.white70),
+              ),
+              const SizedBox(height: 12),
+              for (final slot in c.physicalFilamentIndices)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 20,
+                        height: 20,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: c.filamentColors[slot],
+                          borderRadius: BorderRadius.circular(3),
+                          border: Border.all(color: Colors.white24),
+                        ),
+                        child: Text(
+                          '${slot + 1}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: FilamentPalette.contrastText(
+                              c.filamentColors[slot],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${c.toolheadLabelForSlot(slot, compact: true)} (${PrinterModelGroup.formatNozzleDiameter(diameters[c.filamentExtruderMap[slot] - 1])})',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: orcaAccent,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          c.filamentNames[slot],
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          if (c.isMultiExtruder)
+            TextButton(
+              onPressed: () {
+                for (final slot in c.physicalFilamentIndices) {
+                  c.setFilamentExtruder(slot, (slot % c.printer.extruders) + 1);
+                }
+                c.autoCalculateFlushVolumes();
+                Navigator.pop(ctx);
+              },
+              child: const Text('Reset 1:1 mapping'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _svgHeaderAction({
+    Key? key,
+    required String asset,
+    required String tooltip,
+    required VoidCallback? onPressed,
+  }) => SizedBox(
+    width: 26,
+    height: 24,
+    child: IconButton(
+      key: key,
+      tooltip: tooltip,
+      padding: EdgeInsets.zero,
+      onPressed: onPressed,
+      icon: Opacity(
+        opacity: onPressed == null ? 0.35 : 1.0,
+        child: SvgPicture.asset(
+          'assets/icons/filament/$asset.svg',
+          width: 16,
+          height: 16,
+        ),
+      ),
+    ),
+  );
+
+  Widget _filamentSection() {
+    final physical = c.physicalFilamentIndices;
+    final mixed = c.mixedFilamentIndices;
+    final useTwoCols = physical.length >= 2;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          margin: const EdgeInsets.only(top: 6),
+          padding: const EdgeInsets.fromLTRB(10, 5, 8, 5),
+          decoration: const BoxDecoration(
+            color: orcaSectionBg,
+            border: Border.symmetric(
+              horizontal: BorderSide(color: Color(0xff232327)),
+            ),
+          ),
+          child: Row(
+            children: [
+              SvgPicture.asset(
+                'assets/icons/filament/filament.svg',
+                width: 16,
+                height: 16,
+              ),
+              const SizedBox(width: 7),
+              const Expanded(
+                child: Text(
+                  'Filament',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xffefeff0),
+                  ),
+                ),
+              ),
+              if (c.isDynamicMultiMaterial) ...[
+                if (physical.length > 1)
+                  _svgHeaderAction(
+                    key: const Key('filament-remove-btn'),
+                    asset: 'delete_filament',
+                    tooltip: 'Remove last filament',
+                    onPressed: c.busy ? null : c.removeLastFilament,
+                  ),
+                _svgHeaderAction(
+                  key: const Key('filament-add-btn'),
+                  asset: 'add_filament',
+                  tooltip: 'Add filament',
+                  onPressed: c.busy || c.filamentNames.length >= 16
+                      ? null
+                      : () => c.addQuickFilament(),
+                ),
+              ],
+              if (c.supportsMultiColor) ...[
+                _svgHeaderAction(
+                  key: const Key('filament-sync-btn'),
+                  asset: 'ams_fila_sync',
+                  tooltip: c.printer.isBambu
+                      ? 'Synchronize filament list from AMS'
+                      : 'Toolhead & filament mapping',
+                  onPressed: c.busy ? null : _syncDeviceFilaments,
+                ),
+                _svgHeaderAction(
+                  key: const Key('filament-settings-btn'),
+                  asset: 'settings',
+                  tooltip: 'Flushing volumes & prime tower',
+                  onPressed: c.busy
+                      ? null
+                      : () => showFlushVolumesDialog(context, c),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+          child: useTwoCols
+              ? Column(
+                  children: [
+                    for (var i = 0; i < physical.length; i += 2) ...[
+                      if (i > 0) const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(child: _filamentGridCell(physical[i])),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: i + 1 < physical.length
+                                ? _filamentGridCell(physical[i + 1])
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                )
+              : _filamentGridCell(physical.first),
+        ),
+        if (c.supportsMultiColor && physical.length >= 2 && mixed.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+            child: Material(
+              color: const Color(0xff33343a),
+              borderRadius: BorderRadius.circular(3),
+              child: InkWell(
+                key: const Key('add-mixed-filament-btn'),
+                borderRadius: BorderRadius.circular(3),
+                onTap: c.busy || c.filamentNames.length >= 16
+                    ? null
+                    : () => showAddMixedFilamentDialog(context, c),
+                child: Container(
+                  height: 28,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: orcaInputBorder),
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      SvgPicture.asset(
+                        'assets/icons/filament/add_filament.svg',
+                        width: 15,
+                        height: 15,
+                      ),
+                      const SizedBox(width: 6),
+                      const Text(
+                        'Add Mixed Filament',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xffd8d8dc),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (mixed.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 4, 8, 2),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Mixed Filament',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xffb2b3b5),
+                    ),
+                  ),
+                ),
+                _svgHeaderAction(
+                  key: const Key('mixed-filament-remove-btn'),
+                  asset: 'delete_filament',
+                  tooltip: 'Remove last mixed filament',
+                  onPressed: c.busy ? null : c.removeLastMixedFilament,
+                ),
+                _svgHeaderAction(
+                  key: const Key('mixed-filament-add-btn'),
+                  asset: 'add_filament',
+                  tooltip: 'Add Mixed Filament',
+                  onPressed: c.busy || c.filamentNames.length >= 16
+                      ? null
+                      : () => showAddMixedFilamentDialog(context, c),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+            child: Column(
+              children: [
+                for (var i = 0; i < mixed.length; i += 2) ...[
+                  if (i > 0) const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _filamentGridCell(
+                          mixed[i],
+                          isMixed: true,
+                          mixedNumber: i + 1,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: i + 1 < mixed.length
+                            ? _filamentGridCell(
+                                mixed[i + 1],
+                                isMixed: true,
+                                mixedNumber: i + 2,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _filamentGridCell(
+    int slot, {
+    bool isMixed = false,
+    int mixedNumber = 1,
+  }) {
+    final color = c.filamentColors[slot];
+    final label = c.filamentNames[slot];
+    final badgeText = isMixed ? 'M$mixedNumber' : '${slot + 1}';
+    final tooltipText = isMixed
+        ? 'Mixed Filament $mixedNumber ($label)'
+        : c.isMultiExtruder
+        ? 'Filament ${slot + 1} · ${c.toolheadLabelForSlot(slot)} · $label'
+        : 'Filament ${slot + 1} · $label';
+
+    void openEditor() => showFilamentSlotDialog(
+      context,
+      c,
+      slot,
+      onChoosePreset: () => _selectPreset(c.filaments, true, slot: slot),
+      onSavePreset: () => _savePreset(true, slot),
+    );
+
+    return Row(
+      children: [
+        Tooltip(
+          message: '$tooltipText (tap to change color)',
+          child: InkWell(
+            key: Key('filament-color-$slot'),
+            borderRadius: BorderRadius.circular(2),
+            onTap: c.busy ? null : openEditor,
+            child: Container(
+              width: 22,
+              height: 22,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(2),
+                border: Border.all(color: Colors.white24),
+              ),
+              child: Text(
+                badgeText,
+                style: TextStyle(
+                  fontSize: isMixed ? 9 : 11,
+                  fontWeight: FontWeight.w700,
+                  color: FilamentPalette.contrastText(color),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Tooltip(
+            message: tooltipText,
+            child: Material(
+              color: orcaInputBg,
+              borderRadius: BorderRadius.circular(2),
+              child: InkWell(
+                key: Key('filament-preset-$slot'),
+                borderRadius: BorderRadius.circular(2),
+                onTap: c.busy
+                    ? null
+                    : () => isMixed
+                          ? openEditor()
+                          : (c.filaments.isEmpty
+                                ? openEditor()
+                                : _selectPreset(c.filaments, true, slot: slot)),
+                child: Container(
+                  height: 26,
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
+                  decoration: BoxDecoration(
+                    border: Border.all(color: orcaInputBorder),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.keyboard_arrow_down,
+                        size: 13,
+                        color: Color(0xff9a9aa2),
+                      ),
+                      const SizedBox(width: 3),
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xffefeff0),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 2),
+        SizedBox(
+          width: 22,
+          height: 24,
+          child: IconButton(
+            key: Key('filament-edit-$slot'),
+            tooltip: 'Edit filament ${slot + 1}',
+            padding: EdgeInsets.zero,
+            onPressed: c.busy ? null : openEditor,
+            icon: SvgPicture.asset(
+              'assets/icons/filament/edit.svg',
+              width: 14,
+              height: 14,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openPrinterSetup() async {
+    if (!mounted) return;
+    final result = await showPrinterSetupWizard(
+      context,
+      initialPresetIds: c.configuredPrinterIds,
+      initialActivePresetId: c.printer.id,
+      firstRun: false,
+    );
+    if (result != null) {
+      await c.applyPrinterSetup(
+        result.selectedPresetIds,
+        activePresetId: result.activePresetId,
+      );
+    }
+  }
+
+  Future<void> _openPrinterConnection() async {
+    if (!mounted) return;
+    final result = await showPrinterConnectionDialog(
+      context,
+      printer: c.printer,
+      initial: c.activePrinterConnection,
+    );
+    if (result == null) return;
+    if (result.cleared) {
+      await c.clearPrinterConnection();
+    } else if (result.config != null) {
+      await c.savePrinterConnection(result.config!);
+    }
+  }
   static const tabs = [
     'Quality',
     'Strength',
@@ -114,169 +618,226 @@ class _SettingsPanelState extends State<SettingsPanel> {
             child: ListView(
               padding: const EdgeInsets.only(bottom: 16),
               children: [
-                _heading('Printer', Icons.print_outlined),
+                _heading('Printer', Icons.print_outlined, topMargin: 0),
                 Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: OutlinedButton(
-                    onPressed: c.busy
-                        ? null
-                        : () async {
-                            final selected = await showPrinterPicker(
-                              context,
-                              c.printer,
-                            );
-                            if (selected != null) {
-                              await c.changePrinter(selected);
-                            }
-                          },
-                    child: Row(
-                      children: [
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _comboBox(
+                          onTap: c.busy
+                              ? null
+                              : () async {
+                                  var openSetup = false;
+                                  final selected = await showPrinterPicker(
+                                    context,
+                                    c.printer,
+                                    configured: c.configuredPrinters,
+                                    onConfigurePrinters: () => openSetup = true,
+                                  );
+                                  if (openSetup && context.mounted) {
+                                    await _openPrinterSetup();
+                                  } else if (selected != null) {
+                                    await c.changePrinter(selected);
+                                  }
+                                },
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 16,
+                                color: Color(0xff9a9aa2),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  c.printer.presetName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xffefeff0),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: c.activePrinterConnection != null
+                              ? orcaActiveFill
+                              : orcaInputBg,
+                          border: Border.all(
+                            color: c.activePrinterConnection != null
+                                ? orcaAccent
+                                : orcaInputBorder,
+                          ),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: IconButton(
+                          key: const Key('sidebar-printer-wifi'),
+                          tooltip: 'Printer Wi-Fi connection',
+                          padding: EdgeInsets.zero,
+                          onPressed: c.busy ? null : _openPrinterConnection,
+                          icon: Icon(
+                            Icons.wifi,
+                            size: 18,
+                            color: c.activePrinterConnection != null
+                                ? orcaAccent
+                                : const Color(0xffd0d0d5),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                  child: Text(
+                    '${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} × ${c.printer.height.toInt()} mm · ${PrinterModelGroup.formatNozzleDiameter(c.printer.nozzle)} · '
+                    '${c.isFixedMultiExtruder ? 'Toolheads: ${c.printer.extruders}' : c.isMultiExtruder ? 'Nozzles: ${c.printer.extruders} + AMS' : c.supportsMultiColor ? 'AMS / Multi-color' : 'Single color'}',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xff9a9aa2),
+                    ),
+                  ),
+                ),
+                _filamentSection(),
+                _heading(
+                  'Process',
+                  Icons.layers_outlined,
+                  trailing: _scopeSegmentedToggle(),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                  child: Row(
+                    children: [
+                      if (objectMode && c.selection != null)
                         Expanded(
                           child: Text(
-                            c.printer.presetName,
-                            maxLines: 2,
+                            c.selection!.name,
+                            maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: orcaAccent,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
+                        )
+                      else
+                        const Spacer(),
+                      const Text(
+                        'Advanced',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xffb2b3b5),
                         ),
-                        const Icon(Icons.unfold_more),
-                      ],
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Text(
-                    '${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} × ${c.printer.height.toInt()} mm · Extruders: ${c.printer.extruders}',
-                    style: const TextStyle(fontSize: 11, color: Colors.white60),
-                  ),
-                ),
-                _heading('Project filaments', Icons.adjust),
-                for (var slot = 0; slot < c.filamentNames.length; slot++)
-                  _preset(
-                    '${slot + 1} · ${c.filamentNames[slot]}',
-                    c.filaments,
-                    true,
-                    slot: slot,
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Wrap(
-                    children: [
-                      TextButton.icon(
-                        onPressed: c.busy || c.filamentNames.length >= 16
-                            ? null
-                            : () => _selectPreset(
-                                c.filaments,
-                                true,
-                                slot: c.filamentNames.length,
-                              ),
-                        icon: const Icon(Icons.add),
-                        label: const Text('Filament'),
                       ),
-                      if (c.filamentNames.length > 1)
-                        IconButton(
-                          tooltip: 'Remove last filament',
-                          onPressed: c.busy ? null : c.removeLastFilament,
-                          icon: const Icon(Icons.remove_circle_outline),
-                        ),
-                    ],
-                  ),
-                ),
-                _heading('Process', Icons.tune),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Wrap(
-                    spacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Global'),
-                        selected: !objectMode,
-                        onSelected: (_) => setState(() => objectMode = false),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Object'),
-                        selected: objectMode,
-                        onSelected: c.selection == null
-                            ? null
-                            : (_) => setState(() => objectMode = true),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Text(
-                            'Advanced',
-                            style: TextStyle(fontSize: 10),
-                          ),
-                          Switch(
+                      const SizedBox(width: 6),
+                      SizedBox(
+                        height: 24,
+                        child: FittedBox(
+                          fit: BoxFit.contain,
+                          child: Switch(
                             value: advanced,
+                            activeThumbColor: Colors.white,
+                            activeTrackColor: orcaAccent,
+                            inactiveThumbColor: const Color(0xffd8d9d9),
+                            inactiveTrackColor: const Color(0xff242428),
                             onChanged: (v) => setState(() => advanced = v),
                           ),
-                        ],
+                        ),
                       ),
                     ],
                   ),
                 ),
-                if (objectMode && c.selection != null)
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text(
-                      c.selection!.name,
-                      style: const TextStyle(color: orcaAccent),
-                    ),
-                  ),
                 _preset(
                   c.processName.isEmpty ? 'Select process' : c.processName,
                   c.processes,
                   false,
                 ),
                 Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      prefixIcon: Icon(Icons.search, size: 18),
-                      hintText: 'Search settings',
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+                  child: SizedBox(
+                    height: 34,
+                    child: TextField(
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xffefeff0),
+                      ),
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(
+                          Icons.search,
+                          size: 16,
+                          color: Color(0xff9a9aa2),
+                        ),
+                        prefixIconConstraints: BoxConstraints(
+                          minWidth: 32,
+                          minHeight: 32,
+                        ),
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 0,
+                        ),
+                        hintText: 'Search settings',
+                        hintStyle: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xff818183),
+                        ),
+                      ),
+                      onChanged: (v) => setState(() => query = v),
                     ),
-                    onChanged: (v) => setState(() => query = v),
                   ),
                 ),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: tabs
-                        .map(
-                          (t) => InkWell(
-                            onTap: () => setState(() => category = t),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 14,
-                              ),
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(
+                Container(
+                  decoration: const BoxDecoration(
+                    border: Border(bottom: BorderSide(color: Color(0xff44444c))),
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: tabs
+                          .map(
+                            (t) => InkWell(
+                              onTap: () => setState(() => category = t),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    bottom: BorderSide(
+                                      color: t == category
+                                          ? orcaAccent
+                                          : Colors.transparent,
+                                      width: 2,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  t,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: t == category
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
                                     color: t == category
-                                        ? orcaAccent
-                                        : Colors.transparent,
-                                    width: 3,
+                                        ? Colors.white
+                                        : const Color(0xff9a9aa2),
                                   ),
                                 ),
                               ),
-                              child: Text(
-                                t,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: t == category
-                                      ? Colors.white
-                                      : Colors.white60,
-                                ),
-                              ),
                             ),
-                          ),
-                        )
-                        .toList(),
+                          )
+                          .toList(),
+                    ),
                   ),
                 ),
                 if (filtered.isEmpty)
@@ -293,17 +854,21 @@ class _SettingsPanelState extends State<SettingsPanel> {
             ),
           ),
           Container(
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: lineColor)),
+              color: orcaTitleBar,
+              border: Border(top: BorderSide(color: Color(0xff3e3e45))),
             ),
             child: Row(
               children: [
-                const Icon(Icons.tune, size: 15, color: Colors.white54),
-                const SizedBox(width: 8),
+                const Icon(Icons.tune, size: 14, color: Color(0xff8e8e93)),
+                const SizedBox(width: 6),
                 Text(
                   '${c.fields.length} engine settings',
-                  style: const TextStyle(fontSize: 10, color: Colors.white54),
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: Color(0xff8e8e93),
+                  ),
                 ),
               ],
             ),
@@ -313,55 +878,189 @@ class _SettingsPanelState extends State<SettingsPanel> {
     );
   }
 
-  Widget _heading(String label, IconData icon) => Container(
-    margin: const EdgeInsets.only(top: 10),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    color: const Color(0xff393a40),
+  Widget _scopeSegmentedToggle() {
+    Widget seg(String label, bool active, VoidCallback? onTap) => InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(11),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(
+          color: active ? orcaAccentDark : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: onTap == null
+                ? Colors.white24
+                : (active ? Colors.white : const Color(0xff9a9aa2)),
+          ),
+        ),
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: orcaInputBg,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: orcaInputBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          seg(
+            'Global',
+            !objectMode,
+            () => setState(() => objectMode = false),
+          ),
+          seg(
+            'Objects',
+            objectMode,
+            c.selection == null ? null : () => setState(() => objectMode = true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _comboBox({required VoidCallback? onTap, required Widget child}) =>
+      Material(
+        color: orcaInputBg,
+        borderRadius: BorderRadius.circular(4),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(4),
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              border: Border.all(color: orcaInputBorder),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            alignment: Alignment.centerLeft,
+            child: child,
+          ),
+        ),
+      );
+
+  Widget _heading(
+    String label,
+    IconData icon, {
+    Widget? trailing,
+    double topMargin = 6,
+  }) => Container(
+    margin: EdgeInsets.only(top: topMargin),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: const BoxDecoration(
+      color: orcaSectionBg,
+      border: Border.symmetric(
+        horizontal: BorderSide(color: Color(0xff42424a)),
+      ),
+    ),
     child: Row(
       children: [
-        Icon(icon, size: 17),
-        const SizedBox(width: 9),
-        Text(
-          label,
-          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        Icon(icon, size: 15, color: orcaAccent),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            label,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
+              color: Color(0xffefeff0),
+            ),
+          ),
         ),
+        ?trailing,
       ],
     ),
   );
+
   Widget _preset(
     String label,
     List<Map<String, dynamic>> entries,
     bool filament, {
     int slot = 0,
-  }) => Padding(
-    padding: const EdgeInsets.all(12),
-    child: OutlinedButton(
-      onPressed: c.busy || entries.isEmpty
-          ? null
-          : () => _selectPreset(entries, filament, slot: slot),
+  }) {
+    final badgeColor = filament && slot < c.filamentColors.length
+        ? c.filamentColors[slot]
+        : orcaAccent;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
       child: Row(
         children: [
           if (filament) ...[
-            const Icon(Icons.circle, color: orcaAccent, size: 16),
-            const SizedBox(width: 8),
+            Container(
+              width: 22,
+              height: 22,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: badgeColor,
+                borderRadius: BorderRadius.circular(3),
+              ),
+              child: Text(
+                '${slot + 1}',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
           ],
           Expanded(
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12),
+            child: _comboBox(
+              onTap: c.busy || entries.isEmpty
+                  ? null
+                  : () => _selectPreset(entries, filament, slot: slot),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.keyboard_arrow_down,
+                    size: 16,
+                    color: Color(0xff9a9aa2),
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xffefeff0),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          const Icon(Icons.expand_more, size: 17),
-          IconButton(
-            tooltip: filament ? 'Save filament preset' : 'Save process preset',
-            icon: const Icon(Icons.save_outlined, size: 18),
-            onPressed: c.busy ? null : () => _savePreset(filament, slot),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: 30,
+            height: 30,
+            child: IconButton(
+              tooltip: filament
+                  ? 'Save filament preset'
+                  : 'Save process preset',
+              padding: EdgeInsets.zero,
+              icon: const Icon(
+                Icons.save_outlined,
+                size: 16,
+                color: Color(0xffb2b3b5),
+              ),
+              onPressed: c.busy ? null : () => _savePreset(filament, slot),
+            ),
           ),
         ],
       ),
-    ),
-  );
+    );
+  }
   Future<void> _savePreset(bool filament, int slot) async {
     final controller = TextEditingController(
       text:
@@ -442,7 +1141,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
                           (e) => ListTile(
                             title: Text(e['name'] as String),
                             subtitle: e['user'] == true
-                                ? const Text('Custom preset · On this iPad')
+                                ? Text(
+                                    defaultTargetPlatform ==
+                                            TargetPlatform.android
+                                        ? 'Custom preset · On this tablet'
+                                        : 'Custom preset · On this iPad',
+                                  )
                                 : null,
                             trailing: e['user'] == true
                                 ? IconButton(
@@ -513,15 +1217,17 @@ class _SettingsPanelState extends State<SettingsPanel> {
   Widget _field(Map<String, dynamic> f) {
     final key = f['key'] as String,
         value = c.setting(key, perObject: objectMode),
-        type = f['type'] as int;
+        type = f['type'] as int,
+        unit = (f['unit'] as String?) ?? '';
     final modified = objectMode
         ? c.selection?.overrides.containsKey(key) ?? false
         : c.overrides.containsKey(key);
+    final disabled = c.busy || f['readonly'] == true;
     return Container(
       decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xff393a40))),
+        border: Border(bottom: BorderSide(color: Color(0xff38383f))),
       ),
-      padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+      padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
       child: Row(
         children: [
           Expanded(
@@ -531,47 +1237,103 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 f['label'] as String,
                 style: TextStyle(
                   fontSize: 12,
-                  color: modified ? const Color(0xffffbd62) : Colors.white70,
+                  color: modified
+                      ? orcaModifiedColor
+                      : const Color(0xffd6d6da),
                 ),
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           if (type == 8)
-            Switch(
-              value: value == '1',
-              onChanged: c.busy || f['readonly'] == true
-                  ? null
-                  : (v) =>
-                        c.setSetting(key, v ? '1' : '0', perObject: objectMode),
+            SizedBox(
+              width: 108,
+              height: 28,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Checkbox(
+                  value: value == '1',
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  onChanged: disabled
+                      ? null
+                      : (v) => c.setSetting(
+                          key,
+                          v == true ? '1' : '0',
+                          perObject: objectMode,
+                        ),
+                ),
+              ),
             )
           else
             SizedBox(
-              width: 105,
-              child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, 42),
-                ),
-                onPressed: c.busy || f['readonly'] == true
-                    ? null
-                    : () => _edit(f, value),
-                child: Text(
-                  value.replaceAll('\n', ' ↵ '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 11),
+              width: 108,
+              child: Material(
+                color: disabled ? const Color(0xff333337) : orcaInputBg,
+                borderRadius: BorderRadius.circular(3),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(3),
+                  onTap: disabled ? null : () => _edit(f, value),
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: modified ? orcaModifiedColor : orcaInputBorder,
+                      ),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Row(
+                      children: [
+                        if (type == 9) ...[
+                          const Icon(
+                            Icons.keyboard_arrow_down,
+                            size: 13,
+                            color: Color(0xff9a9aa2),
+                          ),
+                          const SizedBox(width: 3),
+                        ],
+                        Expanded(
+                          child: Text(
+                            value.replaceAll('\n', ' ↵ '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: disabled
+                                  ? const Color(0xff818183)
+                                  : const Color(0xffefeff0),
+                            ),
+                          ),
+                        ),
+                        if (unit.isNotEmpty && type != 9) ...[
+                          const SizedBox(width: 4),
+                          Text(
+                            unit,
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Color(0xff8e8e93),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
           SizedBox(
-            width: 28,
+            width: 24,
             child: modified
                 ? IconButton(
                     padding: EdgeInsets.zero,
                     tooltip: 'Reset to preset value',
                     onPressed: () => c.resetSetting(key, perObject: objectMode),
-                    icon: const Icon(Icons.undo, size: 15),
+                    icon: const Icon(
+                      Icons.undo,
+                      size: 14,
+                      color: orcaModifiedColor,
+                    ),
                   )
                 : null,
           ),

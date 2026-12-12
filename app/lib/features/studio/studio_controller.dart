@@ -6,20 +6,32 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../domain/mesh.dart';
+import '../../domain/plate_layout.dart';
 import '../../domain/cut_plane.dart';
 import '../../domain/scene.dart';
 import '../../domain/object_transform.dart';
 import '../../domain/selection_tools.dart';
 import '../../domain/print_settings.dart';
+import '../../domain/multicolor.dart';
+import '../../domain/printer_connection.dart';
 import '../../domain/preset_catalog.dart';
 import '../../domain/toolpath.dart';
 import '../../services/slicer_engine.dart';
 import '../../services/workspace_engine.dart';
 import '../../services/user_presets.dart';
+import '../../services/printer_selection.dart';
+import '../../services/printer_connection_store.dart';
+import '../../services/print_host_client.dart';
 import '../device/printer_controller.dart';
 import '../device/cloud_controller.dart';
 
 class StudioController extends ChangeNotifier {
+  StudioController({
+    this.setupStore,
+    this.connectionStore,
+    this.hostClient = const PrintHostClient(),
+  });
+  final PrintHostClient hostClient;
   List<SceneObject> objects = [];
   List<String> plates = ['Plate 1'];
   Set<int> lockedPlates = {};
@@ -277,11 +289,19 @@ class StudioController extends ChangeNotifier {
     }
     final length = math.sqrt(normal.fold(0.0, (v, n) => v + n * n));
     if (length < .000001) return false;
+    final plateOffset = PlateLayout.plateOffset(
+      activePlate,
+      plates.length,
+      printer.bed,
+      printer.depth,
+    );
     _cutPlane = plane.copyWith(
       version: ++_cutVersion,
       origin: [
-        origin[0] + (viewportCoordinates ? printer.bed / 2 : 0),
-        origin[1] + (viewportCoordinates ? printer.depth / 2 : 0),
+        origin[0] +
+            (viewportCoordinates ? printer.bed / 2 - plateOffset[0] : 0),
+        origin[1] +
+            (viewportCoordinates ? printer.depth / 2 - plateOffset[1] : 0),
         origin[2],
       ],
       normal: normal.map((n) => n / length).toList(),
@@ -298,13 +318,19 @@ class StudioController extends ChangeNotifier {
   Map<String, Object?>? get cutViewport {
     final plane = _cutPlane;
     if (plane == null) return null;
+    final plateOffset = PlateLayout.plateOffset(
+      activePlate,
+      plates.length,
+      printer.bed,
+      printer.depth,
+    );
     return {
       'id': plane.id,
       'revision': plane.revision,
       'version': plane.version,
       'origin': [
-        plane.origin[0] - printer.bed / 2,
-        plane.origin[1] - printer.depth / 2,
+        plane.origin[0] + plateOffset[0] - printer.bed / 2,
+        plane.origin[1] + plateOffset[1] - printer.depth / 2,
         plane.origin[2],
       ],
       'normal': plane.normal,
@@ -432,6 +458,167 @@ class StudioController extends ChangeNotifier {
   Set<String> processKeys = {};
   List<Map<String, dynamic>> userPresets = [];
   UserPresets? _userLibrary;
+  PrinterSetupStore? setupStore;
+  PrinterConnectionStore? connectionStore;
+  Map<String, PrinterConnectionConfig> printerConnections = const {};
+  PrinterConnectionConfig? get activePrinterConnection =>
+      printerConnections[printer.id];
+
+  /// Whether the active printer has a configured or active network connection
+  /// (Bambu Lab LAN or an OrcaSlicer Wi-Fi print host).
+  bool get hasNetworkPrinter =>
+      network.connected || activePrinterConnection != null;
+
+  /// Whether the active network connection supports direct G-code/3MF upload
+  /// and remote print start from the app.
+  bool get supportsDirectPrintUpload {
+    if (network.connected) return true;
+    final type = activePrinterConnection?.hostType;
+    if (type == null) return false;
+    return switch (type) {
+      PrintHostType.moonraker ||
+      PrintHostType.octoprint ||
+      PrintHostType.prusaLink ||
+      PrintHostType.duet ||
+      PrintHostType.bambuLan => true,
+      _ => false,
+    };
+  }
+
+  /// Whether the top-bar Print button can immediately send and start a print.
+  bool get canPrintToNetwork {
+    if (busy || network.busy || !hasNetworkPrinter) return false;
+    if (network.connected) return printPackage != null;
+    final conn = activePrinterConnection;
+    if (conn == null) return false;
+    if (conn.hostType == PrintHostType.bambuLan) {
+      return printPackage != null && conn.validate() == null;
+    }
+    return output != null;
+  }
+
+  /// Uploads the sliced G-code (or Bambu `.gcode.3mf`) to the active network
+  /// printer and immediately starts printing.
+  Future<PrintHostActionResult> printToNetwork({
+    bool leveling = true,
+    List<int> amsMapping = const [],
+  }) async {
+    if (busy || network.busy) {
+      return const PrintHostActionResult(
+        false,
+        'Another operation is currently in progress.',
+      );
+    }
+    final conn = activePrinterConnection;
+    final useBambuLan =
+        network.connected || conn?.hostType == PrintHostType.bambuLan;
+    if (useBambuLan) {
+      if (printPackage == null) {
+        return const PrintHostActionResult(
+          false,
+          'Slice a build plate first before printing.',
+        );
+      }
+      if (!network.connected) {
+        if (conn == null || conn.validate() != null) {
+          return const PrintHostActionResult(
+            false,
+            'Connect your Bambu Lab printer in the Device tab first.',
+          );
+        }
+        status = 'Connecting to ${conn.host} …';
+        notifyListeners();
+        await network.connect(
+          host: conn.host,
+          serial: conn.serialNumber,
+          code: conn.accessCode,
+          printer: printer.label,
+        );
+        if (!network.connected) {
+          final msg =
+              network.error ?? 'Could not connect to Bambu Lab printer.';
+          error = msg;
+          status = 'Connection failed';
+          notifyListeners();
+          return PrintHostActionResult(false, msg);
+        }
+      }
+      if (network.model != null && network.model != printer.label) {
+        const msg =
+            'The active printer profile does not match the connected Bambu printer model.';
+        error = msg;
+        notifyListeners();
+        return const PrintHostActionResult(false, msg);
+      }
+      error = null;
+      status = 'Uploading and starting print on ${printer.label} …';
+      notifyListeners();
+      await network.sendPrint(
+        printPackage!,
+        projectName,
+        start: true,
+        amsMapping: amsMapping,
+        leveling: leveling,
+      );
+      if (network.error != null) {
+        final msg = network.error!;
+        error = msg;
+        status = 'Print upload failed';
+        notifyListeners();
+        return PrintHostActionResult(false, msg);
+      }
+      final okMsg = 'Sent $projectName to ${printer.label} and started print.';
+      status = okMsg;
+      notifyListeners();
+      return PrintHostActionResult(true, okMsg);
+    }
+
+    if (conn == null) {
+      return const PrintHostActionResult(
+        false,
+        'No network printer connection is configured.',
+      );
+    }
+    if (output == null) {
+      return const PrintHostActionResult(
+        false,
+        'Slice a build plate first before printing.',
+      );
+    }
+    busy = true;
+    error = null;
+    status = 'Uploading G-code and starting print on ${conn.hostType.label} …';
+    notifyListeners();
+    try {
+      final res = await hostClient.uploadGcode(
+        conn,
+        output!,
+        '$projectName.gcode',
+        startPrint: true,
+      );
+      if (res.ok) {
+        status = res.message;
+        error = null;
+      } else {
+        error = res.message;
+        status = 'Print upload failed';
+      }
+      return res;
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+  List<String> configuredPrinterIds = [];
+  bool needsPrinterSetup = false;
+  List<PrinterProfile> get configuredPrinters {
+    if (configuredPrinterIds.isEmpty) return const [];
+    final byId = {for (final p in PrinterProfile.values) p.id: p};
+    return [
+      for (final id in configuredPrinterIds)
+        if (byId.containsKey(id)) byId[id]!,
+    ];
+  }
   List<SceneObject> _clipboard = [];
   bool get canPaste => _clipboard.isNotEmpty && !busy;
   List<SceneObject> get selectedObjects =>
@@ -440,6 +627,329 @@ class StudioController extends ChangeNotifier {
   List<String> get filamentNames =>
       (baseProfile['filament_settings_id'] as List? ?? [filamentName])
           .cast<String>();
+
+  int _filamentColorVersion = 0;
+  int get filamentColorVersion => _filamentColorVersion;
+
+  bool get isMultiExtruder => printer.extruders > 1;
+
+  bool get isSingleExtruderMultiMaterial {
+    final raw = baseProfile['single_extruder_multi_material'];
+    if (raw == null) return printer.isBambu;
+    return '$raw' == '1' || raw == true;
+  }
+
+  /// Matches OrcaSlicer's `Sidebar::should_show_SEMM_buttons()`:
+  /// dynamic AMS / MMU / CFS / ACE multi-material printers allow adding and
+  /// removing filament slots freely (up to 16).
+  bool get isDynamicMultiMaterial =>
+      isSingleExtruderMultiMaterial || printer.isBambu;
+
+  /// Matches OrcaSlicer's fixed multi-extruder / toolchanger / IDEX mode:
+  /// physical extruder slots match `printer.extruders` (e.g. 4 on Snapmaker U1).
+  bool get isFixedMultiExtruder =>
+      printer.extruders > 1 && !isDynamicMultiMaterial;
+
+  /// Derived directly from the active OrcaSlicer printer profile: true when the
+  /// printer has multiple nozzles/toolheads OR single-extruder multi-material
+  /// (AMS / MMU / CFS / ACE) support.
+  bool get supportsMultiColor =>
+      printer.extruders > 1 || isDynamicMultiMaterial;
+
+  /// Per-slot virtual mixed-filament flags (`filament_is_mixed`).
+  List<bool> get filamentIsMixedFlags {
+    final count = math.max(1, filamentNames.length);
+    final raw = baseProfile['filament_is_mixed'];
+    return List<bool>.generate(count, (i) {
+      if (raw is List && i < raw.length) {
+        return '${raw[i]}' == '1' || raw[i] == true;
+      }
+      return false;
+    });
+  }
+
+  List<int> get physicalFilamentIndices {
+    final flags = filamentIsMixedFlags;
+    return [
+      for (var i = 0; i < flags.length; i++)
+        if (!flags[i]) i,
+    ];
+  }
+
+  List<int> get mixedFilamentIndices {
+    final flags = filamentIsMixedFlags;
+    return [
+      for (var i = 0; i < flags.length; i++)
+        if (flags[i]) i,
+    ];
+  }
+
+  int get physicalFilamentCount => physicalFilamentIndices.length;
+
+  /// Returns 1-based physical component slot indices for mixed filament [slot].
+  List<int> mixedComponentsForSlot(int slot) {
+    final raw = baseProfile['filament_mixed_components'];
+    if (raw is! List || slot < 0 || slot >= raw.length) return const [];
+    return '${raw[slot]}'
+        .split(',')
+        .map((s) => int.tryParse(s.trim()))
+        .whereType<int>()
+        .toList();
+  }
+
+  /// Returns component mixing ratios (summing to 1.0) for mixed filament [slot].
+  List<double> mixedRatiosForSlot(int slot) {
+    final raw = baseProfile['filament_mixed_sublayer_ratios'];
+    if (raw is! List || slot < 0 || slot >= raw.length) return const [];
+    return '${raw[slot]}'
+        .split(',')
+        .map((s) => double.tryParse(s.trim()))
+        .whereType<double>()
+        .toList();
+  }
+
+  /// Adds an OrcaSlicer 2.5.3 virtual mixed-color filament composed of 2–3
+  /// physical filaments (`oneBasedComponents`) with [ratios] summing to 1.0.
+  Future<void> addMixedFilament({
+    required List<int> oneBasedComponents,
+    required List<double> ratios,
+    String? customName,
+  }) async {
+    if (busy ||
+        !supportsMultiColor ||
+        filamentNames.length >= 16 ||
+        oneBasedComponents.length < 2 ||
+        oneBasedComponents.length > 3 ||
+        oneBasedComponents.length != ratios.length) {
+      return;
+    }
+    final physCount = physicalFilamentCount;
+    if (physCount < 2) return;
+    final cleanComponents = [
+      for (final c in oneBasedComponents) c.clamp(1, filamentNames.length),
+    ];
+    final sum = ratios.fold(0.0, (a, b) => a + math.max(0.05, b));
+    final normRatios = [
+      for (final r in ratios) math.max(0.05, r) / (sum > 0 ? sum : 1.0),
+    ];
+    final currentColors = filamentColors;
+    var rSum = 0.0, gSum = 0.0, bSum = 0.0;
+    for (var i = 0; i < cleanComponents.length; i++) {
+      final col = currentColors[cleanComponents[i] - 1];
+      rSum += col.r * normRatios[i];
+      gSum += col.g * normRatios[i];
+      bSum += col.b * normRatios[i];
+    }
+    final blended = Color.from(
+      alpha: 1.0,
+      red: rSum.clamp(0.0, 1.0),
+      green: gSum.clamp(0.0, 1.0),
+      blue: bSum.clamp(0.0, 1.0),
+    );
+    final mixedHex = FilamentPalette.toHex(blended);
+    final label =
+        customName?.trim().isNotEmpty == true
+        ? customName!.trim()
+        : 'Mix ${cleanComponents.join('+')}';
+
+    _checkpoint();
+    final next = Map<String, dynamic>.from(baseProfile);
+    final names = [...filamentNames, label];
+    final targetCount = names.length;
+    final seedIndex = cleanComponents.first - 1;
+
+    for (final key in next.keys.toList()) {
+      if (key == 'filament_settings_id' ||
+          key == 'filament_colour' ||
+          key == 'filament_map' ||
+          key == 'flush_volumes_matrix' ||
+          key == 'flush_volumes_vector' ||
+          key == 'filament_is_mixed' ||
+          key == 'filament_mixed_components' ||
+          key == 'filament_mixed_sublayer_ratios' ||
+          key == 'nozzle_diameter' ||
+          key == 'extruder_colour' ||
+          key == 'extruder_offset' ||
+          key == 'printable_area' ||
+          key == 'extruder_printable_area') {
+        continue;
+      }
+      final val = next[key];
+      if (val is List &&
+          val.length == targetCount - 1 &&
+          (filamentKeys.contains(key) || key.startsWith('filament_'))) {
+        final seed = val.isNotEmpty
+            ? val[seedIndex.clamp(0, val.length - 1)]
+            : '0';
+        next[key] = [...val, seed];
+      }
+    }
+
+    final colors = [...filamentColorHexes, mixedHex];
+    final mapInts = [...filamentExtruderMap, filamentExtruderMap[seedIndex]];
+    final isMixed = [
+      for (final flag in filamentIsMixedFlags) flag ? '1' : '0',
+      '1',
+    ];
+    final compList = List<String>.generate(targetCount, (i) {
+      if (i == targetCount - 1) return cleanComponents.join(',');
+      final existing = baseProfile['filament_mixed_components'];
+      return existing is List && i < existing.length ? '${existing[i]}' : '';
+    });
+    final ratioList = List<String>.generate(targetCount, (i) {
+      if (i == targetCount - 1) {
+        return normRatios.map((v) => v.toStringAsFixed(2)).join(',');
+      }
+      final existing = baseProfile['filament_mixed_sublayer_ratios'];
+      return existing is List && i < existing.length ? '${existing[i]}' : '';
+    });
+
+    final matrix = FlushVolumeCalculator.computeMatrix(
+      colors: [for (final hex in colors) FilamentPalette.parseHex(hex)],
+      extruderMap: mapInts,
+    );
+
+    next['filament_settings_id'] = names;
+    next['filament_colour'] = colors;
+    next['filament_map'] = [for (final e in mapInts) '$e'];
+    next['filament_is_mixed'] = isMixed;
+    next['filament_mixed_components'] = compList;
+    next['filament_mixed_sublayer_ratios'] = ratioList;
+    next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
+    next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+      matrix,
+      targetCount,
+    );
+    baseProfile = next;
+    _filamentColorVersion++;
+    _changed();
+    status = 'Added mixed filament ($label)';
+    await _run('Adding mixed filament …', _refreshSchema);
+  }
+
+  /// Removes the last virtual mixed filament slot (never removes fixed physical
+  /// toolheads).
+  Future<void> removeLastMixedFilament() async {
+    final mixed = mixedFilamentIndices;
+    if (busy || mixed.isEmpty) return;
+    await removeLastFilament();
+  }
+
+  /// Parsed per-extruder nozzle diameters (e.g. `[0.4, 0.4, 0.4, 0.4]` on
+  /// Snapmaker U1 or `[0.4, 0.6, 0.4, 0.6]` on mixed-nozzle setups).
+  List<double> get nozzleDiameters {
+    final raw = baseProfile['nozzle_diameter'];
+    final count = math.max(1, printer.extruders);
+    if (raw is List && raw.isNotEmpty) {
+      return List<double>.generate(count, (i) {
+        final item = raw[i < raw.length ? i : raw.length - 1];
+        return double.tryParse('$item') ?? printer.nozzle;
+      });
+    }
+    return List<double>.filled(count, printer.nozzle);
+  }
+
+  /// Hex color strings (`#RRGGBB`) for each project filament slot.
+  List<String> get filamentColorHexes {
+    final count = math.max(1, filamentNames.length);
+    final raw = baseProfile['filament_colour'];
+    return List<String>.generate(count, (i) {
+      if (raw is List && i < raw.length && '${raw[i]}'.trim().isNotEmpty) {
+        return FilamentPalette.toHex(
+          FilamentPalette.parseHex(
+            '${raw[i]}',
+            fallback: FilamentPalette.parseHex(
+              FilamentPalette.defaultHexForSlot(i),
+            ),
+          ),
+        );
+      }
+      return FilamentPalette.defaultHexForSlot(i);
+    });
+  }
+
+  /// Flutter `Color` objects for each project filament slot.
+  List<Color> get filamentColors => [
+    for (final hex in filamentColorHexes) FilamentPalette.parseHex(hex),
+  ];
+
+  /// Normalized RGBA `[r, g, b, 1.0]` lists passed to OpenGL / Metal viewports.
+  List<List<double>> get filamentColorRgba => [
+    for (final color in filamentColors) FilamentPalette.toRgbaList(color),
+  ];
+
+  /// 1-based physical extruder / toolhead index (`1..printer.extruders`) for
+  /// every project filament slot.
+  List<int> get filamentExtruderMap {
+    final count = math.max(1, filamentNames.length);
+    final maxExt = math.max(1, printer.extruders);
+    final raw = baseProfile['filament_map'];
+    return List<int>.generate(count, (i) {
+      if (raw is List && i < raw.length) {
+        final parsed = int.tryParse('${raw[i]}');
+        if (parsed != null && parsed >= 1 && parsed <= maxExt) {
+          return parsed;
+        }
+      }
+      return maxExt > 1 ? (i % maxExt) + 1 : 1;
+    });
+  }
+
+  /// `N × N` flushing / purge volume matrix in mm³.
+  List<int> get flushVolumesMatrix {
+    final n = math.max(1, filamentNames.length);
+    final raw = baseProfile['flush_volumes_matrix'];
+    if (raw is List && raw.length == n * n) {
+      return [
+        for (final entry in raw) (int.tryParse('$entry') ?? 0).clamp(0, 1200),
+      ];
+    }
+    return FlushVolumeCalculator.computeMatrix(
+      colors: filamentColors,
+      extruderMap: filamentExtruderMap,
+    );
+  }
+
+  bool get primeTowerEnabled {
+    if (overrides.containsKey('enable_prime_tower')) {
+      return overrides['enable_prime_tower'] == '1';
+    }
+    return usedFilamentsOnPlate(activePlate).length > 1;
+  }
+
+  /// Set of 1-based project filament slots actually referenced by objects or
+  /// color-painted facets on [plate].
+  Set<int> usedFilamentsOnPlate(int plate) {
+    final maxSlot = math.max(1, filamentNames.length);
+    final used = <int>{};
+    for (final o in printableObjects(plate)) {
+      if (o.volumeType == 'part') {
+        final base = o.filament.clamp(1, maxSlot);
+        used.add(base);
+        final painted = o.paint['material'];
+        if (painted != null) {
+          for (final slot in painted.values) {
+            if (slot >= 1 && slot <= maxSlot) used.add(slot);
+          }
+        }
+      }
+    }
+    if (used.isEmpty) used.add(1);
+    return used;
+  }
+
+  Set<int> get usedFilamentsOnActivePlate => usedFilamentsOnPlate(activePlate);
+
+  String toolheadLabelForSlot(int zeroBasedSlot, {bool compact = false}) {
+    final map = filamentExtruderMap;
+    final ext = zeroBasedSlot < map.length ? map[zeroBasedSlot] : 1;
+    return FilamentPalette.toolheadLabel(
+      ext,
+      printer.extruders,
+      isBambu: printer.isBambu,
+      compact: compact,
+    );
+  }
   List<Map<String, dynamic>> fields = [];
   Map<String, String> values = {};
   PresetCatalog? catalog;
@@ -487,11 +997,31 @@ class StudioController extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> initialize() async {
+  Future<void> initialize({bool restoreSavedPrinter = false}) async {
     busy = true;
     try {
       await cloud.restore();
       catalog = await PresetCatalog.load();
+      if ((setupStore == null || connectionStore == null) &&
+          (Platform.isIOS || Platform.isAndroid)) {
+        final docs = await getApplicationDocumentsDirectory();
+        setupStore ??= PrinterSetupStore(File('${docs.path}/printer-setup.json'));
+        connectionStore ??= PrinterConnectionStore(
+          File('${docs.path}/printer-connections.json'),
+        );
+      }
+      if (setupStore != null) {
+        final setup = await setupStore!.read();
+        configuredPrinterIds = setup.selectedPresetIds;
+        needsPrinterSetup = !setup.completed;
+        if (restoreSavedPrinter && setup.completed) {
+          final preferred = setup.resolveActive();
+          if (preferred != null) printer = preferred;
+        }
+      }
+      if (connectionStore != null) {
+        printerConnections = await connectionStore!.read();
+      }
       await _loadProfile();
       if (Platform.isIOS || Platform.isAndroid) {
         _userLibrary = UserPresets(
@@ -509,6 +1039,77 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> applyPrinterSetup(
+    List<String> presetIds, {
+    String? activePresetId,
+  }) async {
+    final validById = {for (final p in PrinterProfile.values) p.id: p};
+    final seen = <String>{};
+    final filtered = <String>[
+      for (final id in presetIds)
+        if (validById.containsKey(id) && seen.add(id)) id,
+    ];
+    final effective = filtered.isNotEmpty ? filtered : [PrinterProfile.p1s.id];
+    final targetId =
+        activePresetId != null && validById.containsKey(activePresetId)
+        ? activePresetId
+        : effective.first;
+    configuredPrinterIds = List.unmodifiable(effective);
+    needsPrinterSetup = false;
+    if (setupStore != null) {
+      try {
+        await setupStore!.write(
+          PrinterSetupData(
+            completed: true,
+            selectedPresetIds: configuredPrinterIds,
+            activePresetId: targetId,
+          ),
+        );
+      } catch (e) {
+        error = e.toString();
+      }
+    }
+    final target = validById[targetId]!;
+    if (target != printer) {
+      await changePrinter(target);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<void> savePrinterConnection(PrinterConnectionConfig config) async {
+    final next = Map<String, PrinterConnectionConfig>.of(printerConnections)
+      ..[printer.id] = config;
+    printerConnections = Map.unmodifiable(next);
+    status = '${config.hostType.label} Wi-Fi settings saved';
+    error = null;
+    if (connectionStore != null) {
+      try {
+        await connectionStore!.write(printerConnections);
+      } catch (e) {
+        error = e.toString();
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> clearPrinterConnection() async {
+    if (!printerConnections.containsKey(printer.id)) return;
+    final next = Map<String, PrinterConnectionConfig>.of(printerConnections)
+      ..remove(printer.id);
+    printerConnections = Map.unmodifiable(next);
+    status = 'Wi-Fi settings removed';
+    error = null;
+    if (connectionStore != null) {
+      try {
+        await connectionStore!.write(printerConnections);
+      } catch (e) {
+        error = e.toString();
+      }
+    }
+    notifyListeners();
+  }
+
   Future<void> _loadProfile() async {
     await catalog?.loadForPrinter(printer.vendor);
     baseProfile =
@@ -516,6 +1117,7 @@ class StudioController extends ChangeNotifier {
               await rootBundle.loadString('assets/profiles/${printer.id}.json'),
             )
             as Map<String, dynamic>);
+    _normalizeMultiColorProfile(initToolheads: true);
     processName = baseProfile['print_settings_id'] as String;
     filamentName =
         (baseProfile['filament_settings_id'] as List).first as String;
@@ -601,9 +1203,9 @@ class StudioController extends ChangeNotifier {
     _redo.clear();
   }
 
-  void _changed() {
+  void _changed({bool clearSlices = true}) {
     revision++;
-    plateSlices.clear();
+    if (clearSlices) plateSlices.clear();
     output = null;
     printPackage = null;
     toolpath = null;
@@ -614,7 +1216,7 @@ class StudioController extends ChangeNotifier {
   }
 
   void _render() {
-    final items = plateObjects;
+    final items = objects;
     _viewportObjects = [];
     if (items.isEmpty) {
       renderedMesh = null;
@@ -627,6 +1229,14 @@ class StudioController extends ChangeNotifier {
     for (final o in items) {
       final p = o.transformed();
       final pivot = o.transformPivot;
+      final plateOffset = PlateLayout.plateOffset(
+        o.plate,
+        plates.length,
+        printer.bed,
+        printer.depth,
+      );
+      final shiftX = plateOffset[0] - printer.bed / 2;
+      final shiftY = plateOffset[1] - printer.depth / 2;
       final bounds = List<double>.filled(6, 0);
       for (var k = 0; k < 3; k++) {
         bounds[k] = double.infinity;
@@ -640,31 +1250,27 @@ class StudioController extends ChangeNotifier {
       _viewportObjects.add({
         'id': o.id,
         'name': o.name,
+        'plate': o.plate,
         'volumeType': o.volumeType,
         'paint': o.paintJson,
         'start': cursor ~/ 3,
         'count': o.printable ? o.mesh.triangleCount * 3 : 0,
         'filament': o.filament,
         'pivot': [
-          pivot[0] - printer.bed / 2,
-          pivot[1] - printer.depth / 2,
+          pivot[0] + shiftX,
+          pivot[1] + shiftY,
           pivot[2],
         ],
         'rotation': o.rotation,
         'bounds': [
           for (var k = 0; k < 6; k++)
-            bounds[k] -
-                (k % 3 == 0
-                    ? printer.bed / 2
-                    : k % 3 == 1
-                    ? printer.depth / 2
-                    : 0),
+            bounds[k] + (k % 3 == 0 ? shiftX : k % 3 == 1 ? shiftY : 0),
         ],
       });
       if (!o.printable) continue;
       for (var i = 0; i < p.length; i += 3) {
-        p[i] -= printer.bed / 2;
-        p[i + 1] -= printer.depth / 2;
+        p[i] += shiftX;
+        p[i + 1] += shiftY;
       }
       v.setAll(cursor, p);
       cursor += p.length;
@@ -703,6 +1309,17 @@ class StudioController extends ChangeNotifier {
     _changed();
     try {
       await _loadProfile();
+      if (setupStore != null && !needsPrinterSetup) {
+        await setupStore!.write(
+          PrinterSetupData(
+            completed: true,
+            selectedPresetIds: configuredPrinterIds.isEmpty
+                ? [value.id]
+                : configuredPrinterIds,
+            activePresetId: value.id,
+          ),
+        );
+      }
     } catch (e) {
       error = e.toString();
     } finally {
@@ -741,7 +1358,407 @@ class StudioController extends ChangeNotifier {
     await _run('Loading preset …', _refreshSchema);
   }
 
-  Future<void> setFilament(Map<String, dynamic> preset, int index) async {
+  void _normalizeMultiColorProfile({bool initToolheads = false}) {
+    final next = Map<String, dynamic>.from(baseProfile);
+    final rawNames = next['filament_settings_id'];
+    final names = rawNames is List && rawNames.isNotEmpty
+        ? rawNames.map((e) => '$e').toList()
+        : [filamentName.isNotEmpty ? filamentName : 'Generic PLA'];
+    final maxExt = math.max(1, printer.extruders);
+    final targetCount = initToolheads && maxExt > 1 && names.length < maxExt
+        ? math.min(maxExt, 8)
+        : names.length;
+
+    while (names.length < targetCount) {
+      names.add(names.first);
+    }
+
+    // Resize every filament-vector array in baseProfile to targetCount so
+    // OrcaSlicer's C++ config loader has per-slot values for every toolhead.
+    const vectorFallbackKeys = {
+      'filament_ids',
+      'filament_type',
+      'filament_vendor',
+      'filament_diameter',
+      'filament_density',
+      'filament_cost',
+      'filament_flow_ratio',
+      'filament_max_volumetric_speed',
+      'nozzle_temperature',
+      'nozzle_temperature_initial_layer',
+      'nozzle_temperature_range_low',
+      'nozzle_temperature_range_high',
+      'hot_plate_temp',
+      'hot_plate_temp_initial_layer',
+      'cool_plate_temp',
+      'cool_plate_temp_initial_layer',
+      'eng_plate_temp',
+      'eng_plate_temp_initial_layer',
+      'textured_plate_temp',
+      'textured_plate_temp_initial_layer',
+      'supertack_plate_temp',
+      'supertack_plate_temp_initial_layer',
+      'fan_min_speed',
+      'fan_max_speed',
+      'overhang_fan_speed',
+      'additional_cooling_fan_speed',
+      'close_fan_the_first_layers',
+      'full_fan_speed_layer',
+      'slow_down_for_layer_cooling',
+      'slow_down_layer_time',
+      'slow_down_min_speed',
+      'reduce_fan_stop_start_freq',
+      'filament_retraction_length',
+      'filament_retraction_speed',
+      'filament_deretraction_speed',
+      'filament_z_hop',
+      'filament_z_hop_types',
+      'filament_start_gcode',
+      'filament_end_gcode',
+      'filament_shrink',
+      'filament_soluble',
+      'filament_is_support',
+      'filament_multi_colour',
+      'compatible_printers',
+    };
+    for (final key in {...filamentKeys, ...vectorFallbackKeys}) {
+      final existing = next[key];
+      if (existing is List &&
+          existing.isNotEmpty &&
+          existing.length < targetCount) {
+        final seed = existing.first;
+        next[key] = List<Object?>.generate(
+          targetCount,
+          (i) => i < existing.length ? existing[i] : seed,
+        );
+      }
+    }
+
+    final existingColors = next['filament_colour'] is List
+        ? (next['filament_colour'] as List).map((e) => '$e').toList()
+        : const <String>[];
+    final existingExtruderColors = next['extruder_colour'] is List
+        ? (next['extruder_colour'] as List).map((e) => '$e').toList()
+        : const <String>[];
+    final distinctExistingExtColors = existingExtruderColors.toSet().length > 1;
+    final colors = List<String>.generate(targetCount, (i) {
+      if (i < existingColors.length && existingColors[i].trim().isNotEmpty) {
+        return existingColors[i];
+      }
+      if (distinctExistingExtColors &&
+          i < existingExtruderColors.length &&
+          existingExtruderColors[i].trim().isNotEmpty) {
+        return existingExtruderColors[i];
+      }
+      return FilamentPalette.defaultHexForSlot(i);
+    });
+
+    final existingMap = next['filament_map'] is List
+        ? (next['filament_map'] as List).map((e) => int.tryParse('$e')).toList()
+        : const <int?>[];
+    final mapInts = List<int>.generate(targetCount, (i) {
+      if (i < existingMap.length &&
+          existingMap[i] != null &&
+          existingMap[i]! >= 1 &&
+          existingMap[i]! <= maxExt) {
+        return existingMap[i]!;
+      }
+      return maxExt > 1 ? (i % maxExt) + 1 : 1;
+    });
+
+    final parsedColors = [
+      for (final hex in colors) FilamentPalette.parseHex(hex),
+    ];
+    final matrix = FlushVolumeCalculator.computeMatrix(
+      colors: parsedColors,
+      extruderMap: mapInts,
+    );
+
+    next['filament_settings_id'] = names;
+    next['filament_colour'] = colors;
+    if (maxExt > 1) {
+      next['extruder_colour'] = List<String>.generate(
+        maxExt,
+        (e) => e < colors.length
+            ? colors[e]
+            : FilamentPalette.defaultHexForSlot(e),
+      );
+    }
+    next['filament_map'] = [for (final e in mapInts) '$e'];
+    next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
+    next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+      matrix,
+      targetCount,
+    );
+    baseProfile = next;
+    _filamentColorVersion++;
+  }
+
+  /// Adds a new project filament slot immediately by cloning the active preset
+  /// with a distinct color and sensible default nozzle/toolhead mapping.
+  Future<void> addQuickFilament({int? extruder}) async {
+    if (busy || filamentNames.length >= 16) return;
+    final names = [...filamentNames];
+    final newIndex = names.length;
+    final maxExt = math.max(1, printer.extruders);
+    final chosenExtruder =
+        (extruder ?? (maxExt > 1 ? (newIndex % maxExt) + 1 : 1)).clamp(
+          1,
+          maxExt,
+        );
+
+    final matching = filaments
+        .where((p) => p['name'] == names.first)
+        .firstOrNull;
+    if (matching != null) {
+      await setFilament(
+        matching,
+        newIndex,
+        extruder: chosenExtruder,
+        colorHex: FilamentPalette.defaultHexForSlot(newIndex),
+      );
+      return;
+    }
+
+    _checkpoint();
+    final next = Map<String, dynamic>.from(baseProfile);
+    names.add(names.first);
+    final targetCount = names.length;
+    for (final key in next.keys.toList()) {
+      if (key == 'filament_settings_id' ||
+          key == 'filament_colour' ||
+          key == 'filament_map' ||
+          key == 'flush_volumes_matrix' ||
+          key == 'flush_volumes_vector' ||
+          key == 'nozzle_diameter' ||
+          key == 'extruder_colour' ||
+          key == 'extruder_offset' ||
+          key == 'printable_area' ||
+          key == 'extruder_printable_area') {
+        continue;
+      }
+      final val = next[key];
+      if (val is List &&
+          val.length == targetCount - 1 &&
+          (filamentKeys.contains(key) || key.startsWith('filament_'))) {
+        next[key] = [...val, val.isNotEmpty ? val.first : '0'];
+      }
+    }
+    final colors = [
+      ...filamentColorHexes,
+      FilamentPalette.defaultHexForSlot(newIndex),
+    ];
+    final mapInts = [...filamentExtruderMap, chosenExtruder];
+    final matrix = FlushVolumeCalculator.computeMatrix(
+      colors: [for (final hex in colors) FilamentPalette.parseHex(hex)],
+      extruderMap: mapInts,
+    );
+    next['filament_settings_id'] = names;
+    next['filament_colour'] = colors;
+    next['filament_map'] = [for (final e in mapInts) '$e'];
+    next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
+    next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+      matrix,
+      targetCount,
+    );
+    baseProfile = next;
+    _filamentColorVersion++;
+    _changed();
+    await _run('Adding filament …', _refreshSchema);
+  }
+
+  /// Updates the display/3MF/purge color of project filament [slot].
+  void setFilamentColor(int slot, Color color) {
+    if (busy || slot < 0 || slot >= filamentNames.length) return;
+    _checkpoint();
+    final hex = FilamentPalette.toHex(color);
+    final colors = [...filamentColorHexes];
+    colors[slot] = hex;
+    final next = Map<String, dynamic>.from(baseProfile);
+    next['filament_colour'] = colors;
+    if (printer.extruders > 1) {
+      final extIdx = filamentExtruderMap[slot] - 1;
+      final extColors = next['extruder_colour'] is List
+          ? (next['extruder_colour'] as List).map((e) => '$e').toList()
+          : List<String>.generate(
+              printer.extruders,
+              (i) => FilamentPalette.defaultHexForSlot(i),
+            );
+      while (extColors.length < printer.extruders) {
+        extColors.add(FilamentPalette.defaultHexForSlot(extColors.length));
+      }
+      if (extIdx >= 0 && extIdx < extColors.length) {
+        extColors[extIdx] = hex;
+      }
+      next['extruder_colour'] = extColors;
+    }
+    baseProfile = next;
+    _filamentColorVersion++;
+    status = 'Filament ${slot + 1} color updated ($hex)';
+    notifyListeners();
+  }
+
+  /// Maps project filament [slot] (0-based) to a physical extruder/toolhead
+  /// (`1..printer.extruders`) and updates flushing volumes accordingly.
+  void setFilamentExtruder(int slot, int oneBasedExtruder) {
+    final maxExt = math.max(1, printer.extruders);
+    if (busy || slot < 0 || slot >= filamentNames.length || maxExt <= 1) return;
+    final clamped = oneBasedExtruder.clamp(1, maxExt);
+    final mapInts = [...filamentExtruderMap];
+    if (mapInts[slot] == clamped) return;
+    _checkpoint();
+    mapInts[slot] = clamped;
+    final matrix = FlushVolumeCalculator.computeMatrix(
+      colors: filamentColors,
+      extruderMap: mapInts,
+    );
+    final next = Map<String, dynamic>.from(baseProfile);
+    next['filament_map'] = [for (final e in mapInts) '$e'];
+    next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
+    next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+      matrix,
+      filamentNames.length,
+    );
+    baseProfile = next;
+    overrides = {...overrides, 'filament_map_mode': 'Manual'};
+    _changed();
+    status =
+        'Filament ${slot + 1} assigned to ${FilamentPalette.toolheadLabel(clamped, maxExt, isBambu: printer.isBambu)}';
+    notifyListeners();
+  }
+
+  /// Updates the `N × N` flushing volumes matrix and optional prime-tower /
+  /// flush-into-infill / flush-into-support settings.
+  void setFlushVolumes(
+    List<int> matrix, {
+    bool? enablePrimeTower,
+    bool? flushIntoInfill,
+    bool? flushIntoSupport,
+  }) {
+    final n = filamentNames.length;
+    if (busy || matrix.length != n * n) return;
+    _checkpoint();
+    final clamped = [for (final v in matrix) v.clamp(0, 1200)];
+    final next = Map<String, dynamic>.from(baseProfile);
+    next['flush_volumes_matrix'] = [for (final v in clamped) '$v'];
+    next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+      clamped,
+      n,
+    );
+    baseProfile = next;
+    final nextOverrides = {...overrides};
+    if (enablePrimeTower != null) {
+      nextOverrides['enable_prime_tower'] = enablePrimeTower ? '1' : '0';
+    }
+    if (flushIntoInfill != null) {
+      nextOverrides['flush_into_infill'] = flushIntoInfill ? '1' : '0';
+    }
+    if (flushIntoSupport != null) {
+      nextOverrides['flush_into_support'] = flushIntoSupport ? '1' : '0';
+    }
+    overrides = nextOverrides;
+    _changed();
+    status = 'Flushing volumes updated';
+    notifyListeners();
+  }
+
+  /// Auto-calculates flushing volumes from current filament colors and physical
+  /// nozzle/toolhead assignments (0 mm³ across independent nozzles).
+  void autoCalculateFlushVolumes({double multiplier = 1.0}) {
+    final matrix = FlushVolumeCalculator.computeMatrix(
+      colors: filamentColors,
+      extruderMap: filamentExtruderMap,
+      multiplier: multiplier,
+    );
+    setFlushVolumes(matrix);
+  }
+
+  /// Assigns 1-based [filament] slot to [objectId] or all currently selected
+  /// printable objects on the active plate.
+  void setSelectionFilament(int filament, {String? objectId}) {
+    final clamped = filament.clamp(1, math.max(1, filamentNames.length)).toInt();
+    final targets = objectId != null ? {objectId} : selectedIds;
+    if (busy || targets.isEmpty) return;
+    var anyChanged = false;
+    final updated = [
+      for (final o in objects)
+        if (targets.contains(o.id) &&
+            o.volumeType == 'part' &&
+            o.filament != clamped)
+          () {
+            anyChanged = true;
+            return o.copyWith(filament: clamped);
+          }()
+        else
+          o,
+    ];
+    if (!anyChanged) return;
+    _checkpoint();
+    objects = updated;
+    _changed();
+    status =
+        'Assigned Filament $clamped (${toolheadLabelForSlot(clamped - 1, compact: true)})';
+    notifyListeners();
+  }
+
+  /// Synchronizes project filament slots, material presets, and spool colors
+  /// from loaded Bambu Lab AMS trays.
+  Future<int> syncFilamentsFromAms() async {
+    if (busy) return 0;
+    final activeTrays = network.trays
+        .where(
+          (t) =>
+              '${t['tray_type'] ?? ''}'.trim().isNotEmpty &&
+              '${t['tray_type']}'.toUpperCase() != 'EMPTY',
+        )
+        .take(16)
+        .toList();
+    if (activeTrays.isEmpty) return 0;
+
+    final availablePresets = filaments;
+    final defaultPreset = availablePresets.firstOrNull;
+    for (var i = 0; i < activeTrays.length; i++) {
+      final tray = activeTrays[i];
+      final mat = AmsTrayMatcher.extractMaterial('${tray['tray_type'] ?? ''}');
+      final hex = FilamentPalette.toHex(
+        FilamentPalette.parseHex(
+          tray['tray_color'] as String?,
+          fallback: FilamentPalette.parseHex(
+            FilamentPalette.defaultHexForSlot(i),
+          ),
+        ),
+      );
+      final matched = mat.isNotEmpty
+          ? availablePresets
+                .where(
+                  (p) => AmsTrayMatcher.extractMaterial('${p['name']}') == mat,
+                )
+                .firstOrNull
+          : null;
+      final preset = matched ?? defaultPreset;
+      if (preset != null) {
+        await setFilament(preset, i, colorHex: hex);
+      } else {
+        while (filamentNames.length <= i) {
+          await addQuickFilament();
+        }
+        setFilamentColor(i, FilamentPalette.parseHex(hex));
+      }
+    }
+    while (filamentNames.length > activeTrays.length) {
+      await removeLastFilament();
+    }
+    status = 'Synced ${activeTrays.length} filaments from AMS';
+    notifyListeners();
+    return activeTrays.length;
+  }
+
+  Future<void> setFilament(
+    Map<String, dynamic> preset,
+    int index, {
+    int? extruder,
+    String? colorHex,
+  }) async {
     if (busy || index < 0 || index > 15) return;
     await _run('Loading filament …', () async {
       var current = baseProfile;
@@ -794,39 +1811,70 @@ class StudioController extends ChangeNotifier {
         }
         next[key] = vector;
       }
-      final colors = List<String>.generate(
-        names.length,
-        (i) =>
-            i == index &&
-                config['filament_colour'] is List &&
-                (config['filament_colour'] as List).isNotEmpty
-            ? config['filament_colour'][0] as String
-            : (current['filament_colour'] is List &&
-                  i < (current['filament_colour'] as List).length)
-            ? current['filament_colour'][i] as String
-            : ['#40BF6B', '#408CE6', '#F29D33', '#C74FAB'][i % 4],
+      final existingColors = current['filament_colour'] is List
+          ? (current['filament_colour'] as List).map((e) => '$e').toList()
+          : const <String>[];
+      final colors = List<String>.generate(names.length, (i) {
+        if (i == index && colorHex != null && colorHex.trim().isNotEmpty) {
+          return colorHex;
+        }
+        if (i == index &&
+            i < existingColors.length &&
+            existingColors[i].trim().isNotEmpty) {
+          return existingColors[i];
+        }
+        if (i == index &&
+            config['filament_colour'] is List &&
+            (config['filament_colour'] as List).isNotEmpty &&
+            '${config['filament_colour'][0]}'.trim().isNotEmpty) {
+          return '${config['filament_colour'][0]}';
+        }
+        if (i < existingColors.length && existingColors[i].trim().isNotEmpty) {
+          return existingColors[i];
+        }
+        return FilamentPalette.defaultHexForSlot(i);
+      });
+      final maxExt = math.max(1, printer.extruders);
+      final existingMap = current['filament_map'] is List
+          ? (current['filament_map'] as List)
+                .map((e) => int.tryParse('$e'))
+                .toList()
+          : const <int?>[];
+      final mapInts = List<int>.generate(names.length, (i) {
+        if (i == index && extruder != null) {
+          return extruder.clamp(1, maxExt);
+        }
+        if (i < existingMap.length &&
+            existingMap[i] != null &&
+            existingMap[i]! >= 1 &&
+            existingMap[i]! <= maxExt) {
+          return existingMap[i]!;
+        }
+        return maxExt > 1 ? (i % maxExt) + 1 : 1;
+      });
+      final matrix = FlushVolumeCalculator.computeMatrix(
+        colors: [for (final hex in colors) FilamentPalette.parseHex(hex)],
+        extruderMap: mapInts,
       );
       next['filament_colour'] = colors;
       next['filament_settings_id'] = names;
-      next['filament_map'] = List.filled(names.length, '1');
-      // Same initial purge volumes as the upstream defaults; editable in settings.
-      next['flush_volumes_vector'] = List.filled(names.length * 2, '140');
-      next['flush_volumes_matrix'] = [
-        for (var a = 0; a < names.length; a++)
-          for (var b = 0; b < names.length; b++) a == b ? '0' : '280',
-      ];
+      next['filament_map'] = [for (final e in mapInts) '$e'];
+      next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+        matrix,
+        names.length,
+      );
+      next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
       baseProfile = next;
       filamentName = names.first;
-      if (names.length > 1) {
-        overrides = {...overrides, 'enable_prime_tower': '1'};
-      }
+      _filamentColorVersion++;
       _changed();
       await _refreshSchema();
     });
   }
 
   Future<void> removeLastFilament() async {
-    if (busy || filamentNames.length <= 1) return;
+    final minCount = isFixedMultiExtruder ? math.max(1, printer.extruders) : 1;
+    if (busy || filamentNames.length <= minCount) return;
     _checkpoint();
     final count = filamentNames.length - 1;
     final next = Map<String, dynamic>.from(baseProfile);
@@ -836,18 +1884,30 @@ class StudioController extends ChangeNotifier {
       'filament_colour',
       'filament_settings_id',
       'filament_map',
+      'filament_is_mixed',
+      'filament_mixed_components',
+      'filament_mixed_sublayer_ratios',
     }) {
       final value = next[key];
       if (value is List && value.length > count) {
         next[key] = value.take(count).toList();
       }
     }
-    next['flush_volumes_vector'] = List.filled(count * 2, '140');
-    next['flush_volumes_matrix'] = [
-      for (var a = 0; a < count; a++)
-        for (var b = 0; b < count; b++) a == b ? '0' : '280',
+    final trimmedColors = [
+      for (var i = 0; i < count; i++) filamentColors[i],
     ];
+    final trimmedMap = filamentExtruderMap.take(count).toList();
+    final matrix = FlushVolumeCalculator.computeMatrix(
+      colors: trimmedColors,
+      extruderMap: trimmedMap,
+    );
+    next['flush_volumes_vector'] = FlushVolumeCalculator.vectorFromMatrix(
+      matrix,
+      count,
+    );
+    next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
     baseProfile = next;
+    _filamentColorVersion++;
     objects = objects
         .map(
           (o) => o.copyWith(
@@ -945,21 +2005,24 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<String?> exportUserPresets() async {
-    final file = File(
-      '${(await getTemporaryDirectory()).path}/Bambu-Studio-iPad-Presets.json',
-    );
+    final filename = defaultTargetPlatform == TargetPlatform.android
+        ? 'Orca-Slicer-Mobile-Presets.json'
+        : 'Bambu-Studio-iPad-Presets.json';
+    final file = File('${(await getTemporaryDirectory()).path}/$filename');
     await file.writeAsString(UserPresets.encode(userPresets));
     return file.path;
   }
 
   Future<void> importUserPresets() async {
     if (busy || _userLibrary == null) return;
+    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
     final file = await openFile(
       acceptedTypeGroups: [
-        const XTypeGroup(
-          label: 'iPad user presets',
-          extensions: ['json'],
-          uniformTypeIdentifiers: ['public.json'],
+        XTypeGroup(
+          label: isAndroid ? 'User presets' : 'iPad user presets',
+          extensions: const ['json'],
+          mimeTypes: isAndroid ? const ['application/json', '*/*'] : null,
+          uniformTypeIdentifiers: const ['public.json'],
         ),
       ],
     );
@@ -1134,7 +2197,53 @@ class StudioController extends ChangeNotifier {
             for (final o in objects)
               if (o.parentId == id) o.id,
           };
-    for (final item in plateObjects.where((o) => moving.contains(o.id))) {
+    final movingItems = plateObjects
+        .where((o) => moving.contains(o.id))
+        .toList();
+    final canTransferPlate =
+        plates.length > 1 &&
+        !movingItems.any(
+          (o) => o.parentId != null && !moving.contains(o.parentId),
+        );
+    final dropPlate = canTransferPlate
+        ? PlateLayout.plateAt(
+            object.position[0] + dx,
+            object.position[1] + dy,
+            activePlate,
+            plates.length,
+            printer.bed,
+            printer.depth,
+          )
+        : null;
+    if (dropPlate != null &&
+        dropPlate != activePlate &&
+        !lockedPlates.contains(dropPlate)) {
+      final rel = PlateLayout.relativeOffset(
+        dropPlate,
+        activePlate,
+        plates.length,
+        printer.bed,
+        printer.depth,
+      );
+      for (final item in movingItems) {
+        _replace(
+          item.copyWith(
+            plate: dropPlate,
+            position: [
+              item.position[0] + dx - rel[0],
+              item.position[1] + dy - rel[1],
+              item.position[2],
+            ],
+          ),
+        );
+      }
+      activePlate = dropPlate;
+      if (!_selectedIds.contains(id)) selectedId = id;
+      status = 'Moved to ${plates[dropPlate]}';
+      _changed();
+      return true;
+    }
+    for (final item in movingItems) {
       _replace(
         item.copyWith(
           position: [
@@ -1435,21 +2544,54 @@ class StudioController extends ChangeNotifier {
     _changed();
   }
 
+  void moveObjectToPlate(String id, int plate) {
+    if (busy || plate < 0 || plate >= plates.length) return;
+    final target = objects.where((o) => o.id == id).firstOrNull;
+    if (target == null || target.plate == plate) return;
+    if (target.parentId != null) {
+      error = 'Move the parent object to another plate.';
+      notifyListeners();
+      return;
+    }
+    _checkpoint();
+    final ids = {
+      id,
+      for (final o in objects)
+        if (o.parentId == id) o.id,
+    };
+    objects = [
+      for (final o in objects)
+        if (ids.contains(o.id)) o.copyWith(plate: plate) else o,
+    ];
+    activePlate = plate;
+    selectedId = id;
+    status = 'Moved to ${plates[plate]}';
+    _changed();
+  }
+
   void addPlate() {
     if (busy) return;
     _checkpoint();
     plates = [...plates, 'Plate ${plates.length + 1}'];
     activePlate = plates.length - 1;
     selectedId = null;
-    _changed();
+    _changed(clearSlices: false);
   }
 
-  void selectPlate(int i) {
-    if (busy || i < 0 || i >= plates.length || i == activePlate) return;
+  void selectPlate(int i, {String? objectId}) {
+    if (busy || i < 0 || i >= plates.length) return;
+    exitAssemblyView();
+    if (i == activePlate) {
+      if (objectId != null) select(objectId);
+      return;
+    }
     activePlate = i;
-    selectedId = plateObjects.firstOrNull?.id;
-    revision++;
-    _render();
+    if (objectId != null &&
+        objects.any((o) => o.id == objectId && o.plate == i)) {
+      selectedId = objectId;
+    } else {
+      selectedId = plateObjects.firstOrNull?.id;
+    }
     final result = plateSlices[i];
     output = result?.gcode;
     printPackage = result?.package;
@@ -1459,22 +2601,45 @@ class StudioController extends ChangeNotifier {
     if (result != null) _restorePreview(i, result);
   }
 
-  void removePlate() {
-    if (busy || plates.length == 1) return;
+  void removePlate() => removePlateAt(activePlate);
+
+  void removePlateAt(int index) {
+    if (busy || plates.length == 1 || index < 0 || index >= plates.length) {
+      return;
+    }
     _checkpoint();
     objects = [
       for (final o in objects)
-        if (o.plate != activePlate)
-          o.copyWith(plate: o.plate > activePlate ? o.plate - 1 : o.plate),
+        if (o.plate != index)
+          o.copyWith(plate: o.plate > index ? o.plate - 1 : o.plate),
     ];
-    plates = [...plates]..removeAt(activePlate);
+    plates = [...plates]..removeAt(index);
     lockedPlates = {
       for (final i in lockedPlates)
-        if (i != activePlate) i > activePlate ? i - 1 : i,
+        if (i != index) i > index ? i - 1 : i,
     };
-    activePlate = math.min(activePlate, plates.length - 1);
+    final shiftedSlices = <int, PlateSlice>{
+      for (final entry in plateSlices.entries)
+        if (entry.key != index)
+          (entry.key > index ? entry.key - 1 : entry.key): entry.value,
+    };
+    plateSlices
+      ..clear()
+      ..addAll(shiftedSlices);
+    if (activePlate == index) {
+      activePlate = math.min(activePlate, plates.length - 1);
+    } else if (activePlate > index) {
+      activePlate--;
+    }
     selectedId = plateObjects.firstOrNull?.id;
-    _changed();
+    _changed(clearSlices: false);
+    final result = plateSlices[activePlate];
+    if (result != null) {
+      output = result.gcode;
+      printPackage = result.package;
+      notifyListeners();
+      _restorePreview(activePlate, result);
+    }
   }
 
   void clearPlate() {
@@ -1485,24 +2650,28 @@ class StudioController extends ChangeNotifier {
     _changed();
   }
 
-  void configurePlate({String? name, bool? locked}) {
-    if (busy) return;
-    final label = name?.trim() ?? plates[activePlate];
-    final lock = locked ?? plateLocked;
+  void configurePlate({String? name, bool? locked}) =>
+      configurePlateAt(activePlate, name: name, locked: locked);
+
+  void configurePlateAt(int index, {String? name, bool? locked}) {
+    if (busy || index < 0 || index >= plates.length) return;
+    final label = name?.trim() ?? plates[index];
+    final currentLock = lockedPlates.contains(index);
+    final lock = locked ?? currentLock;
     if (label.isEmpty ||
         label.length > 80 ||
-        (label == plates[activePlate] && lock == plateLocked)) {
+        (label == plates[index] && lock == currentLock)) {
       return;
     }
     _checkpoint();
-    plates = [...plates]..[activePlate] = label;
+    plates = [...plates]..[index] = label;
     lockedPlates = {...lockedPlates};
     if (lock) {
-      lockedPlates.add(activePlate);
+      lockedPlates.add(index);
     } else {
-      lockedPlates.remove(activePlate);
+      lockedPlates.remove(index);
     }
-    _changed();
+    _changed(clearSlices: false);
   }
 
   void movePlate(int destination) {
@@ -1845,6 +3014,187 @@ class StudioController extends ChangeNotifier {
     _changed();
   }
 
+  Map<String, List<double>>? _assemblyOrigins;
+  bool get assemblyViewActive => _assemblyOrigins != null;
+  bool get canAssemblyView => !busy && (assemblyViewActive || plateObjects.length >= 2);
+
+  void toggleAssemblyView() {
+    if (busy) return;
+    if (_assemblyOrigins != null) {
+      exitAssemblyView(notify: true);
+      return;
+    }
+    final items = plateObjects;
+    if (items.length < 2) return;
+    final origins = <String, List<double>>{};
+    var cx = 0.0, cy = 0.0, cz = 0.0;
+    for (final o in items) {
+      origins[o.id] = List<double>.from(o.position);
+      final b = o.bounds;
+      cx += (b[0] + b[3]) / 2.0;
+      cy += (b[1] + b[4]) / 2.0;
+      cz += (b[2] + b[5]) / 2.0;
+    }
+    cx /= items.length;
+    cy /= items.length;
+    cz /= items.length;
+    _assemblyOrigins = origins;
+    final updated = <SceneObject>[];
+    var idx = 0;
+    for (final o in objects) {
+      if (o.plate != activePlate) {
+        updated.add(o);
+        continue;
+      }
+      final b = o.bounds;
+      final ox = (b[0] + b[3]) / 2.0;
+      final oy = (b[1] + b[4]) / 2.0;
+      final oz = (b[2] + b[5]) / 2.0;
+      var dx = (ox - cx) * 0.45;
+      var dy = (oy - cy) * 0.45;
+      var dz = math.max(0.0, (oz - cz) * 0.55);
+      if (dx.abs() < 2.0 && dy.abs() < 2.0 && dz.abs() < 2.0) {
+        final angle = (idx / items.length) * math.pi * 2.0;
+        dx = math.cos(angle) * 18.0;
+        dy = math.sin(angle) * 18.0;
+        dz = idx * 8.0;
+      }
+      idx++;
+      updated.add(
+        o.copyWith(
+          position: [
+            o.position[0] + dx,
+            o.position[1] + dy,
+            math.max(0.0, o.position[2] + dz),
+          ],
+        ),
+      );
+    }
+    objects = updated;
+    status = 'Assembly view enabled';
+    _changed(clearSlices: false);
+  }
+
+  void exitAssemblyView({bool notify = false}) {
+    final origins = _assemblyOrigins;
+    if (origins == null) return;
+    _assemblyOrigins = null;
+    objects = [
+      for (final o in objects)
+        origins.containsKey(o.id)
+            ? o.copyWith(position: List<double>.from(origins[o.id]!))
+            : o,
+    ];
+    if (notify) {
+      status = 'Assembly view closed';
+      _changed(clearSlices: false);
+    }
+  }
+
+  /// Rotates the selected object so the chosen principal face rests flush on Z = 0.
+  void layOnFace(String face) {
+    final o = selection;
+    if (busy || o == null) return;
+    exitAssemblyView();
+    final yaw = o.rotation[2];
+    final nextRot = switch (face) {
+      'top' => [180.0, 0.0, yaw],
+      'front' => [-90.0, 0.0, yaw],
+      'back' => [90.0, 0.0, yaw],
+      'left' => [0.0, 90.0, yaw],
+      'right' => [0.0, -90.0, yaw],
+      _ => [0.0, 0.0, yaw],
+    };
+    _checkpoint();
+    final rotated = o.copyWith(rotation: nextRot);
+    final dropZ = rotated.position[2] - rotated.bounds[2];
+    _replace(
+      rotated.copyWith(
+        position: [rotated.position[0], rotated.position[1], dropZ],
+      ),
+    );
+    status = 'Object placed flat on $face face';
+    _changed();
+  }
+
+  /// Stacks [topId] directly on top of [bottomId], centred in X/Y.
+  void stackObjects(String bottomId, String topId) {
+    if (busy || bottomId == topId) return;
+    exitAssemblyView();
+    final bottom = objects.where((o) => o.id == bottomId).firstOrNull;
+    final top = objects.where((o) => o.id == topId).firstOrNull;
+    if (bottom == null || top == null || bottom.plate != top.plate) return;
+    final bb = bottom.bounds;
+    final tb = top.bounds;
+    final dx = (bb[0] + bb[3]) / 2.0 - (tb[0] + tb[3]) / 2.0;
+    final dy = (bb[1] + bb[4]) / 2.0 - (tb[1] + tb[4]) / 2.0;
+    final dz = bb[5] - tb[2];
+    _checkpoint();
+    _replace(
+      top.copyWith(
+        position: [
+          top.position[0] + dx,
+          top.position[1] + dy,
+          top.position[2] + dz,
+        ],
+      ),
+    );
+    status = 'Stacked "${top.name}" on "${bottom.name}"';
+    _changed();
+  }
+
+  /// Attaches thin first-layer brim-ear helper discs at bottom corners of the
+  /// selected root object so the OrcaSlicer engine slices real mouse ears.
+  void addBrimEars({
+    double diameter = 16.0,
+    double height = 0.2,
+    Set<String> corners = const {'fl', 'fr', 'bl', 'br'},
+  }) {
+    final sel = selection;
+    if (busy || sel == null || corners.isEmpty) return;
+    exitAssemblyView();
+    final root = sel.parentId == null
+        ? sel
+        : objects.where((o) => o.id == sel.parentId).firstOrNull;
+    if (root == null) return;
+    final b = root.bounds;
+    final coords = <String, List<double>>{
+      'fl': [b[0], b[1]],
+      'fr': [b[3], b[1]],
+      'bl': [b[0], b[4]],
+      'br': [b[3], b[4]],
+    };
+    final mesh = MeshData.cylinder('Brim ear', diameter, height);
+    final added = <SceneObject>[];
+    for (final key in ['fl', 'fr', 'bl', 'br']) {
+      if (!corners.contains(key)) continue;
+      final pt = coords[key]!;
+      added.add(
+        SceneObject(
+          id: _id(),
+          name: 'Brim ear ${key.toUpperCase()}',
+          mesh: mesh,
+          plate: root.plate,
+          position: [pt[0], pt[1], 0.0],
+          filament: root.filament,
+          parentId: root.id,
+          volumeType: 'part',
+        ),
+      );
+    }
+    if (added.isEmpty) return;
+    if ([...objects, ...added].fold(0, (n, o) => n + o.mesh.triangleCount) >
+        600000) {
+      error = 'The project exceeds 600,000 triangles.';
+      notifyListeners();
+      return;
+    }
+    _checkpoint();
+    objects = [...objects, ...added];
+    status = 'Added ${added.length} brim ear${added.length == 1 ? '' : 's'}';
+    _changed();
+  }
+
   Future<void> geometryAction(
     String action, {
     String? otherId,
@@ -1853,9 +3203,11 @@ class StudioController extends ChangeNotifier {
     double? z,
     int? triangles,
     String text = '',
+    bool splitAsParts = false,
     Map<String, Object?> options = const {},
   }) async {
     if (busy) return;
+    exitAssemblyView();
     final original = selection;
     final create = ['cube', 'sphere', 'cylinder', 'text'].contains(action);
     if (!create && original == null) return;
@@ -1924,6 +3276,15 @@ class StudioController extends ChangeNotifier {
             ),
           );
         }
+        if (splitAsParts && generated.length > 1) {
+          final rootId = generated.first.id;
+          for (var i = 1; i < generated.length; i++) {
+            generated[i] = generated[i].copyWith(
+              parentId: rootId,
+              volumeType: 'part',
+            );
+          }
+        }
         final retained = create
             ? objects
             : objects
@@ -1949,12 +3310,14 @@ class StudioController extends ChangeNotifier {
 
   Future<void> importModels() async {
     if (busy) return;
+    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
     final files = await openFiles(
       acceptedTypeGroups: [
-        const XTypeGroup(
+        XTypeGroup(
           label: '3D models and projects',
-          extensions: ['stl', '3mf', 'step', 'stp', 'obj', 'amf', 'svg'],
-          uniformTypeIdentifiers: ['public.data'],
+          extensions: const ['stl', '3mf', 'step', 'stp', 'obj', 'amf', 'svg'],
+          mimeTypes: isAndroid ? const ['*/*'] : null,
+          uniformTypeIdentifiers: const ['public.data'],
         ),
       ],
     );
@@ -2144,6 +3507,7 @@ class StudioController extends ChangeNotifier {
 
   Future<void> _slicePlates(List<int> indices) async {
     if (busy || indices.isEmpty) return;
+    exitAssemblyView();
     final problems = [
       for (final i in indices)
         for (final issue in placementErrorsFor(i)) '${plates[i]}: $issue',
@@ -2184,6 +3548,16 @@ class StudioController extends ChangeNotifier {
           }
           if (_cancel || _disposed) throw SlicingCancelled();
           final path = '${dir.path}/plate-${index + 1}-${_id()}.gcode';
+          final usedSlots = usedFilamentsOnPlate(index);
+          final sliceOverrides = <String, String>{...overrides};
+          if (usedSlots.length > 1 &&
+              !sliceOverrides.containsKey('enable_prime_tower')) {
+            sliceOverrides['enable_prime_tower'] = '1';
+          }
+          if (printer.extruders > 1 &&
+              !sliceOverrides.containsKey('filament_map_mode')) {
+            sliceOverrides['filament_map_mode'] = 'Manual';
+          }
           final data = {
             'objects': parts,
             if (printer.isBambu) 'package_path': '$path.3mf',
@@ -2198,7 +3572,7 @@ class StudioController extends ChangeNotifier {
                 ) ??
                 15,
             'supports': setting('enable_support') == '1',
-            'overrides': overrides,
+            'overrides': sliceOverrides,
           };
           await _slicer.slice(vertices, profile, jsonEncode(data), path, (p) {
             progress = (completed + p) / indices.length;
@@ -2299,12 +3673,14 @@ class StudioController extends ChangeNotifier {
 
   Future<void> importGcode() async {
     if (busy) return;
+    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
     final file = await openFile(
       acceptedTypeGroups: [
-        const XTypeGroup(
+        XTypeGroup(
           label: 'G-Code',
-          extensions: ['gcode'],
-          uniformTypeIdentifiers: ['public.data'],
+          extensions: const ['gcode'],
+          mimeTypes: isAndroid ? const ['*/*'] : null,
+          uniformTypeIdentifiers: const ['public.data'],
         ),
       ],
     );

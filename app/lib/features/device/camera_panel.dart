@@ -125,6 +125,15 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
                     onPlatformViewCreated: (id) =>
                         channel = MethodChannel('plate_studio/camera/$id'),
                   )
+                : playing && defaultTargetPlatform == TargetPlatform.android
+                ? AndroidView(
+                    key: ValueKey(revision),
+                    viewType: 'plate_studio/camera',
+                    creationParams: widget.printer.cameraParameters(mode),
+                    creationParamsCodec: const StandardMessageCodec(),
+                    onPlatformViewCreated: (id) =>
+                        channel = MethodChannel('plate_studio/camera/$id'),
+                  )
                 : const ColoredBox(
                     color: Colors.black,
                     child: Center(

@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../../domain/multicolor.dart';
+import '../../domain/plate_layout.dart';
 import '../../domain/toolpath.dart';
 import 'studio_controller.dart';
 
@@ -16,57 +19,79 @@ class _ToolpathViewState extends State<ToolpathView> {
   bool travel = false, spatial = true;
   double yaw = initialYaw, pitch = initialPitch;
   String colorMode = 'Line type';
+  Toolpath? _lastToolpath;
+  List<int> _usedExtruders = const [];
   final transform = TransformationController();
+
+  static List<int> _detectExtruders(Toolpath p) {
+    final seen = <int>{};
+    for (final layer in p.layers) {
+      for (final seg in layer.segments) {
+        if (seg[7] >= 0) {
+          seen.add(seg[8].toInt());
+          if (seen.length >= 16) break;
+        }
+      }
+      if (seen.length >= 16) break;
+    }
+    return seen.toList()..sort();
+  }
   @override
   void dispose() {
     transform.dispose();
     super.dispose();
   }
 
-  Widget _plateChoice(StudioController c) => SizedBox(
-    width: 210,
-    child: DropdownButton<int>(
-      isExpanded: true,
-      value: c.activePlate,
-      items: [
-        for (var i = 0; i < c.plates.length; i++)
-          DropdownMenuItem(
-            value: i,
-            child: Text(
-              '${c.plates[i]}${c.plateSlices.containsKey(i) ? ' ✓' : ''}',
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-      ],
-      onChanged: c.busy
-          ? null
-          : (i) {
-              if (i != null) c.selectPlate(i);
-            },
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
     final c = widget.controller, p = c.toolpath;
     if (p == null || p.layers.isEmpty) {
+      _lastToolpath = null;
+      _usedExtruders = const [];
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (c.plates.length > 1) _plateChoice(c),
-            const Icon(Icons.layers_outlined, size: 56, color: Colors.grey),
+            const Icon(
+              Icons.layers_outlined,
+              size: 56,
+              color: Colors.grey,
+            ),
             const SizedBox(height: 16),
-            const Text('Slice a plate or open G-code'),
+            Text(
+              c.plates.length > 1
+                  ? '${c.plates[c.activePlate]} is not sliced yet'
+                  : 'Slice a plate or open G-code',
+            ),
             const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: c.busy ? null : c.importGcode,
-              icon: const Icon(Icons.folder_open),
-              label: const Text('Open G-code'),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                if (c.plateObjects.any((o) => o.printable))
+                  FilledButton.icon(
+                    onPressed: c.busy ? null : c.slice,
+                    icon: const Icon(Icons.layers),
+                    label: const Text('Slice plate'),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: c.busy ? null : c.importGcode,
+                  icon: const Icon(Icons.folder_open),
+                  label: const Text('Open G-code'),
+                ),
+              ],
             ),
           ],
         ),
       );
+    }
+    if (!identical(p, _lastToolpath)) {
+      _lastToolpath = p;
+      _usedExtruders = _detectExtruders(p);
+      if (_usedExtruders.length > 1) {
+        colorMode = 'Filament';
+      }
     }
     final layer = c.previewLayer.clamp(0, p.layers.length - 1);
     final firstLayer = c.previewFirstLayer.clamp(0, layer);
@@ -79,7 +104,6 @@ class _ToolpathViewState extends State<ToolpathView> {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (c.plates.length > 1) _plateChoice(c),
               Text(
                 'Slicing result · ${Duration(seconds: p.seconds.round()).inHours} h ${(p.seconds / 60).round() % 60} min',
                 style: const TextStyle(fontWeight: FontWeight.bold),
@@ -99,7 +123,7 @@ class _ToolpathViewState extends State<ToolpathView> {
               ChoiceChip(
                 label: const Text('Top view'),
                 selected: !spatial,
-                onSelected: (_) => setState(() => spatial = false),
+                onSelected: (selected) => setState(() => spatial = !selected),
               ),
               FilterChip(
                 label: const Text('Travel moves'),
@@ -116,6 +140,44 @@ class _ToolpathViewState extends State<ToolpathView> {
                 }),
                 icon: const Icon(Icons.center_focus_strong),
               ),
+              if (_usedExtruders.length > 1)
+                for (final ext in _usedExtruders)
+                  Container(
+                    key: Key('preview-legend-$ext'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xff34353b),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: ext >= 0 && ext < c.filamentColors.length
+                                ? c.filamentColors[ext]
+                                : FilamentPalette.parseHex(
+                                    FilamentPalette.defaultHexForSlot(ext),
+                                  ),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          c.isMultiExtruder
+                              ? 'T$ext · ${ext < c.filamentNames.length ? c.filamentNames[ext] : 'Filament ${ext + 1}'}'
+                              : 'F${ext + 1} · ${ext < c.filamentNames.length ? c.filamentNames[ext] : 'Filament ${ext + 1}'}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
             ],
           ),
         ),
@@ -124,39 +186,84 @@ class _ToolpathViewState extends State<ToolpathView> {
             children: [
               Expanded(
                 child: LayoutBuilder(
-                  builder: (_, constraints) => InteractiveViewer(
-                    transformationController: transform,
-                    panEnabled: !spatial,
-                    onInteractionUpdate: (details) {
-                      if (spatial && details.pointerCount == 1) {
-                        setState(() {
-                          yaw += details.focalPointDelta.dx * .008;
-                          pitch = (pitch + details.focalPointDelta.dy * .008)
-                              .clamp(.05, 1.55);
-                        });
-                      }
-                    },
-                    minScale: .5,
-                    maxScale: 12,
-                    child: CustomPaint(
-                      size: constraints.biggest,
-                      painter: _Paths(
-                        p,
-                        firstLayer,
-                        layer,
-                        c.printer.bed,
-                        c.printer.depth,
-                        travel,
-                        colorMode,
-                        spatial,
-                        yaw,
-                        pitch,
-                        c.printer.localBedShape,
-                        c.printer.originX,
-                        c.printer.originY,
+                  builder: (_, constraints) {
+                    final painter = _Paths(
+                      p,
+                      firstLayer,
+                      layer,
+                      c.printer.bed,
+                      c.printer.depth,
+                      travel,
+                      colorMode,
+                      spatial,
+                      yaw,
+                      pitch,
+                      c.printer.localBedShape,
+                      c.printer.originX,
+                      c.printer.originY,
+                      c.plates.length,
+                      c.activePlate,
+                      c.filamentColors,
+                    );
+                    return Listener(
+                      onPointerSignal: (event) {
+                        if (event is PointerScrollEvent &&
+                            event.scrollDelta.dy != 0) {
+                          final factor = event.scrollDelta.dy < 0 ? 1.12 : 1 / 1.12;
+                          final currentScale = transform.value.getMaxScaleOnAxis();
+                          final nextScale = (currentScale * factor).clamp(0.5, 12.0);
+                          final rel = nextScale / currentScale;
+                          final focal = event.localPosition;
+                          final m = transform.value.clone()
+                            ..leftTranslateByDouble(focal.dx, focal.dy, 0, 1)
+                            ..scaleByDouble(rel, rel, 1, 1)
+                            ..leftTranslateByDouble(-focal.dx, -focal.dy, 0, 1);
+                          setState(() => transform.value = m);
+                        }
+                      },
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTapUp: c.plates.length > 1
+                            ? (details) {
+                                final scenePt = transform.toScene(
+                                  details.localPosition,
+                                );
+                                final hitPlate = painter.hitTestPlate(
+                                  scenePt,
+                                  constraints.biggest,
+                                );
+                                if (hitPlate != null &&
+                                    hitPlate != c.activePlate) {
+                                  c.selectPlate(hitPlate);
+                                }
+                              }
+                            : null,
+                        child: InteractiveViewer(
+                          transformationController: transform,
+                          panEnabled: !spatial,
+                          boundaryMargin: spatial
+                              ? EdgeInsets.zero
+                              : const EdgeInsets.all(160),
+                          onInteractionUpdate: (details) {
+                            if (spatial && details.pointerCount == 1) {
+                              setState(() {
+                                yaw += details.focalPointDelta.dx * .008;
+                                pitch =
+                                    (pitch + details.focalPointDelta.dy * .008)
+                                        .clamp(.05, 1.55);
+                              });
+                            }
+                          },
+                          minScale: .5,
+                          maxScale: 12,
+                          child: CustomPaint(
+                            size: constraints.biggest,
+                            painter: painter,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ),
               SizedBox(
@@ -210,7 +317,9 @@ class _ToolpathViewState extends State<ToolpathView> {
               Text('${p.segments} movement segments'),
               Text(
                 spatial
-                    ? '3D · Drag with a finger or Pencil to rotate · Pinch to zoom'
+                    ? (defaultTargetPlatform == TargetPlatform.android
+                        ? '3D · Drag with a finger or stylus to rotate · Pinch to zoom'
+                        : '3D · Drag with a finger or Pencil to rotate · Pinch to zoom')
                     : 'Top view · Drag to pan · Pinch to zoom',
               ),
             ],
@@ -223,9 +332,10 @@ class _ToolpathViewState extends State<ToolpathView> {
 
 class _Paths extends CustomPainter {
   final Toolpath path;
-  final int firstLayer, layer;
+  final int firstLayer, layer, plateCount, activePlate;
   final double width, depth, originX, originY;
   final List<List<double>> bedShape;
+  final List<Color> filamentColors;
   final bool travel, spatial;
   final double yaw, pitch;
   final String mode;
@@ -242,8 +352,11 @@ class _Paths extends CustomPainter {
     this.pitch,
     this.bedShape,
     this.originX,
-    this.originY,
-  );
+    this.originY, [
+    this.plateCount = 1,
+    this.activePlate = 0,
+    this.filamentColors = const [],
+  ]);
   static const colors = [
     Color(0xfff4a340),
     Color(0xffffd04d),
@@ -254,67 +367,189 @@ class _Paths extends CustomPainter {
     Color(0xffebeef0),
     Color(0xff6ba5ff),
   ];
-  @override
-  void paint(Canvas canvas, Size size) {
-    final s = math.min((size.width - 36) / width, (size.height - 36) / depth),
-        offset = Offset(
-          (size.width - width * s) / 2,
-          (size.height - depth * s) / 2,
-        );
-    Offset project(double x, double y, [double z = 0]) {
+  static final _speedColors = List<Color>.generate(
+    16,
+    (i) => HSVColor.fromAHSV(1, 240 - (i / 15) * 240, .8, .95).toColor(),
+  );
+
+  ({double s, double ox, double oy, double totalW, double totalD}) _layout(
+    Size size,
+  ) {
+    final cols = PlateLayout.columns(plateCount);
+    final rows = PlateLayout.rows(plateCount);
+    final totalW = plateCount > 1
+        ? width + (cols - 1) * width * PlateLayout.spacingFactor
+        : width;
+    final totalD = plateCount > 1
+        ? depth + (rows - 1) * depth * PlateLayout.spacingFactor
+        : depth;
+    final s = math.min((size.width - 36) / totalW, (size.height - 36) / totalD);
+    return (
+      s: s,
+      ox: (size.width - totalW * s) / 2,
+      oy: (size.height - totalD * s) / 2,
+      totalW: totalW,
+      totalD: totalD,
+    );
+  }
+
+  int? hitTestPlate(Offset point, Size size) {
+    if (plateCount <= 1 || bedShape.isEmpty) return null;
+    final lay = _layout(size);
+    final cosY = math.cos(yaw), sinY = math.sin(yaw);
+    final sinP = math.sin(pitch);
+    final s3 = lay.s * .8;
+    final cx = size.width / 2, cy = size.height * .6;
+    final halfW = width / 2, halfD = depth / 2;
+
+    Offset projectPlate(double x, double y, double dx, double dy) {
       if (!spatial) {
-        return Offset(offset.dx + x * s, offset.dy + (depth - y) * s);
+        final gx = x - halfW + dx + lay.totalW / 2;
+        final gy = y - halfD + dy + lay.totalD / 2;
+        return Offset(lay.ox + gx * lay.s, lay.oy + (lay.totalD - gy) * lay.s);
       }
-      final a = x - width / 2,
-          b = y - depth / 2,
-          rx = a * math.cos(yaw) - b * math.sin(yaw),
-          ry = a * math.sin(yaw) + b * math.cos(yaw);
-      return Offset(
-        size.width / 2 + rx * s * .8,
-        size.height * .6 -
-            (ry * math.sin(pitch) + z * math.cos(pitch)) * s * .8,
-      );
+      final a = (x - halfW) + dx, b = (y - halfD) + dy;
+      final rx = a * cosY - b * sinY;
+      final ry = a * sinY + b * cosY;
+      return Offset(cx + rx * s3, cy - ry * sinP * s3);
     }
 
-    final bed = Path()
-      ..addPolygon(bedShape.map((p) => project(p[0], p[1])).toList(), true);
-    canvas.drawPath(bed, Paint()..color = const Color(0xff35363b));
-    final grid = Paint()
-      ..color = const Color(0xff48494f)
-      ..strokeWidth = .5;
-    canvas.save();
-    canvas.clipPath(bed);
-    for (double x = 0; x <= width; x += 10) {
-      canvas.drawLine(project(x, 0), project(x, depth), grid);
-    }
-    for (double y = 0; y <= depth; y += 10) {
-      canvas.drawLine(project(0, y), project(width, y), grid);
-    }
-    canvas.restore();
-    // Both slider handles are inclusive, initially covering the entire model.
-    for (var i = firstLayer; i <= layer; i++) {
-      for (final v in path.layers[i].segments) {
-        if (v[7] < 0 && !travel) continue;
-        final color = v[7] < 0
-            ? const Color(0xff60656d)
-            : mode == 'Filament'
-            ? colors[v[8].toInt() % colors.length]
-            : mode == 'Speed'
-            ? HSVColor.fromAHSV(
-                1,
-                240 - (v[9] / 300).clamp(0, 1) * 240,
-                .8,
-                .95,
-              ).toColor()
-            : colors[v[7].toInt() % colors.length];
-        canvas.drawLine(
-          project(v[0] - originX, v[1] - originY, v[2]),
-          project(v[3] - originX, v[4] - originY, v[5]),
-          Paint()
-            ..color = color
-            ..strokeWidth = math.max(.65, v[6] * s)
-            ..strokeCap = StrokeCap.round,
+    for (var plate = plateCount - 1; plate >= 0; plate--) {
+      final off = PlateLayout.plateOffset(plate, plateCount, width, depth);
+      final poly = Path()
+        ..addPolygon(
+          bedShape.map((p) => projectPlate(p[0], p[1], off[0], off[1])).toList(),
+          true,
         );
+      if (poly.contains(point)) return plate;
+    }
+    return null;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final lay = _layout(size);
+    final s = lay.s;
+    final cosY = math.cos(yaw), sinY = math.sin(yaw);
+    final sinP = math.sin(pitch), cosP = math.cos(pitch);
+    final s3 = s * .8;
+    final cx = size.width / 2, cy = size.height * .6;
+    final halfW = width / 2, halfD = depth / 2;
+
+    Offset projectWithOffset(
+      double x,
+      double y,
+      double z,
+      double dx,
+      double dy,
+    ) {
+      if (!spatial) {
+        final gx = (x - halfW) + dx + lay.totalW / 2;
+        final gy = (y - halfD) + dy + lay.totalD / 2;
+        return Offset(lay.ox + gx * s, lay.oy + (lay.totalD - gy) * s);
+      }
+      final a = (x - halfW) + dx, b = (y - halfD) + dy;
+      final rx = a * cosY - b * sinY;
+      final ry = a * sinY + b * cosY;
+      return Offset(cx + rx * s3, cy - (ry * sinP + z * cosP) * s3);
+    }
+
+    final fillPaint = Paint();
+    final borderPaint = Paint()..style = PaintingStyle.stroke;
+
+    for (var plate = 0; plate < plateCount; plate++) {
+      final off = PlateLayout.plateOffset(plate, plateCount, width, depth);
+      final isActive = plate == activePlate;
+      final bed = Path()
+        ..addPolygon(
+          bedShape
+              .map((p) => projectWithOffset(p[0], p[1], 0, off[0], off[1]))
+              .toList(),
+          true,
+        );
+      fillPaint.color = isActive
+          ? const Color(0xff35363b)
+          : const Color(0xff2d2e33);
+      canvas.drawPath(bed, fillPaint);
+      borderPaint
+        ..color = isActive && plateCount > 1
+            ? const Color(0xff009688)
+            : const Color(0xff5a5b62)
+        ..strokeWidth = isActive && plateCount > 1 ? 1.6 : 1.0;
+      canvas.drawPath(bed, borderPaint);
+    }
+
+    final activeOff = PlateLayout.plateOffset(
+      activePlate,
+      plateCount,
+      width,
+      depth,
+    );
+    final adx = activeOff[0], ady = activeOff[1];
+
+    // Batch segments per layer by color & quantized stroke width into Path
+    // objects so Z painter's order stays exact while cutting 60k+ drawLine calls
+    // down to a few batched drawPath calls per layer for fluid finger rotation.
+    final linePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    final batches = <int, (Color, double, Path)>{};
+    for (var i = firstLayer; i <= layer; i++) {
+      batches.clear();
+      final segs = path.layers[i].segments;
+      for (var k = 0; k < segs.length; k++) {
+        final v = segs[k];
+        final kind = v[7];
+        if (kind < 0 && !travel) continue;
+        final Color color;
+        final int colorId;
+        if (kind < 0) {
+          color = const Color(0xff60656d);
+          colorId = 100;
+        } else if (mode == 'Filament') {
+          final fPalette = filamentColors.isNotEmpty ? filamentColors : colors;
+          final idx = v[8].toInt().abs() % fPalette.length;
+          colorId = 200 + idx;
+          color = fPalette[idx];
+        } else if (mode == 'Speed') {
+          final bucket = ((v[9] / 300).clamp(0.0, 1.0) * 15).round();
+          colorId = 300 + bucket;
+          color = _speedColors[bucket];
+        } else {
+          final idx = kind.toInt() % colors.length;
+          colorId = idx;
+          color = colors[idx];
+        }
+        final strokeW = math.max(.65, v[6] * s);
+        final widthBucket = (strokeW * 4).round();
+        final batchKey = (colorId << 10) ^ widthBucket;
+        final entry = batches.putIfAbsent(
+          batchKey,
+          () => (color, strokeW, Path()),
+        );
+        final p0 = projectWithOffset(
+          v[0] - originX,
+          v[1] - originY,
+          v[2],
+          adx,
+          ady,
+        );
+        final p1 = projectWithOffset(
+          v[3] - originX,
+          v[4] - originY,
+          v[5],
+          adx,
+          ady,
+        );
+        entry.$3
+          ..moveTo(p0.dx, p0.dy)
+          ..lineTo(p1.dx, p1.dy);
+      }
+      for (final entry in batches.values) {
+        linePaint
+          ..color = entry.$1
+          ..strokeWidth = entry.$2;
+        canvas.drawPath(entry.$3, linePaint);
       }
     }
   }
@@ -327,12 +562,15 @@ class _Paths extends CustomPainter {
       old.path != path ||
       old.firstLayer != firstLayer ||
       old.layer != layer ||
+      old.plateCount != plateCount ||
+      old.activePlate != activePlate ||
       old.travel != travel ||
       old.mode != mode ||
       old.width != width ||
       old.depth != depth ||
       old.originX != originX ||
       old.originY != originY ||
+      !listEquals(old.filamentColors, filamentColors) ||
       old.bedShape.length != bedShape.length ||
       List.generate(
         bedShape.length,

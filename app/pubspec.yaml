@@ -2,7 +2,7 @@ name: plate_studio
 description: "Orca Slicer Mobile: an independent offline iPad slicer using Flutter and the OrcaSlicer engine."
 publish_to: 'none'
 
-version: 0.4.0+7
+version: 0.4.0+9
 
 environment:
   sdk: ^3.12.2
@@ -30,7 +30,9 @@ flutter:
 
   uses-material-design: true
   assets:
+    - assets/icons/filament/
     - assets/icons/plate/
+    - assets/icons/toolbar/
     - assets/profiles/
     - assets/licenses/
     - assets/cert/

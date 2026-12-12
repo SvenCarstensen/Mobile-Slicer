@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 #include <miniz.h>
 #include <fstream>
+#include <cstdlib>
 #include <filesystem>
 #include <mutex>
 #include <tbb/global_control.h>
@@ -517,7 +518,8 @@ const char* bs_workspace(const char* input) {
     static thread_local std::string response;
     try {
         std::lock_guard<std::mutex> lock(bs_engine_mutex);
-        set_temporary_dir(std::filesystem::temp_directory_path().string());
+        const char* tmpdir = std::getenv("TMPDIR");
+        set_temporary_dir((tmpdir && *tmpdir) ? std::string(tmpdir) : std::filesystem::temp_directory_path().string());
         auto request=json::parse(input); auto operation=request.at("operation");
         json value;
         if(operation=="schema") value=schema(request);

@@ -17,6 +17,7 @@ import UIKit
       mobileServices = MobileServices(messenger: registrar.messenger(), presenter: registrar.viewController)
       registrar.register(CameraViewportFactory(messenger: registrar.messenger()), withId: "plate_studio/camera")
       registrar.register(MetalViewportFactory(messenger: registrar.messenger()), withId: "plate_studio/viewport")
+      registrar.register(DeviceWebViewFactory(messenger: registrar.messenger()), withId: "plate_studio/webview")
     }
   }
 }

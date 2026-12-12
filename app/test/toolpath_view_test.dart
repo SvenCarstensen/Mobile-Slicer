@@ -244,6 +244,32 @@ void main() {
       await tester.tap(find.text('Top view'));
       await tester.pumpAndSettle();
       expect(viewer(tester).panEnabled, isTrue);
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Top view'))
+            .selected,
+        isTrue,
+      );
+      // Tapping Top view a second time deactivates it and returns to rotatable 3D mode.
+      await tester.tap(find.text('Top view'));
+      await tester.pumpAndSettle();
+      expect(viewer(tester).panEnabled, isFalse);
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Top view'))
+            .selected,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '3D'))
+            .selected,
+        isTrue,
+      );
+      // Dragging with a finger rotates the build plate again immediately.
+      final beforeOrbit = drawing(tester);
+      await orbit(tester, PointerDeviceKind.touch);
+      expect(drawing(tester).shouldRepaint(beforeOrbit), isTrue);
       await tester.tap(find.byTooltip('Reset view'));
       await tester.pumpAndSettle();
       expect(drawing(tester).shouldRepaint(initial), isFalse);

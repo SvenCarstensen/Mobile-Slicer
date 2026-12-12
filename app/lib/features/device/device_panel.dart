@@ -3,7 +3,11 @@ import 'camera_panel.dart';
 import 'ams_controls.dart';
 import 'device_controls.dart';
 import 'cloud_panel.dart';
+import 'print_host_panel.dart';
+import '../../domain/multicolor.dart';
 import '../../domain/print_settings.dart';
+import '../../domain/printer_connection.dart';
+import '../studio/printer_connection_dialog.dart';
 import '../studio/studio_controller.dart';
 import '../studio/settings_panel.dart';
 
@@ -19,6 +23,42 @@ class _DevicePanelState extends State<DevicePanel> {
       serial = TextEditingController(),
       code = TextEditingController();
   String? model;
+  String? _syncedPrinterId;
+
+  void _syncSavedBambuLan() {
+    final saved = widget.studio.activePrinterConnection;
+    if (saved == null || saved.hostType != PrintHostType.bambuLan) return;
+    if (_syncedPrinterId == widget.studio.printer.id && host.text.isNotEmpty) {
+      return;
+    }
+    _syncedPrinterId = widget.studio.printer.id;
+    host.text = saved.host;
+    serial.text = saved.serialNumber;
+    code.text = saved.accessCode;
+  }
+
+  Future<void> _openWifiSettings([PrintHostType? preferredHostType]) async {
+    final result = await showPrinterConnectionDialog(
+      context,
+      printer: widget.studio.printer,
+      initial: widget.studio.activePrinterConnection,
+      defaultHostType: preferredHostType,
+    );
+    if (result == null) return;
+    if (result.cleared) {
+      await widget.studio.clearPrinterConnection();
+    } else if (result.config != null) {
+      await widget.studio.savePrinterConnection(result.config!);
+      if (result.config!.hostType == PrintHostType.bambuLan && mounted) {
+        setState(() {
+          _syncedPrinterId = widget.studio.printer.id;
+          host.text = result.config!.host;
+          serial.text = result.config!.serialNumber;
+          code.text = result.config!.accessCode;
+        });
+      }
+    }
+  }
   @override
   void dispose() {
     host.dispose();
@@ -31,8 +71,27 @@ class _DevicePanelState extends State<DevicePanel> {
   Widget build(BuildContext context) {
     final c = widget.studio.network;
     return ListenableBuilder(
-      listenable: c,
+      listenable: Listenable.merge([c, widget.studio]),
       builder: (_, _) {
+        final savedWifi = widget.studio.activePrinterConnection;
+        if (savedWifi != null && savedWifi.hostType != PrintHostType.bambuLan) {
+          return PrintHostPanel(
+            key: ValueKey(
+              'print-host-${widget.studio.printer.id}-${savedWifi.hostType.id}',
+            ),
+            studio: widget.studio,
+            config: savedWifi,
+            onOpenWifiSettings: _openWifiSettings,
+          );
+        }
+        if (savedWifi == null && !widget.studio.printer.isBambu) {
+          return UnconfiguredHostPanel(
+            key: ValueKey('unconfigured-host-${widget.studio.printer.id}'),
+            studio: widget.studio,
+            onConfigure: _openWifiSettings,
+          );
+        }
+        _syncSavedBambuLan();
         final p = c.telemetry;
         final running = [
           'RUNNING',
@@ -42,22 +101,53 @@ class _DevicePanelState extends State<DevicePanel> {
         return ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            Row(
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 8,
               children: [
-                const Icon(Icons.print_outlined, color: orcaAccent),
-                const SizedBox(width: 12),
-                const Text(
-                  'Printer',
-                  style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.print_outlined, color: orcaAccent),
+                    SizedBox(width: 12),
+                    Text(
+                      'Printer',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
                 ),
-                const Spacer(),
-                Chip(
-                  label: Text(switch (c.connection) {
-                    'connected' => 'Connected',
-                    'connecting' => 'Connecting …',
-                    'reconnecting' => 'Reconnecting …',
-                    _ => 'Not connected',
-                  }),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: widget.studio.busy ? null : _openWifiSettings,
+                      icon: Icon(
+                        Icons.wifi,
+                        size: 16,
+                        color: savedWifi != null ? orcaAccent : null,
+                      ),
+                      label: Text(
+                        savedWifi != null
+                            ? savedWifi.hostType.label
+                            : 'Wi-Fi setup',
+                      ),
+                    ),
+                    Chip(
+                      label: Text(switch (c.connection) {
+                        'connected' => 'Connected',
+                        'connecting' => 'Connecting …',
+                        'reconnecting' => 'Reconnecting …',
+                        _ => 'Not connected',
+                      }),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -66,13 +156,6 @@ class _DevicePanelState extends State<DevicePanel> {
               'Bambu Lab LAN connection · Open Bamboo Networking',
               style: TextStyle(color: Colors.white60),
             ),
-            if (!widget.studio.printer.isBambu)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  'For this printer, export the sliced G-code and send it using your printer’s supported transfer method. Bambu connections below are available for Bambu Lab profiles.',
-                ),
-              ),
             CloudPanel(
               cloud: widget.studio.cloud,
               onUseLan: (device) {
@@ -386,7 +469,11 @@ class _DevicePanelState extends State<DevicePanel> {
       );
       return;
     }
-    final slots = List<int>.filled(studio.filamentNames.length, -1);
+    final slots = AmsTrayMatcher.matchTrays(
+      filamentNames: studio.filamentNames,
+      filamentColors: studio.filamentColors,
+      trays: c.trays,
+    );
     bool leveling = true;
     final confirmed = await showDialog<bool>(
       context: context,

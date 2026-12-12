@@ -1,12 +1,14 @@
 # Encryption documentation for TestFlight
 
-Current status: December 5, 2026. **France is excluded from the first TestFlight beta at the maintainer's request.** Orca Slicer Mobile **0.4.0 (7)** was uploaded with Bambu Cloud printing removed. Its export-compliance answers were accepted and its verified external beta status is **Waiting for Review**. The former build 6 was withdrawn from review and removed from both tester groups. The earlier ANSSI preparation is retained locally but is not being pursued for this beta. No ANSSI declaration has been submitted and no authority-issued receipt or approval has been obtained.
+December 10, 2026 update: company-account **Orca Slicer Mobile 0.4.0 (9)**, the icon update, has been signed and uploaded under `de.appcreation.orcaslicermobile`, App Store Connect app `6845617682`. Apple completed processing. Build 9 was observed as **Ready to Submit**, without a Missing Compliance blocker, and its external Beta App Review submission was accepted on December 10, 2026. The verified status is **Waiting for Review**. No encryption questionnaire was presented or changed during this submission. The cryptographic implementation is unchanged from build 8, whose accepted answers were **standard encryption outside Apple's operating system**, **France: No**. Build 8 was withdrawn from review and detached from both groups for the update. The closed beta excludes France, has no enabled public link, and will use individual invitations after eligibility confirmation. See [TestFlight preparation](testflight.md). The detailed inventory and submission history below refer to the earlier builds unless explicitly stated otherwise.
+
+Historical status on December 5, 2026. **France is excluded from the first TestFlight beta at the maintainer's request.** Orca Slicer Mobile **0.4.0 (7)** was uploaded with Bambu Cloud printing removed. Its export-compliance answers were accepted and its verified external beta status is **Waiting for Review**. The former build 6 was withdrawn from review and removed from both tester groups. The earlier ANSSI preparation is retained locally but is not being pursued for this beta. No ANSSI declaration has been submitted and no authority-issued receipt or approval has been obtained.
 
 ## App Store Connect answers
 
 Build 6 declared **standard cryptographic algorithms instead of or in addition to Apple's operating-system encryption**, with distribution in France set to **No**. Apple accepted these answers and allowed review submission before the build was withdrawn. Build 7 still contains standard TLS/OpenSSL. Its own answers were saved and accepted with the same standard-encryption category and **No** distribution in France, clearing Missing Compliance before review submission. No blanket encryption exemption is added to Info.plist.
 
-The **Early testers (outside France)** group contains zero testers and has no public link. The saved build-specific testing instructions state that the beta is unavailable to testers in France. Future invitations must be limited to testers outside France; do not treat an export-compliance answer as proof of a geographic installation block. This concerns the beta scope, not a released App Store territory configuration.
+The historical individual-account **Early testers (outside France)** group had zero testers and no public link; build assignments were removed on December 10. The new company group is **Closed beta (outside France)**. The saved build-specific testing instructions state that the beta is unavailable to testers in France. Future invitations must be limited to testers outside France; do not treat an export-compliance answer as proof of a geographic installation block. This concerns the beta scope, not a released App Store territory configuration.
 
 ## Historical App Store Connect requirement
 
@@ -16,7 +18,7 @@ When France was previously included, App Store Connect required a **French encry
 
 ## Product and supplier facts for a filing
 
-The current project name is **Orca Slicer Mobile** (renamed December 5, 2026), with new app identifier `de.appcreation.orcamobile` and uploaded build 0.4.0 (7). The replacement binary removes the former cloud-print implementation; its build-specific export-compliance answers were saved and accepted on December 5, 2026. The former build 0.3.0 (5) and the historical, unsubmitted ANSSI draft identify **Bambu Studio for iPad**. Any resumed filing must use the exact name/version of the binary being declared and updated attachments.
+The current project name is **Orca Slicer Mobile** (renamed December 5, 2026). Company build 0.4.0 (9), uploaded December 10, uses `de.appcreation.orcaslicermobile`; the earlier individual-account build 0.4.0 (7) used `de.appcreation.orcamobile`. The replacement binary removes the former cloud-print implementation; its build-specific export-compliance answers were saved and accepted on December 5, 2026. The former build 0.3.0 (5) and the historical, unsubmitted ANSSI draft identify **Bambu Studio for iPad**. Any resumed filing must use the exact name/version of the binary being declared and updated attachments.
 
 | Field | Current information |
 | --- | --- |
@@ -24,8 +26,8 @@ The current project name is **Orca Slicer Mobile** (renamed December 5, 2026), w
 | Contact | mail@appcreation.de |
 | Website | https://www.appcreation.de |
 | Product | Orca Slicer Mobile, independent and unofficial; not a Bambu Lab product or endorsement |
-| Version | Uploaded 0.4.0, TestFlight build 7 |
-| App identifier | `de.appcreation.orcamobile` |
+| Version | Uploaded 0.4.0, company TestFlight build 9 |
+| App identifier | `de.appcreation.orcaslicermobile` |
 | Platform | iPadOS 18.0 or later, arm64, iPad only |
 | Intended price | Free |
 | Primary function | Prepare 3D models, slice locally, preview toolpaths, and communicate with user-owned 3D printers |

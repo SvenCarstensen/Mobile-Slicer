@@ -4,7 +4,9 @@ extension _DesktopActions on _StudioScreenState {
   Widget _selectionTools() => PopupMenuButton<String>(
     tooltip: 'Selection tools',
     enabled: !c.busy,
-    icon: const Icon(Icons.more_horiz),
+    padding: EdgeInsets.zero,
+    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+    icon: const Icon(Icons.more_horiz, size: 17),
     onSelected: (action) async {
       switch (action) {
         case 'copy':

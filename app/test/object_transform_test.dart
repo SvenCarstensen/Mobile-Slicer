@@ -253,7 +253,9 @@ void main() {
     expect(c.selectedIds, ids);
     expect(c.objects.last, same(otherPlate));
     expect(c.objects[1].printable, isFalse);
-    expect(c.viewportObjects.length, 2);
+    expect(c.viewportObjects.length, 3);
+    expect(c.viewportObjects.where((o) => o['plate'] == 0).length, 2);
+    expect(c.viewportObjects[2]['plate'], 1);
     expect(c.viewportObjects[1]['count'], 0);
     expect(c.viewportObjects[1]['bounds'], hasLength(6));
     c.undo();

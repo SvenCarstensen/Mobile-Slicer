@@ -2,10 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:plate_studio/services/slicer_engine.dart';
 import 'dart:isolate';
-import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -37,7 +38,7 @@ List<Uint8List> nals(Uint8List data) {
 }
 
 Future<Uint8List> receiveCamera(String url, String ca) => Isolate.run(() {
-  final lib = DynamicLibrary.process();
+  final lib = NativeBindings().library;
   final open = lib
       .lookupFunction<
         Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>),
@@ -70,7 +71,7 @@ Future<Uint8List> receiveCamera(String url, String ca) => Isolate.run(() {
   if (handle == nullptr) {
     final last = lib
         .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
-          'Bambu_GetLastErrorMsg',
+          'bs_camera_error',
         );
     throw StateError('Test camera: ${last().toDartString()}');
   }
@@ -245,13 +246,21 @@ void main() {
                   child: SizedBox(
                     width: 640,
                     height: 360,
-                    child: UiKitView(
-                      viewType: 'plate_studio/camera',
-                      creationParams: {'url': url, 'ca': ca.path},
-                      creationParamsCodec: const StandardMessageCodec(),
-                      onPlatformViewCreated: (id) => viewChannel =
-                          MethodChannel('plate_studio/camera/$id'),
-                    ),
+                    child: defaultTargetPlatform == TargetPlatform.android
+                        ? AndroidView(
+                            viewType: 'plate_studio/camera',
+                            creationParams: {'url': url, 'ca': ca.path},
+                            creationParamsCodec: const StandardMessageCodec(),
+                            onPlatformViewCreated: (id) => viewChannel =
+                                MethodChannel('plate_studio/camera/$id'),
+                          )
+                        : UiKitView(
+                            viewType: 'plate_studio/camera',
+                            creationParams: {'url': url, 'ca': ca.path},
+                            creationParamsCodec: const StandardMessageCodec(),
+                            onPlatformViewCreated: (id) => viewChannel =
+                                MethodChannel('plate_studio/camera/$id'),
+                          ),
                   ),
                 ),
               ),

@@ -22,6 +22,7 @@
 		A2DC50B6A50D7FB36A470C0C /* MobileServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D23225FC77143960FA6F17B /* MobileServices.swift */; };
 		C47000000000000000000001 /* CutPlaneGizmo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000002 /* CutPlaneGizmo.swift */; };
 		C47000000000000000000003 /* CutConnectorGizmo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000004 /* CutConnectorGizmo.swift */; };
+		C47000000000000000000005 /* DeviceWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000006 /* DeviceWebView.swift */; };
 		FEF824C2EA5906E9CFC43557 /* MetalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A6B6B128FD855B662D2EC79 /* MetalViewport.swift */; };
 /* End PBXBuildFile section */
 
@@ -73,6 +74,7 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C47000000000000000000002 /* CutPlaneGizmo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CutPlaneGizmo.swift; sourceTree = "<group>"; };
 		C47000000000000000000004 /* CutConnectorGizmo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CutConnectorGizmo.swift; sourceTree = "<group>"; };
+		C47000000000000000000006 /* DeviceWebView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceWebView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -144,6 +146,7 @@
 				155A8133671A69CDE1067B8B /* TransformGizmo.swift */,
 				C47000000000000000000002 /* CutPlaneGizmo.swift */,
 				C47000000000000000000004 /* CutConnectorGizmo.swift */,
+				C47000000000000000000006 /* DeviceWebView.swift */,
 				501F6AD3CFD2326CAA2BB502 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Runner;
@@ -312,6 +315,7 @@
 				17B01DAE38546B30CF524C04 /* TransformGizmo.swift in Sources */,
 				C47000000000000000000001 /* CutPlaneGizmo.swift in Sources */,
 				C47000000000000000000003 /* CutConnectorGizmo.swift in Sources */,
+				C47000000000000000000005 /* DeviceWebView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -429,7 +433,7 @@
 					"-framework",
 					Accelerate,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcamobile;
+				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcaslicermobile;
 				PRODUCT_NAME = "Orca Slicer Mobile";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
@@ -446,7 +450,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcamobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcaslicermobile.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -463,7 +467,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcamobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcaslicermobile.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Orca Slicer Mobile.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Orca Slicer Mobile";
@@ -478,7 +482,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcamobile.RunnerTests;
+				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcaslicermobile.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Orca Slicer Mobile.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Orca Slicer Mobile";
@@ -629,7 +633,7 @@
 					"-framework",
 					Accelerate,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcamobile;
+				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcaslicermobile;
 				PRODUCT_NAME = "Orca Slicer Mobile";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -673,7 +677,7 @@
 					"-framework",
 					Accelerate,
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcamobile;
+				PRODUCT_BUNDLE_IDENTIFIER = de.appcreation.orcaslicermobile;
 				PRODUCT_NAME = "Orca Slicer Mobile";
 				"PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]" = "$(BAMBU_PROVISIONING_PROFILE)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";

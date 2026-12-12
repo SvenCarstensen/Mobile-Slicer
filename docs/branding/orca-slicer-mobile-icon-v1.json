@@ -1,0 +1,9 @@
+{
+  "asset": "orca-slicer-mobile-icon-v1.png",
+  "product": "Orca Slicer Mobile",
+  "created": "2026-12-10",
+  "generator": "Built-in ImageGen",
+  "purpose": "App icon design",
+  "status": "New artwork saved separately from the existing app icon. Not included in the already uploaded TestFlight build.",
+  "prompt": "Use case: logo-brand.\nAsset type: production-ready square app icon artwork for the independent iPad 3D-print slicing app \"Orca Slicer Mobile\".\nPrimary request: create one distinctive, premium app icon combining a stylized orca with the idea of sliced 3D-print layers.\nSubject: a single bold, sculptural black-and-white orca, swimming diagonally upward, with a recognizable broad rounded head, white eye patch, strong dorsal fin and elegantly curved tail. Integrate exactly three clean turquoise layer contours into the lower body, so the animal itself subtly looks like a sliced solid model. Keep the silhouette extremely simple and readable at small app-icon sizes.\nStyle: refined geometric emblem with restrained 3D depth, smooth matte surfaces, crisp edges, balanced proportions, confident professional creative-tool identity. Original artwork, not a reproduction of any existing OrcaSlicer or Bambu Lab logo.\nPalette: warm white and near-black orca, teal #009688 to bright turquoise accents, full-bleed deep graphite #20252c background with very subtle teal illumination.\nComposition: one large centered mark occupying about 72 percent of the square, ample safety margin on all sides, carefully optically balanced, very few shapes. Flat-on icon presentation, not a device mockup.\nConstraints: 1024 by 1024 square artwork; opaque background extending fully to all four edges; no pre-rounded app tile corners, no border, no surrounding canvas or outer shadow. No text, letters, wordmark, watermark, printer hardware, phone, waves, bubbles, scenery, or tiny decorative details. Visually polished at 48px as well as full resolution."
+}

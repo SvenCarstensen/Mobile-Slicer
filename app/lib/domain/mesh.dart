@@ -192,4 +192,69 @@ class MeshData {
       ]),
     );
   }
+
+  /// Generates a closed manifold cylinder mesh centred on XY and grounded on Z = 0.
+  static MeshData cylinder(
+    String name,
+    double diameter,
+    double height, {
+    int segments = 32,
+  }) {
+    final r = math.max(0.1, diameter / 2.0);
+    final h = math.max(0.05, height);
+    final n = math.max(8, segments);
+    final verts = Float32List(n * 4 * 9);
+    var out = 0;
+    void tri(
+      double ax,
+      double ay,
+      double az,
+      double bx,
+      double by,
+      double bz,
+      double cx,
+      double cy,
+      double cz,
+    ) {
+      verts[out++] = ax;
+      verts[out++] = ay;
+      verts[out++] = az;
+      verts[out++] = bx;
+      verts[out++] = by;
+      verts[out++] = bz;
+      verts[out++] = cx;
+      verts[out++] = cy;
+      verts[out++] = cz;
+    }
+
+    for (var i = 0; i < n; i++) {
+      final a0 = (i / n) * math.pi * 2.0;
+      final a1 = ((i + 1) / n) * math.pi * 2.0;
+      final x0 = math.cos(a0) * r, y0 = math.sin(a0) * r;
+      final x1 = math.cos(a1) * r, y1 = math.sin(a1) * r;
+      // Bottom cap (outward -Z)
+      tri(0, 0, 0, x1, y1, 0, x0, y0, 0);
+      // Top cap (outward +Z)
+      tri(0, 0, h, x0, y0, h, x1, y1, h);
+      // Side wall quad (2 triangles)
+      tri(x0, y0, 0, x1, y1, 0, x1, y1, h);
+      tri(x0, y0, 0, x1, y1, h, x0, y0, h);
+    }
+    return normalize(name, verts);
+  }
+
+  /// Computes mesh volume in cubic millimetres from closed triangle vertices.
+  static double signedVolumeMm3(Float32List vertices) {
+    var sum = 0.0;
+    for (var i = 0; i + 8 < vertices.length; i += 9) {
+      final ax = vertices[i], ay = vertices[i + 1], az = vertices[i + 2];
+      final bx = vertices[i + 3], by = vertices[i + 4], bz = vertices[i + 5];
+      final cx = vertices[i + 6], cy = vertices[i + 7], cz = vertices[i + 8];
+      final crossX = by * cz - bz * cy;
+      final crossY = bz * cx - bx * cz;
+      final crossZ = bx * cy - by * cx;
+      sum += ax * crossX + ay * crossY + az * crossZ;
+    }
+    return sum.abs() / 6.0;
+  }
 }

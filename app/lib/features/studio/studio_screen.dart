@@ -1,22 +1,31 @@
-import 'package:flutter/foundation.dart';
+import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../platform/model_viewport.dart';
+import '../../domain/mesh.dart';
+import '../../domain/multicolor.dart';
 import '../../domain/object_transform.dart';
+import '../../domain/printer_connection.dart';
+import '../../domain/printer_models.dart';
 import 'studio_controller.dart';
 import 'settings_panel.dart';
+import 'printer_setup_wizard.dart';
 import 'plate_toolbar.dart';
 import 'toolpath_view.dart';
 import '../device/device_panel.dart';
 
 part 'desktop_actions.dart';
+part 'desktop_toolbar_dialogs.dart';
 part 'model_editing.dart';
 
 class StudioScreen extends StatefulWidget {
   final StudioController? controller;
-  const StudioScreen({super.key, this.controller});
+  final bool? showFirstRunWizard;
+  const StudioScreen({super.key, this.controller, this.showFirstRunWizard});
   @override
   State<StudioScreen> createState() => _StudioScreenState();
 }
@@ -31,15 +40,66 @@ class _StudioScreenState extends State<StudioScreen>
   bool objectsExpanded = true;
   bool plateMenuOpen = false;
   bool multipleSelection = false;
+  bool _wizardScheduled = false;
+  bool _wizardOpen = false;
+  List<PlateControlLayout> _plateControls = const [];
+  bool _hasNativePlateControls = false;
+  bool get _autoShowFirstRunWizard =>
+      widget.showFirstRunWizard ?? (widget.controller == null);
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.controller == null) c.initialize();
+    c.addListener(_maybeTriggerFirstRunWizard);
+    if (widget.controller == null) {
+      c.initialize(restoreSavedPrinter: true);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _maybeTriggerFirstRunWizard(),
+      );
+    }
+  }
+
+  void _maybeTriggerFirstRunWizard() {
+    if (!mounted ||
+        !_autoShowFirstRunWizard ||
+        _wizardScheduled ||
+        _wizardOpen ||
+        c.busy ||
+        !c.needsPrinterSetup) {
+      return;
+    }
+    _wizardScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !c.needsPrinterSetup) return;
+      _openPrinterSetupWizard(firstRun: true);
+    });
+  }
+
+  Future<void> _openPrinterSetupWizard({required bool firstRun}) async {
+    if (_wizardOpen || !mounted) return;
+    _wizardOpen = true;
+    try {
+      final result = await showPrinterSetupWizard(
+        context,
+        initialPresetIds: c.configuredPrinterIds,
+        initialActivePresetId: c.printer.id,
+        firstRun: firstRun,
+      );
+      if (result != null && mounted) {
+        await c.applyPrinterSetup(
+          result.selectedPresetIds,
+          activePresetId: result.activePresetId,
+        );
+      }
+    } finally {
+      _wizardOpen = false;
+    }
   }
 
   @override
   void dispose() {
+    c.removeListener(_maybeTriggerFirstRunWizard);
     WidgetsBinding.instance.removeObserver(this);
     c.dispose();
     super.dispose();
@@ -76,7 +136,7 @@ class _StudioScreenState extends State<StudioScreen>
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: c,
+    listenable: Listenable.merge([c, c.network]),
     builder: (_, _) => CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyZ, meta: true): c.undo,
@@ -95,14 +155,49 @@ class _StudioScreenState extends State<StudioScreen>
             c.copySelection(cut: true),
         const SingleActivator(LogicalKeyboardKey.keyV, meta: true):
             c.pasteSelection,
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): c.undo,
+        const SingleActivator(
+          LogicalKeyboardKey.keyZ,
+          control: true,
+          shift: true,
+        ): c.redo,
+        const SingleActivator(LogicalKeyboardKey.keyY, control: true): c.redo,
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+            c.importModels,
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true):
+            () async => share(await c.saveProject()),
+        const SingleActivator(LogicalKeyboardKey.keyD, control: true):
+            c.duplicate,
+        const SingleActivator(LogicalKeyboardKey.keyA, control: true):
+            c.selectAllOnPlate,
+        const SingleActivator(LogicalKeyboardKey.keyC, control: true):
+            c.copySelection,
+        const SingleActivator(LogicalKeyboardKey.keyX, control: true): () =>
+            c.copySelection(cut: true),
+        const SingleActivator(LogicalKeyboardKey.keyV, control: true):
+            c.pasteSelection,
         const SingleActivator(LogicalKeyboardKey.escape): c.cutPlane != null
             ? c.cancelCut
             : c.clearSelection,
         const SingleActivator(LogicalKeyboardKey.delete): c.remove,
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (scaffold.currentState?.isDrawerOpen ?? false) {
+            Navigator.of(context).pop();
+          } else if (c.cutPlane != null) {
+            c.cancelCut();
+          } else if (plateMenuOpen) {
+            setState(() => plateMenuOpen = false);
+          } else if (c.selectedIds.isNotEmpty) {
+            c.clearSelection();
+          }
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
           key: scaffold,
           drawer: Drawer(
             width: 340,
@@ -147,11 +242,14 @@ class _StudioScreenState extends State<StudioScreen>
                         children: [
                           if (editing && wide)
                             SizedBox(
-                              width: 310,
+                              width: constraints.maxWidth >= 1080 ? 356 : 306,
                               child: SettingsPanel(controller: c),
                             ),
                           if (editing && wide)
-                            const VerticalDivider(width: 1, color: lineColor),
+                            const VerticalDivider(
+                              width: 1,
+                              color: Color(0xff1e1e22),
+                            ),
                           Expanded(
                             child: switch (c.selectedTab) {
                               0 => _prepare(!wide),
@@ -171,18 +269,36 @@ class _StudioScreenState extends State<StudioScreen>
             ),
           ),
         ),
+        ),
       ),
     ),
   );
   Widget _titlebar() => Container(
-    height: 48,
-    color: const Color(0xff24252a),
-    padding: const EdgeInsets.symmetric(horizontal: 10),
+    height: 40,
+    decoration: const BoxDecoration(
+      color: orcaTitleBar,
+      border: Border(bottom: BorderSide(color: Color(0xff1a1a1d))),
+    ),
+    padding: const EdgeInsets.symmetric(horizontal: 6),
     child: Row(
       children: [
         PopupMenuButton<String>(
           tooltip: 'File',
-          icon: const Icon(Icons.menu, size: 22),
+          padding: EdgeInsets.zero,
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.menu, size: 17, color: Color(0xffd0d0d5)),
+                SizedBox(width: 6),
+                Text(
+                  'File',
+                  style: TextStyle(fontSize: 12, color: Color(0xffefeff0)),
+                ),
+              ],
+            ),
+          ),
           onSelected: (v) async {
             switch (v) {
               case 'new':
@@ -195,6 +311,8 @@ class _StudioScreenState extends State<StudioScreen>
                 await share(await c.exportStl());
               case 'gcode':
                 await c.importGcode();
+              case 'printers':
+                await _openPrinterSetupWizard(firstRun: false);
               case 'about':
                 _about();
             }
@@ -216,44 +334,70 @@ class _StudioScreenState extends State<StudioScreen>
             const PopupMenuItem(value: 'gcode', child: Text('Open G-code …')),
             const PopupMenuDivider(),
             const PopupMenuItem(
+              value: 'printers',
+              child: Text('Setup printers & nozzles …'),
+            ),
+            const PopupMenuDivider(),
+            const PopupMenuItem(
               value: 'about',
               child: Text('About Orca Slicer Mobile'),
             ),
           ],
         ),
-        const Icon(Icons.layers_outlined, size: 22, color: orcaAccent),
-        const SizedBox(width: 8),
+        Container(
+          width: 1,
+          height: 16,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          color: const Color(0xff3e3e45),
+        ),
+        IconButton(
+          tooltip: 'Undo',
+          visualDensity: VisualDensity.compact,
+          onPressed: c.canUndo ? c.undo : null,
+          icon: const Icon(Icons.undo, size: 17),
+        ),
+        IconButton(
+          tooltip: 'Redo',
+          visualDensity: VisualDensity.compact,
+          onPressed: c.canRedo ? c.redo : null,
+          icon: const Icon(Icons.redo, size: 17),
+        ),
+        Container(
+          width: 1,
+          height: 16,
+          margin: const EdgeInsets.symmetric(horizontal: 6),
+          color: const Color(0xff3e3e45),
+        ),
+        const Icon(Icons.layers_outlined, size: 17, color: orcaAccent),
+        const SizedBox(width: 6),
         const Flexible(
           child: Text(
             'Orca Slicer Mobile',
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xffd0d0d5),
+            ),
           ),
         ),
         if (MediaQuery.sizeOf(context).width > 700) ...[
-          const SizedBox(width: 24),
+          const Spacer(),
           Text(
             c.projectName,
-            style: const TextStyle(fontSize: 12, color: Colors.white54),
+            style: const TextStyle(fontSize: 12, color: Color(0xff9a9aa2)),
           ),
+          const Spacer(),
         ],
-        const Spacer(),
-        IconButton(
-          tooltip: 'Undo',
-          onPressed: c.canUndo ? c.undo : null,
-          icon: const Icon(Icons.undo, size: 20),
-        ),
-        IconButton(
-          tooltip: 'Redo',
-          onPressed: c.canRedo ? c.redo : null,
-          icon: const Icon(Icons.redo, size: 20),
-        ),
       ],
     ),
   );
   Widget _navigation() => Container(
-    color: const Color(0xff292a2f),
-    height: 56,
+    decoration: const BoxDecoration(
+      color: orcaTabBar,
+      border: Border(bottom: BorderSide(color: Color(0xff1e1e22))),
+    ),
+    height: 44,
     child: Row(
       children: [
         Expanded(
@@ -271,20 +415,41 @@ class _StudioScreenState extends State<StudioScreen>
                   InkWell(
                     onTap: () => c.setTab(i),
                     child: Container(
-                      height: 56,
+                      height: 44,
                       padding: const EdgeInsets.symmetric(horizontal: 16),
-                      color: c.selectedTab == i
-                          ? orcaAccent
-                          : Colors.transparent,
+                      decoration: BoxDecoration(
+                        color: c.selectedTab == i
+                            ? orcaAccentDark
+                            : Colors.transparent,
+                        border: Border(
+                          bottom: BorderSide(
+                            color: c.selectedTab == i
+                                ? orcaAccent
+                                : Colors.transparent,
+                            width: 2,
+                          ),
+                        ),
+                      ),
                       child: Row(
                         children: [
-                          Icon(tab.$1, size: 20),
-                          const SizedBox(width: 8),
+                          Icon(
+                            tab.$1,
+                            size: 17,
+                            color: c.selectedTab == i
+                                ? Colors.white
+                                : const Color(0xffb2b3b5),
+                          ),
+                          const SizedBox(width: 7),
                           Text(
                             tab.$2,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 13,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: c.selectedTab == i
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: c.selectedTab == i
+                                  ? Colors.white
+                                  : const Color(0xffc8c8cd),
                             ),
                           ),
                         ],
@@ -297,472 +462,1421 @@ class _StudioScreenState extends State<StudioScreen>
         ),
         if (MediaQuery.sizeOf(context).width >= 1080)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: _sliceButtons(),
           ),
       ],
     ),
   );
-  Widget _sliceButtons() => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      if (c.slicing || c.orienting)
-        OutlinedButton(onPressed: c.cancel, child: const Text('Cancel'))
-      else
-        FilledButton.icon(
-          onPressed: c.busy || c.plateObjects.where((o) => o.printable).isEmpty
-              ? null
-              : c.slice,
-          icon: const Icon(Icons.layers, size: 16),
-          label: const Text('Slice plate'),
-        ),
-      PopupMenuButton<String>(
-        tooltip: 'More slicing actions',
-        enabled: !c.busy,
-        onSelected: (action) async {
-          if (action == 'all') await c.sliceAll();
-          if (action == 'export') await _sharePlates();
-        },
-        itemBuilder: (_) => [
-          PopupMenuItem(
-            value: 'all',
-            enabled: c.objects.any((o) => o.printable),
-            child: const Text('Slice all plates'),
-          ),
-          PopupMenuItem(
-            value: 'export',
-            enabled: c.plateSlices.isNotEmpty,
-            child: Text('Export ${c.plateSlices.length} completed plates'),
-          ),
-        ],
-      ),
-      const SizedBox(width: 8),
-      OutlinedButton.icon(
-        onPressed: c.output != null && !c.busy
-            ? () => share(c.printPackage ?? c.output)
-            : null,
-        icon: const Icon(Icons.ios_share, size: 16),
-        label: const Text('Export'),
-      ),
-    ],
-  );
-  Widget _prepare(bool narrow) => Column(
-    children: [
-      Container(
-        height: 52,
-        color: const Color(0xff38393f),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              if (narrow)
-                _tool(
-                  'Settings',
-                  Icons.tune,
-                  () => scaffold.currentState!.openDrawer(),
+  Widget _sliceButtons() {
+    final canSlice = !c.busy && c.plateObjects.any((o) => o.printable);
+    final canExport = c.output != null && !c.busy;
+    final showPrint = c.hasNetworkPrinter;
+    final canPrint = c.canPrintToNetwork;
+    final conn = c.activePrinterConnection;
+    final targetLabel = c.network.connected
+        ? '${c.printer.label} (Bambu Lab LAN)'
+        : (conn != null ? '${conn.hostType.label} (${conn.host})' : 'printer');
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (c.slicing || c.orienting)
+          SizedBox(
+            height: 30,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: const StadiumBorder(),
+              ),
+              onPressed: c.cancel,
+              child: const Text('Cancel', style: TextStyle(fontSize: 12)),
+            ),
+          )
+        else
+          SizedBox(
+            height: 30,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                backgroundColor: canSlice
+                    ? orcaAccentDark
+                    : const Color(0xff3e3e45),
+                disabledBackgroundColor: const Color(0xff3e3e45),
+                disabledForegroundColor: const Color(0xff8e8e93),
+                shape: StadiumBorder(
+                  side: BorderSide(
+                    color: canSlice ? orcaAccent : orcaInputBorder,
+                  ),
                 ),
-              _tool(
-                'Import',
-                Icons.add_box_outlined,
-                c.busy ? null : c.importModels,
               ),
-              _tool('Example cube', Icons.crop_square, c.busy ? null : c.demo),
-              const SizedBox(width: 8),
-              _tool(
-                'Multi-select',
-                Icons.checklist,
-                c.busy
-                    ? null
-                    : () => setState(
-                        () => multipleSelection = !multipleSelection,
-                      ),
-                selected: multipleSelection,
+              onPressed: canSlice ? c.slice : null,
+              icon: const Icon(Icons.layers, size: 15),
+              label: const Text('Slice plate', style: TextStyle(fontSize: 12)),
+            ),
+          ),
+        SizedBox(
+          width: 28,
+          height: 30,
+          child: PopupMenuButton<String>(
+            tooltip: 'More slicing actions',
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.keyboard_arrow_down, size: 18),
+            enabled: !c.busy,
+            onSelected: (action) async {
+              if (action == 'all') await c.sliceAll();
+              if (action == 'export') await _sharePlates();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'all',
+                enabled: c.objects.any((o) => o.printable),
+                child: const Text('Slice all plates'),
               ),
-              _selectionTools(),
-              _tool(
-                'Move',
-                Icons.open_with,
-                !c.hasSelection || c.busy
-                    ? null
-                    : () => _selectTransform(TransformTool.move),
-                selected: transformTool == TransformTool.move,
-              ),
-              _tool(
-                'Rotate',
-                Icons.rotate_right,
-                !c.hasSelection || c.busy
-                    ? null
-                    : () => _selectTransform(TransformTool.rotate),
-                selected: transformTool == TransformTool.rotate,
-              ),
-              _tool(
-                'Scale',
-                Icons.aspect_ratio,
-                !c.hasSelection || c.busy
-                    ? null
-                    : () => _selectTransform(TransformTool.scale),
-                selected: transformTool == TransformTool.scale,
-              ),
-              if (transformTool != TransformTool.none)
-                _tool(
-                  'Enter transform values',
-                  Icons.edit_note,
-                  !c.hasSelection || c.busy
-                      ? null
-                      : () => _transform(
-                          transformTool.label,
-                          c.selection == null
-                              ? List.filled(
-                                  3,
-                                  transformTool == TransformTool.scale
-                                      ? 100.0
-                                      : 0.0,
-                                )
-                              : switch (transformTool) {
-                                  TransformTool.move => c.selection!.position,
-                                  TransformTool.rotate => c.selection!.rotation,
-                                  _ =>
-                                    c.selection!.scale
-                                        .map((v) => v * 100)
-                                        .toList(),
-                                },
-                        ),
-                ),
-              _tool(
-                'Drop to bed',
-                Icons.vertical_align_bottom,
-                !c.hasSelection || c.busy ? null : c.ground,
-              ),
-              _tool(
-                'Mirror X',
-                Icons.flip,
-                c.selection == null || c.busy ? null : () => c.mirror(0),
-              ),
-              _tool(
-                'Duplicate',
-                Icons.copy_all_outlined,
-                !c.hasSelection || c.busy ? null : c.duplicate,
-              ),
-              _tool(
-                'Auto arrange',
-                Icons.grid_view,
-                c.busy || c.plateLocked || c.plateObjects.isEmpty
-                    ? null
-                    : c.arrange,
-              ),
-              _tool(
-                'Delete',
-                Icons.delete_outline,
-                !c.hasSelection || c.busy ? null : c.remove,
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'Model tools',
-                icon: const Icon(Icons.handyman_outlined),
-                enabled: !c.busy,
-                onSelected: _geometry,
-                itemBuilder: (_) => [
-                  for (final entry in {
-                    'cube': 'Add cube',
-                    'cylinder': 'Add cylinder',
-                    'sphere': 'Add sphere',
-                    'text': 'Add text',
-                    'cut': 'Cut',
-                    'advancedCut': 'Advanced cut / connectors',
-                    'volume': 'Add / edit volume',
-                    'paint': 'Paint model',
-                    'layers': 'Variable layer heights',
-                    'adaptive': 'Adaptive layer heights',
-                    'simplify': 'Simplify model',
-                    'split': 'Split into parts',
-                    'union': 'Union',
-                    'difference': 'Difference',
-                    'intersection': 'Intersection',
-                  }.entries)
-                    PopupMenuItem(
-                      value: entry.key,
-                      enabled:
-                          [
-                            'cube',
-                            'cylinder',
-                            'sphere',
-                            'text',
-                          ].contains(entry.key) ||
-                          c.selection != null,
-                      child: Text(entry.value),
-                    ),
-                ],
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'Camera',
-                icon: const Icon(Icons.view_in_ar, size: 21),
-                onSelected: (v) => setState(() {
-                  camera = v;
-                  cameraReset++;
-                }),
-                itemBuilder: (_) => [
-                  for (final v in {
-                    'iso': 'Isometric',
-                    'top': 'Top',
-                    'front': 'Front',
-                    'rear': 'Back',
-                    'left': 'Left',
-                    'right': 'Right',
-                  }.entries)
-                    PopupMenuItem(value: v.key, child: Text(v.value)),
-                ],
+              PopupMenuItem(
+                value: 'export',
+                enabled: c.plateSlices.isNotEmpty,
+                child: Text('Export ${c.plateSlices.length} completed plates'),
               ),
             ],
           ),
         ),
-      ),
-      if (c.paintTool != 'none') _paintBar(),
-      if (c.cutPlane != null) _cutBar(),
-      Expanded(
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: ModelViewport(
-                cutPlane: c.cutViewport,
-                onCutConnector: c.updateCutConnector,
-                onCutPlane: (id, revision, version, origin, normal) =>
-                    c.updateCutPlane(
-                      id,
-                      revision,
-                      version,
-                      origin,
-                      normal,
-                      viewportCoordinates: true,
-                    ),
-                mesh: c.renderedMesh,
-                objects: c.viewportObjects,
-                selectedId: c.selectedId,
-                selectedIds: c.selectedIds,
-                onSelect: multipleSelection ? c.toggleSelection : c.select,
-                paintTool: c.busy ? 'none' : c.paintTool,
-                paintValue: c.paintValue,
-                brushRadius: c.brushRadius,
-                onPaint: c.paintFaces,
-                onMoveStart: c.selectForDrag,
-                onPlateContextMenu: _showPlateMenu,
-                onMove: c.moveObjectOnPlate,
-                onTransform: c.transformSelection,
-                transformTool: c.paintTool == 'none'
-                    ? transformTool
-                    : TransformTool.none,
-                movementEnabled: !c.busy && c.cutPlane == null,
-                showLabels: c.showLabels,
-                scale: 1,
-                rotation: 0,
-                bed: c.printer.bed,
-                depth: c.printer.depth,
-                bedShape: c.printer.localBedShape,
-                revision: c.revision,
-                cameraReset: cameraReset,
-                camera: camera,
+        const SizedBox(width: 6),
+        SizedBox(
+          height: 30,
+          child: OutlinedButton.icon(
+            key: const Key('topbar-export-button'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 30),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              backgroundColor: canExport
+                  ? orcaActiveFill
+                  : const Color(0xff36363c),
+              side: BorderSide(
+                color: canExport ? orcaAccent : orcaInputBorder,
               ),
+              shape: const StadiumBorder(),
             ),
-            if (transformTool != TransformTool.none &&
-                c.hasSelection &&
-                !c.busy)
-              Positioned(
-                left: 12,
-                right: 12,
-                top: 66,
-                child: IgnorePointer(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xcc25262b),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      (c.selectedIds.length > 1
-                              ? '${c.selectedIds.length} objects · '
-                              : '') +
-                          switch (transformTool) {
-                            TransformTool.move =>
-                              'Move · Drag the X/Y/Z handles',
-                            TransformTool.rotate =>
-                              'Rotate · Drag the axis rings',
-                            _ =>
-                              c.selectedIds.length > 1
-                                  ? 'Scale · Printer axes · White: uniform'
-                                  : 'Scale · Local axes · White: uniform',
-                          },
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.white70,
-                      ),
+            onPressed: canExport
+                ? () => share(c.printPackage ?? c.output)
+                : null,
+            icon: const Icon(Icons.ios_share, size: 15),
+            label: const Text('Export', style: TextStyle(fontSize: 12)),
+          ),
+        ),
+        if (showPrint) ...[
+          const SizedBox(width: 6),
+          Tooltip(
+            message: canPrint
+                ? 'Send G-code to $targetLabel and start print'
+                : 'Slice the plate first to print on $targetLabel',
+            child: SizedBox(
+              height: 30,
+              child: FilledButton.icon(
+                key: const Key('topbar-print-button'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 30),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  backgroundColor: canPrint
+                      ? orcaAccentDark
+                      : const Color(0xff3e3e45),
+                  disabledBackgroundColor: const Color(0xff3e3e45),
+                  disabledForegroundColor: const Color(0xff8e8e93),
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: canPrint ? orcaAccent : orcaInputBorder,
                     ),
                   ),
                 ),
+                onPressed: canPrint ? _confirmAndPrint : null,
+                icon: const Icon(Icons.print, size: 15),
+                label: const Text('Print', style: TextStyle(fontSize: 12)),
               ),
-            Positioned(
-              left: 12,
-              top: 12,
-              right: 12,
-              child: Wrap(
-                spacing: 6,
-                runSpacing: 6,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _confirmAndPrint() async {
+    final conn = c.activePrinterConnection;
+    final hostLabel = c.network.connected
+        ? 'Bambu Lab LAN'
+        : (conn != null ? '${conn.hostType.label} · ${conn.host}' : 'Network');
+
+    if (!c.supportsDirectPrintUpload) {
+      if (!mounted) return;
+      final openDevice = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Print via Device Web UI'),
+          content: Text(
+            '${conn?.hostType.label ?? 'This print host'} does not expose a direct upload-and-print API. '
+            'Open the Device tab to upload the sliced G-code through its web interface, or use Export.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Close'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Open Device'),
+            ),
+          ],
+        ),
+      );
+      if (openDevice == true && mounted) {
+        c.setTab(2);
+      }
+      return;
+    }
+
+    final isBambuLan =
+        c.network.connected || conn?.hostType == PrintHostType.bambuLan;
+    final fileName = isBambuLan
+        ? '${c.projectName}.gcode.3mf'
+        : '${c.projectName}.gcode';
+    final usedSlots = c.usedFilamentsOnActivePlate.toList()..sort();
+    final colors = c.filamentColors;
+    final diameters = c.nozzleDiameters;
+    final amsSlots = isBambuLan
+        ? AmsTrayMatcher.matchTrays(
+            filamentNames: c.filamentNames,
+            filamentColors: colors,
+            trays: c.network.trays,
+          )
+        : List<int>.filled(c.filamentNames.length, -1);
+    var leveling = true;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          key: const Key('print-confirm-dialog'),
+          title: const Text('Start print'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < c.plates.length; i++)
-                    InputChip(
-                      avatar: Icon(
-                        c.lockedPlates.contains(i)
-                            ? Icons.lock_outline
-                            : Icons.crop_square,
-                        size: 14,
+                  Text(
+                    c.printer.presetName,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    hostLabel,
+                    style: const TextStyle(fontSize: 12, color: orcaAccent),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'File: $fileName',
+                    style: const TextStyle(fontSize: 13, color: Colors.white70),
+                  ),
+                  if (isBambuLan && c.network.trays.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    const Text(
+                      'AMS filament mapping',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
-                      label: Text(c.plates[i]),
-                      selected: c.activePlate == i,
-                      onSelected: c.busy ? null : (_) => c.selectPlate(i),
                     ),
-                  ActionChip(
-                    avatar: const Icon(Icons.add, size: 15),
-                    label: const Text('Plate'),
-                    onPressed: c.busy ? null : c.addPlate,
+                    const SizedBox(height: 6),
+                    for (var f = 0; f < amsSlots.length; f++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 22,
+                              height: 22,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: colors[f],
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: Colors.white24),
+                              ),
+                              child: Text(
+                                '${f + 1}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: FilamentPalette.contrastText(
+                                    colors[f],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonFormField<int>(
+                                key: Key('print-ams-slot-$f'),
+                                initialValue: amsSlots[f],
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  isDense: true,
+                                  labelText: c.isMultiExtruder
+                                      ? '${c.toolheadLabelForSlot(f, compact: true)} · ${c.filamentNames[f]}'
+                                      : c.filamentNames[f],
+                                ),
+                                items: [
+                                  const DropdownMenuItem(
+                                    value: -1,
+                                    child: Text('External spool'),
+                                  ),
+                                  for (final t in c.network.trays)
+                                    DropdownMenuItem(
+                                      value: t['slot'] as int,
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 12,
+                                            height: 12,
+                                            decoration: BoxDecoration(
+                                              color: FilamentPalette.parseHex(
+                                                t['tray_color'] as String?,
+                                              ),
+                                              shape: BoxShape.circle,
+                                              border: Border.all(
+                                                color: Colors.white30,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              '${t['label']} · ${t['tray_type'] ?? 'Unknown'}',
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                                onChanged: (v) =>
+                                    set(() => amsSlots[f] = v ?? -1),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    CheckboxListTile(
+                      value: leveling,
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Bed leveling'),
+                      onChanged: (v) => set(() => leveling = v ?? true),
+                    ),
+                  ] else if (c.isMultiExtruder || usedSlots.length > 1) ...[
+                    const SizedBox(height: 14),
+                    Text(
+                      c.isMultiExtruder
+                          ? 'Toolhead / nozzle assignment (${usedSlots.length} used)'
+                          : 'Filaments used on plate (${usedSlots.length})',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    for (final oneBased in usedSlots)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 20,
+                              height: 20,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: colors[oneBased - 1],
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: Colors.white24),
+                              ),
+                              child: Text(
+                                c.filamentIsMixedFlags[oneBased - 1]
+                                    ? 'M'
+                                    : '$oneBased',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: FilamentPalette.contrastText(
+                                    colors[oneBased - 1],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (c.isMultiExtruder) ...[
+                              Text(
+                                '${c.toolheadLabelForSlot(oneBased - 1, compact: true)} (${PrinterModelGroup.formatNozzleDiameter(diameters[c.filamentExtruderMap[oneBased - 1] - 1])})',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: orcaAccent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Expanded(
+                              child: Text(
+                                c.filamentNames[oneBased - 1],
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Clear the build plate and make sure filament is loaded. '
+                    'The sliced file will be uploaded to the printer and printing will start immediately.',
+                    style: TextStyle(fontSize: 13),
                   ),
                 ],
               ),
             ),
-            Positioned(
-              top: 76,
-              bottom: 64,
-              right: 12,
-              width: 48,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: PlateToolbar(
-                  locked: c.plateLocked,
-                  onOrient: c.canAutoOrient ? c.autoOrient : null,
-                  onRemove: c.busy || c.plates.length == 1
-                      ? null
-                      : c.removePlate,
-                  onArrange: c.busy || c.plateLocked || c.plateObjects.isEmpty
-                      ? null
-                      : c.arrange,
-                  onLock: c.busy
-                      ? null
-                      : () => c.configurePlate(locked: !c.plateLocked),
-                  onSettings: c.busy ? null : _plateSettings,
-                ),
-              ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
             ),
-            if (c.plateObjects.isNotEmpty)
-              Positioned(
-                left: 12,
-                bottom: 12,
-                child: Container(
-                  width: 260,
-                  constraints: const BoxConstraints(maxHeight: 230),
-                  decoration: BoxDecoration(
-                    color: const Color(0xee292a2f),
-                    border: Border.all(color: lineColor),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      InkWell(
-                        onTap: () =>
-                            setState(() => objectsExpanded = !objectsExpanded),
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Row(
-                            children: [
-                              const Text(
-                                'Objects',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              const Spacer(),
-                              Icon(
-                                objectsExpanded
-                                    ? Icons.expand_less
-                                    : Icons.expand_more,
-                                size: 18,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (objectsExpanded)
-                        Flexible(
-                          child: ListView(
-                            shrinkWrap: true,
-                            children: c.plateObjects
-                                .map(
-                                  (o) => Material(
-                                    color: Colors.transparent,
-                                    child: ListTile(
-                                      dense: true,
-                                      selected: c.selectedIds.contains(o.id),
-                                      selectedTileColor: const Color(
-                                        0xff25583b,
-                                      ),
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                          ),
-                                      leading: Checkbox(
-                                        value: o.printable,
-                                        onChanged: c.busy
-                                            ? null
-                                            : (v) {
-                                                c.select(o.id);
-                                                c.editObject(printable: v);
-                                              },
-                                      ),
-                                      title: Text(
-                                        o.parentId == null
-                                            ? o.name
-                                            : '↳ ${o.name}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(fontSize: 11),
-                                      ),
-                                      onTap: () => multipleSelection
-                                          ? c.toggleSelection(o.id)
-                                          : c.select(o.id),
-                                      onLongPress: () {
-                                        c.select(o.id);
-                                        _objectProperties();
-                                      },
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            Positioned(
-              right: 12,
-              bottom: 14,
-              child: Text(
-                '${c.printer.label}\n${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} mm',
-                textAlign: TextAlign.right,
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
-              ),
+            FilledButton.icon(
+              key: const Key('print-confirm-start'),
+              onPressed:
+                  isBambuLan &&
+                      amsSlots.length > 1 &&
+                      c.network.trays.isNotEmpty &&
+                      amsSlots.any((s) => s < 0)
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.print, size: 16),
+              label: const Text('Start print'),
             ),
           ],
         ),
       ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final result = await c.printToNetwork(
+      amsMapping: isBambuLan && amsSlots.any((s) => s >= 0)
+          ? amsSlots
+          : const [],
+      leveling: leveling,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        action: result.ok
+            ? SnackBarAction(
+                label: 'Device',
+                onPressed: () => c.setTab(2),
+              )
+            : null,
+      ),
+    );
+  }
+  Widget _toolDivider() => Container(
+    width: 1,
+    height: 22,
+    margin: const EdgeInsets.symmetric(horizontal: 5),
+    color: const Color(0xff5a5a62),
+  );
+
+  Widget _svgTool(
+    String asset,
+    String tooltip,
+    VoidCallback? action, {
+    bool selected = false,
+  }) {
+    final enabled = action != null;
+    final svg = SvgPicture.asset(
+      'assets/icons/toolbar/$asset.svg',
+      width: 22,
+      height: 22,
+      colorFilter: selected
+          ? null
+          : ColorFilter.mode(
+              enabled ? const Color(0xffc6c6cc) : const Color(0xff626269),
+              BlendMode.srcIn,
+            ),
+      excludeFromSemantics: true,
+    );
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: selected ? const Color(0xff254341) : Colors.transparent,
+        borderRadius: BorderRadius.circular(3),
+        child: InkWell(
+          onTap: action,
+          borderRadius: BorderRadius.circular(3),
+          child: SizedBox(
+            width: 30,
+            height: 34,
+            child: Center(child: svg),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Desktop OrcaSlicer 2.5.3 top-center 25-icon Prepare canvas toolbar
+  /// (9 Main toolbar | 15 Gizmos | 1 Assembly View).
+  Widget _canvasToolbar() {
+    final hasSel = c.hasSelection && !c.busy;
+    final singleSel = c.selection != null && !c.busy;
+    final canSplit =
+        singleSel &&
+        c.selection!.parentId == null &&
+        !c.hasAttachments(c.selection!.id);
+    final hasSecond =
+        singleSel &&
+        c.plateObjects
+            .any((o) => o.id != c.selection!.id && o.parentId == null);
+    return Container(
+      key: const Key('desktop-prepare-toolbar'),
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: const BoxDecoration(
+        color: Color(0xf038383e),
+        border: Border(
+          left: BorderSide(color: Color(0xff2a2a30)),
+          right: BorderSide(color: Color(0xff2a2a30)),
+          bottom: BorderSide(color: Color(0xff2a2a30)),
+        ),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(4)),
+        boxShadow: [
+          BoxShadow(
+            color: Color(0x3a000000),
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Group 1: Main toolbar (9 desktop OrcaSlicer icons)
+            _svgTool('add', 'Import', c.busy ? null : c.importModels),
+            _svgTool('add_plate', 'Add plate', c.busy ? null : c.addPlate),
+            _svgTool(
+              'orient',
+              'Auto orient',
+              c.canAutoOrient ? c.autoOrient : null,
+            ),
+            _svgTool(
+              'arrange',
+              'Auto arrange',
+              c.busy || c.plateLocked || c.plateObjects.isEmpty
+                  ? null
+                  : c.arrange,
+            ),
+            _svgTool(
+              'instance_add',
+              'Add instance',
+              hasSel ? c.duplicate : null,
+            ),
+            _svgTool(
+              'instance_remove',
+              'Remove instance',
+              hasSel ? c.remove : null,
+            ),
+            _svgTool(
+              'split_objects',
+              'Split to objects',
+              canSplit ? () => c.geometryAction('split') : null,
+            ),
+            _svgTool(
+              'split_parts',
+              'Split to parts',
+              canSplit
+                  ? () => c.geometryAction('split', splitAsParts: true)
+                  : null,
+            ),
+            _svgTool(
+              'variable_layer_height',
+              'Variable layer height',
+              singleSel ? _variableLayerHeightDialog : null,
+            ),
+            _toolDivider(),
+            // Group 2: Gizmos toolbar (15 desktop OrcaSlicer icons)
+            _svgTool(
+              'move',
+              'Move',
+              hasSel ? () => _selectTransform(TransformTool.move) : null,
+              selected: transformTool == TransformTool.move,
+            ),
+            _svgTool(
+              'rotate',
+              'Rotate',
+              hasSel ? () => _selectTransform(TransformTool.rotate) : null,
+              selected: transformTool == TransformTool.rotate,
+            ),
+            _svgTool(
+              'scale',
+              'Scale',
+              hasSel ? () => _selectTransform(TransformTool.scale) : null,
+              selected: transformTool == TransformTool.scale,
+            ),
+            _svgTool(
+              'lay_on_face',
+              'Lay on face',
+              singleSel ? _layOnFaceDialog : null,
+            ),
+            _svgTool(
+              'cut',
+              'Cut',
+              singleSel
+                  ? () {
+                      if (c.cutPlane != null) {
+                        c.cancelCut();
+                      } else {
+                        _geometry('cut');
+                      }
+                    }
+                  : null,
+              selected: c.cutPlane != null,
+            ),
+            _svgTool(
+              'mesh_boolean',
+              'Mesh Boolean',
+              hasSecond ? _meshBooleanDialog : null,
+            ),
+            _svgTool(
+              'support_paint',
+              'Support painting',
+              singleSel ? () => _togglePaintTool('support') : null,
+              selected: c.paintTool == 'support',
+            ),
+            _svgTool(
+              'seam_paint',
+              'Seam painting',
+              singleSel ? () => _togglePaintTool('seam') : null,
+              selected: c.paintTool == 'seam',
+            ),
+            _svgTool(
+              'fuzzy_skin_paint',
+              'Fuzzy skin painting',
+              singleSel ? () => _togglePaintTool('fuzzy') : null,
+              selected: c.paintTool == 'fuzzy',
+            ),
+            _svgTool(
+              'color_paint',
+              c.supportsMultiColor
+                  ? 'Color painting'
+                  : 'Color painting (single-color printer)',
+              singleSel && c.supportsMultiColor
+                  ? () => _togglePaintTool('material')
+                  : null,
+              selected: c.paintTool == 'material',
+            ),
+            _svgTool(
+              'texture_displacement',
+              'Texture displacement',
+              singleSel ? _textureDisplacementDialog : null,
+            ),
+            _svgTool(
+              'text_shape',
+              'Text shape',
+              c.busy ? null : () => _geometry('text'),
+            ),
+            _svgTool(
+              'measure',
+              'Measure',
+              singleSel ? _measureDialog : null,
+            ),
+            _svgTool(
+              'assemble',
+              'Assemble',
+              singleSel ? _assembleDialog : null,
+            ),
+            _svgTool(
+              'brim_ears',
+              'Brim ears',
+              singleSel ? _brimEarsDialog : null,
+            ),
+            _toolDivider(),
+            // Group 3: Assembly view (1 desktop OrcaSlicer icon)
+            _svgTool(
+              'assembly_view',
+              'Assembly view',
+              c.canAssemblyView ? c.toggleAssemblyView : null,
+              selected: c.assemblyViewActive,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _canvasUtilityPill(bool narrow) => Container(
+    height: 30,
+    padding: const EdgeInsets.symmetric(horizontal: 3),
+    decoration: BoxDecoration(
+      color: const Color(0xdd2d2d31),
+      border: Border.all(color: orcaInputBorder),
+      borderRadius: BorderRadius.circular(5),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (narrow)
+          _tool(
+            'Settings',
+            Icons.tune,
+            () => scaffold.currentState!.openDrawer(),
+          ),
+        _tool('Example cube', Icons.crop_square, c.busy ? null : c.demo),
+        _tool(
+          'Multi-select',
+          Icons.checklist,
+          c.busy
+              ? null
+              : () => setState(() => multipleSelection = !multipleSelection),
+          selected: multipleSelection,
+        ),
+        _selectionTools(),
+        PopupMenuButton<String>(
+          tooltip: 'Model tools',
+          icon: const Icon(Icons.handyman_outlined, size: 17),
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+          enabled: !c.busy,
+          onSelected: _geometry,
+          itemBuilder: (_) => [
+            for (final entry in {
+              'cube': 'Add cube',
+              'cylinder': 'Add cylinder',
+              'sphere': 'Add sphere',
+              'text': 'Add text',
+              'cut': 'Cut',
+              'advancedCut': 'Advanced cut / connectors',
+              'volume': 'Add / edit volume',
+              'paint': 'Paint model',
+              'layers': 'Variable layer heights',
+              'adaptive': 'Adaptive layer heights',
+              'simplify': 'Simplify model',
+              'split': 'Split into parts',
+              'union': 'Union',
+              'difference': 'Difference',
+              'intersection': 'Intersection',
+            }.entries)
+              PopupMenuItem(
+                value: entry.key,
+                enabled:
+                    [
+                      'cube',
+                      'cylinder',
+                      'sphere',
+                      'text',
+                    ].contains(entry.key) ||
+                    c.selection != null,
+                child: Text(entry.value),
+              ),
+          ],
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'Camera',
+          icon: const Icon(Icons.view_in_ar, size: 17),
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+          onSelected: (v) => setState(() {
+            camera = v;
+            cameraReset++;
+          }),
+          itemBuilder: (_) => [
+            for (final v in {
+              'iso': 'Isometric',
+              'top': 'Top',
+              'front': 'Front',
+              'rear': 'Back',
+              'left': 'Left',
+              'right': 'Right',
+            }.entries)
+              PopupMenuItem(value: v.key, child: Text(v.value)),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _prepare(bool narrow) => Column(
+    children: [
+      if (c.paintTool != 'none') _paintBar(),
+      if (c.cutPlane != null) _cutBar(),
+      if (c.assemblyViewActive)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: const BoxDecoration(
+            color: Color(0xff223c3c),
+            border: Border(bottom: BorderSide(color: orcaAccent)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.extension_outlined, size: 15, color: orcaAccent),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Assembly view active · Parts are spread apart for inspection.',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: Color(0xffefeff0)),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: c.toggleAssemblyView,
+                child: const Text('Restore', style: TextStyle(fontSize: 11)),
+              ),
+            ],
+          ),
+        ),
+      if (transformTool != TransformTool.none && c.hasSelection && !c.busy)
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: const BoxDecoration(
+            color: Color(0xff29292e),
+            border: Border(bottom: BorderSide(color: Color(0xff3e3e45))),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  (c.selectedIds.length > 1
+                          ? '${c.selectedIds.length} objects · '
+                          : '') +
+                      switch (transformTool) {
+                        TransformTool.move => 'Move · Drag the X/Y/Z handles',
+                        TransformTool.rotate => 'Rotate · Drag the axis rings',
+                        _ =>
+                          c.selectedIds.length > 1
+                              ? 'Scale · Printer axes · White: uniform'
+                              : 'Scale · Local axes · White: uniform',
+                      },
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xffc8c8cd),
+                  ),
+                ),
+              ),
+              _tool(
+                'Enter transform values',
+                Icons.edit_note,
+                !c.hasSelection || c.busy
+                    ? null
+                    : () => _transform(
+                        transformTool.label,
+                        c.selection == null
+                            ? List.filled(
+                                3,
+                                transformTool == TransformTool.scale
+                                    ? 100.0
+                                    : 0.0,
+                              )
+                            : switch (transformTool) {
+                                TransformTool.move => c.selection!.position,
+                                TransformTool.rotate => c.selection!.rotation,
+                                _ =>
+                                  c.selection!.scale
+                                      .map((v) => v * 100)
+                                      .toList(),
+                              },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      Expanded(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final viewportSize = Size(
+              constraints.maxWidth,
+              constraints.maxHeight,
+            );
+            final validPlateControls = _plateControls
+                .where((l) => l.plate >= 0 && l.plate < c.plates.length)
+                .toList();
+            final activeProjected = validPlateControls.any(
+              (l) =>
+                  l.plate == c.activePlate &&
+                  PlateToolbar.isVisible(l, viewportSize),
+            );
+            // On iOS/Android, plate icons always stay strictly on the 3D build-plate
+            // plane; only headless non-mobile tests use the screen-edge fallback.
+            final showHeadlessFallback =
+                !Platform.isAndroid &&
+                !Platform.isIOS &&
+                !_hasNativePlateControls &&
+                !activeProjected;
+            return ClipRect(
+              child: Stack(
+                clipBehavior: Clip.hardEdge,
+                children: [
+                  Positioned.fill(
+                    child: ModelViewport(
+                      cutPlane: c.cutViewport,
+                      onCutConnector: c.updateCutConnector,
+                      onCutPlane: (id, revision, version, origin, normal) =>
+                          c.updateCutPlane(
+                            id,
+                            revision,
+                            version,
+                            origin,
+                            normal,
+                            viewportCoordinates: true,
+                          ),
+                      mesh: c.renderedMesh,
+                      objects: c.viewportObjects,
+                      selectedId: c.selectedId,
+                      selectedIds: c.selectedIds,
+                      onSelect: multipleSelection ? c.toggleSelection : c.select,
+                      onSelectPlate: (plate, objectId) =>
+                          c.selectPlate(plate, objectId: objectId),
+                      onPlateAction: _handlePlateAction,
+                      plateStates: _plateStates(),
+                      onPlateControls: (layouts) {
+                        if (mounted) {
+                          setState(() {
+                            _hasNativePlateControls = true;
+                            _plateControls = layouts;
+                          });
+                        }
+                      },
+                      plateCount: c.plates.length,
+                      activePlate: c.activePlate,
+                      paintTool: c.busy ? 'none' : c.paintTool,
+                      paintValue: c.paintValue,
+                      brushRadius: c.brushRadius,
+                      onPaint: c.paintFaces,
+                      onMoveStart: c.selectForDrag,
+                      onPlateContextMenu: _showPlateMenu,
+                      onMove: c.moveObjectOnPlate,
+                      onTransform: c.transformSelection,
+                      transformTool: c.paintTool == 'none'
+                          ? transformTool
+                          : TransformTool.none,
+                      movementEnabled: !c.busy && c.cutPlane == null,
+                      showLabels: c.showLabels,
+                      scale: 1,
+                      rotation: 0,
+                      filamentColors: c.filamentColorRgba,
+                      filamentColorVersion: c.filamentColorVersion,
+                      bed: c.printer.bed,
+                      depth: c.printer.depth,
+                      bedShape: c.printer.localBedShape,
+                      revision: c.revision,
+                      cameraReset: cameraReset,
+                      camera: camera,
+                    ),
+                  ),
+                  if (!Platform.isAndroid && !Platform.isIOS)
+                    for (final layout in validPlateControls)
+                      ..._plateEdgeControls(layout, viewportSize),
+                  if (showHeadlessFallback)
+                    Positioned(
+                      top: 76,
+                      bottom: 64,
+                      right: 12,
+                      width: 40,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: PlateToolbar(
+                          locked: c.plateLocked,
+                          onOrient: c.canAutoOrient ? c.autoOrient : null,
+                          onRemove: c.busy || c.plates.length == 1
+                              ? null
+                              : c.removePlate,
+                          onArrange:
+                              c.busy || c.plateLocked || c.plateObjects.isEmpty
+                              ? null
+                              : c.arrange,
+                          onLock: c.busy
+                              ? null
+                              : () => c.configurePlate(locked: !c.plateLocked),
+                          onSettings: c.busy ? null : _plateSettings,
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    top: 0,
+                    left: 6,
+                    right: 6,
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: _canvasToolbar(),
+                    ),
+                  ),
+                  Positioned(
+                    top: 46,
+                    right: 12,
+                    child: _canvasUtilityPill(narrow),
+                  ),
+                  if (c.plateObjects.isNotEmpty)
+                    Positioned(
+                      left: 12,
+                      bottom: 12,
+                      child: Container(
+                        width: 260,
+                        constraints: const BoxConstraints(maxHeight: 230),
+                        decoration: BoxDecoration(
+                          color: const Color(0xee2d2d31),
+                          border: Border.all(color: orcaInputBorder),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            InkWell(
+                              onTap: () => setState(
+                                () => objectsExpanded = !objectsExpanded,
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: const BoxDecoration(
+                                  color: orcaSectionBg,
+                                  borderRadius: BorderRadius.vertical(
+                                    top: Radius.circular(4),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Text(
+                                      'Objects',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    Icon(
+                                      objectsExpanded
+                                          ? Icons.expand_less
+                                          : Icons.expand_more,
+                                      size: 17,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (objectsExpanded)
+                              Flexible(
+                                child: ListView(
+                                  shrinkWrap: true,
+                                  children: c.plateObjects
+                                      .map(
+                                        (o) => Material(
+                                          color: Colors.transparent,
+                                          child: ListTile(
+                                            dense: true,
+                                            selected: c.selectedIds.contains(
+                                              o.id,
+                                            ),
+                                            selectedColor: Colors.white,
+                                            selectedTileColor: orcaActiveFill,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                ),
+                                            leading: Checkbox(
+                                              value: o.printable,
+                                              visualDensity:
+                                                  VisualDensity.compact,
+                                              onChanged: c.busy
+                                                  ? null
+                                                  : (v) {
+                                                      c.select(o.id);
+                                                      c.editObject(
+                                                        printable: v,
+                                                      );
+                                                    },
+                                            ),
+                                            title: Text(
+                                              o.parentId == null
+                                                  ? o.name
+                                                  : '↳ ${o.name}',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                            trailing: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (o.volumeType == 'part' &&
+                                                    c.filamentNames.length > 1)
+                                                  PopupMenuButton<int>(
+                                                    key: Key(
+                                                      'object-filament-${o.id}',
+                                                    ),
+                                                    tooltip:
+                                                        'Assign filament / toolhead',
+                                                    padding: EdgeInsets.zero,
+                                                    enabled: !c.busy,
+                                                    onSelected: (slot) {
+                                                      if (c.selectedIds
+                                                              .contains(o.id) &&
+                                                          c.selectedIds.length >
+                                                              1) {
+                                                        c.setSelectionFilament(
+                                                          slot,
+                                                        );
+                                                      } else {
+                                                        c.setSelectionFilament(
+                                                          slot,
+                                                          objectId: o.id,
+                                                        );
+                                                      }
+                                                    },
+                                                    itemBuilder: (_) => [
+                                                      for (
+                                                        var i = 0;
+                                                        i <
+                                                            c
+                                                                .filamentNames
+                                                                .length;
+                                                        i++
+                                                      )
+                                                        PopupMenuItem(
+                                                          value: i + 1,
+                                                          child: Row(
+                                                            children: [
+                                                              Container(
+                                                                width: 18,
+                                                                height: 18,
+                                                                alignment:
+                                                                    Alignment
+                                                                        .center,
+                                                                decoration: BoxDecoration(
+                                                                  color:
+                                                                      c.filamentColors[i],
+                                                                  borderRadius:
+                                                                      BorderRadius.circular(
+                                                                        3,
+                                                                      ),
+                                                                  border: Border.all(
+                                                                    color: Colors
+                                                                        .white24,
+                                                                  ),
+                                                                ),
+                                                                child: Text(
+                                                                  c.filamentIsMixedFlags[i]
+                                                                      ? 'M'
+                                                                      : '${i + 1}',
+                                                                  style: TextStyle(
+                                                                    fontSize:
+                                                                        10,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w700,
+                                                                    color: FilamentPalette.contrastText(
+                                                                      c.filamentColors[i],
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              const SizedBox(
+                                                                width: 8,
+                                                              ),
+                                                              Expanded(
+                                                                child: Text(
+                                                                  c.isMultiExtruder &&
+                                                                          !c.filamentIsMixedFlags[i]
+                                                                      ? '${c.toolheadLabelForSlot(i, compact: true)} · ${c.filamentNames[i]}'
+                                                                      : c.filamentNames[i],
+                                                                  overflow:
+                                                                      TextOverflow
+                                                                          .ellipsis,
+                                                                  style:
+                                                                      const TextStyle(
+                                                                        fontSize:
+                                                                            12,
+                                                                      ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                    ],
+                                                    child: Container(
+                                                      height: 20,
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 6,
+                                                          ),
+                                                      alignment:
+                                                          Alignment.center,
+                                                      decoration: BoxDecoration(
+                                                        color: c.filamentColors[(o
+                                                                    .filament -
+                                                                1)
+                                                            .clamp(
+                                                              0,
+                                                              c
+                                                                      .filamentColors
+                                                                      .length -
+                                                                  1,
+                                                            )],
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              3,
+                                                            ),
+                                                        border: Border.all(
+                                                          color: Colors.white24,
+                                                        ),
+                                                      ),
+                                                      child: Text(
+                                                        c.isMultiExtruder &&
+                                                                !c.filamentIsMixedFlags[(o
+                                                                            .filament -
+                                                                        1)
+                                                                    .clamp(
+                                                                      0,
+                                                                      c
+                                                                              .filamentIsMixedFlags
+                                                                              .length -
+                                                                          1,
+                                                                    )]
+                                                            ? c.toolheadLabelForSlot(
+                                                                o.filament - 1,
+                                                                compact: true,
+                                                              )
+                                                            : '${o.filament}',
+                                                        style: TextStyle(
+                                                          fontSize: 10,
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: FilamentPalette.contrastText(
+                                                            c.filamentColors[(o
+                                                                        .filament -
+                                                                    1)
+                                                                .clamp(
+                                                                  0,
+                                                                  c
+                                                                          .filamentColors
+                                                                          .length -
+                                                                      1,
+                                                                )],
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                if (c.plates.length > 1 &&
+                                                    o.parentId == null)
+                                                  IconButton(
+                                                    tooltip:
+                                                        'Move to another plate',
+                                                    iconSize: 16,
+                                                    visualDensity:
+                                                        VisualDensity.compact,
+                                                    onPressed: c.busy
+                                                        ? null
+                                                        : () async {
+                                                            final dest =
+                                                                await _choosePlateForObject(
+                                                                  o.name,
+                                                                );
+                                                            if (dest != null) {
+                                                              c.moveObjectToPlate(
+                                                                o.id,
+                                                                dest,
+                                                              );
+                                                            }
+                                                          },
+                                                    icon: const Icon(
+                                                      Icons
+                                                          .drive_file_move_outline,
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                            onTap: () => multipleSelection
+                                                ? c.toggleSelection(o.id)
+                                                : c.select(o.id),
+                                            onLongPress: () {
+                                              c.select(o.id);
+                                              _objectProperties();
+                                            },
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    right: 12,
+                    bottom: 12,
+                    child: IgnorePointer(
+                      child: Text(
+                        '${c.printer.label}\n${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} mm',
+                        textAlign: TextAlign.right,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.white54,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
     ],
   );
+
+  List<Map<String, Object?>> _plateStates() => [
+    for (var i = 0; i < c.plates.length; i++)
+      () {
+        final locked = c.lockedPlates.contains(i);
+        final hasObjects = c.objects.any((o) => o.plate == i);
+        final canOrient =
+            !c.busy &&
+            !locked &&
+            c.objects.any(
+              (o) => o.plate == i && o.printable && o.parentId == null,
+            );
+        return <String, Object?>{
+          'locked': locked,
+          'canRemove': !c.busy && c.plates.length > 1,
+          'canOrient': canOrient,
+          'canArrange': !c.busy && !locked && hasObjects,
+          'canLock': !c.busy,
+          'canSettings': !c.busy,
+        };
+      }(),
+  ];
+
+  void _handlePlateAction(int idx, String action) {
+    if (c.busy || idx < 0 || idx >= c.plates.length) return;
+    final locked = c.lockedPlates.contains(idx);
+    final hasObjects = c.objects.any((o) => o.plate == idx);
+    switch (action) {
+      case 'remove':
+        if (c.plates.length > 1) c.removePlateAt(idx);
+      case 'orient':
+        if (!locked &&
+            c.objects.any(
+              (o) => o.plate == idx && o.printable && o.parentId == null,
+            )) {
+          if (c.activePlate != idx) c.selectPlate(idx);
+          c.autoOrient();
+        }
+      case 'arrange':
+        if (!locked && hasObjects) {
+          if (c.activePlate != idx) c.selectPlate(idx);
+          c.arrange();
+        }
+      case 'lock':
+        c.configurePlateAt(idx, locked: !locked);
+      case 'settings':
+        if (c.activePlate != idx) c.selectPlate(idx);
+        _plateSettings();
+    }
+  }
+
+  List<Widget> _plateEdgeControls(
+    PlateControlLayout layout,
+    Size viewportSize,
+  ) {
+    final idx = layout.plate;
+    final locked = c.lockedPlates.contains(idx);
+    final hasObjects = c.objects.any((o) => o.plate == idx);
+    final canOrient =
+        !c.busy &&
+        !locked &&
+        c.objects.any((o) => o.plate == idx && o.printable && o.parentId == null);
+    return PlateToolbar.positionedForPlate(
+      layout: layout,
+      viewportSize: viewportSize,
+      locked: locked,
+      plateLabel: layout.active ? null : c.plates[idx],
+      onRemove: c.busy || c.plates.length == 1
+          ? null
+          : () => c.removePlateAt(idx),
+      onOrient: canOrient
+          ? () {
+              if (c.activePlate != idx) c.selectPlate(idx);
+              c.autoOrient();
+            }
+          : null,
+      onArrange: c.busy || locked || !hasObjects
+          ? null
+          : () {
+              if (c.activePlate != idx) c.selectPlate(idx);
+              c.arrange();
+            },
+      onLock: c.busy ? null : () => c.configurePlateAt(idx, locked: !locked),
+      onSettings: c.busy
+          ? null
+          : () {
+              if (c.activePlate != idx) c.selectPlate(idx);
+              _plateSettings();
+            },
+    );
+  }
+
+  Future<int?> _choosePlateForObject(String objectName) => showDialog<int>(
+    context: context,
+    builder: (ctx) => SimpleDialog(
+      title: Text('Move "$objectName" to plate'),
+      children: [
+        for (var i = 0; i < c.plates.length; i++)
+          if (i != c.activePlate)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, i),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Text(c.plates[i]),
+              ),
+            ),
+      ],
+    ),
+  );
+
   void _selectTransform(TransformTool tool) {
     if (c.cutPlane != null) c.cancelCut();
     setState(
       () => transformTool = transformTool == tool ? TransformTool.none : tool,
     );
+  }
+
+  void _togglePaintTool(String tool) {
+    if (c.cutPlane != null) c.cancelCut();
+    setState(() => transformTool = TransformTool.none);
+    if (c.paintTool == tool) {
+      c.configurePaint(tool: 'none');
+    } else {
+      c.configurePaint(tool: tool, value: 1);
+    }
   }
 
   Widget _tool(
@@ -772,16 +1886,31 @@ class _StudioScreenState extends State<StudioScreen>
     bool selected = false,
   }) => Tooltip(
     message: title,
-    child: IconButton(
-      onPressed: action,
-      isSelected: selected,
-      style: selected
-          ? IconButton.styleFrom(
-              backgroundColor: const Color(0xff087e40),
-              foregroundColor: Colors.white,
-            )
-          : null,
-      icon: Icon(icon, size: 22),
+    child: SizedBox(
+      width: 28,
+      height: 28,
+      child: IconButton(
+        onPressed: action,
+        isSelected: selected,
+        padding: EdgeInsets.zero,
+        style: selected
+            ? IconButton.styleFrom(
+                backgroundColor: orcaAccentDark,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  side: const BorderSide(color: orcaAccent),
+                ),
+              )
+            : IconButton.styleFrom(
+                foregroundColor: const Color(0xffd0d0d5),
+                disabledForegroundColor: Colors.white24,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+        icon: Icon(icon, size: 17),
+      ),
     ),
   );
 
@@ -1583,10 +2712,10 @@ class _StudioScreenState extends State<StudioScreen>
   );
   Widget _status() => Container(
     decoration: const BoxDecoration(
-      color: Color(0xff24252a),
-      border: Border(top: BorderSide(color: lineColor)),
+      color: orcaTitleBar,
+      border: Border(top: BorderSide(color: Color(0xff3e3e45))),
     ),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
     child: Column(
       children: [
         if (c.busy)
@@ -1599,23 +2728,28 @@ class _StudioScreenState extends State<StudioScreen>
         Row(
           children: [
             if (MediaQuery.sizeOf(context).width < 780 && c.selectedTab < 2)
-              IconButton(
-                tooltip: 'Settings',
-                onPressed: () => scaffold.currentState!.openDrawer(),
-                icon: const Icon(Icons.tune),
+              SizedBox(
+                width: 30,
+                height: 26,
+                child: IconButton(
+                  tooltip: 'Settings',
+                  padding: EdgeInsets.zero,
+                  onPressed: () => scaffold.currentState!.openDrawer(),
+                  icon: const Icon(Icons.tune, size: 17),
+                ),
               ),
             Expanded(
               child: Text(
                 c.status,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: Colors.white70),
+                style: const TextStyle(fontSize: 11, color: Color(0xffb2b3b5)),
               ),
             ),
             if (MediaQuery.sizeOf(context).width < 1080) _sliceButtons(),
             if (MediaQuery.sizeOf(context).width >= 1080)
               Text(
                 'Objects: ${c.plateObjects.length} · Plate ${c.activePlate + 1}',
-                style: const TextStyle(fontSize: 11, color: Colors.white38),
+                style: const TextStyle(fontSize: 11, color: Color(0xff8e8e93)),
               ),
           ],
         ),

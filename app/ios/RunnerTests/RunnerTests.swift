@@ -104,6 +104,76 @@ final class RunnerTests: XCTestCase {
     XCTAssertFalse(renderer.isOnBed(CGPoint(x:500,y:500),size:size))
     XCTAssertTrue(renderer.isOnBed(CGPoint(x:350,y:500),size:size))
   }
+  func testBedRendersOuterBorderWithoutInteriorGridAndPicksAdjacentPlates() throws {
+    let (_, renderer) = try viewport(ViewportMessenger())
+    XCTAssertEqual(renderer.gridCount, 8)
+    renderer.lastProjection = simd_float4x4(columns:(
+      SIMD4(0.002,0,0,0),SIMD4(0,0,-0.002,0),SIMD4(0,-0.002,0,0),SIMD4(0,0,0.5,1)))
+    let stepX: Float = 200 * 1.24
+    let p0x: Float = -stepX, p0z: Float = -stepX / 2
+    let p1x: Float = 0, p1z: Float = -stepX / 2
+    let vertices: [Float] = [
+      p0x-10,-p0z-10,10, p0x+10,-p0z-10,10, p0x+10,-p0z+10,10,
+      p0x-10,-p0z-10,10, p0x+10,-p0z+10,10, p0x-10,-p0z+10,10,
+      p1x-10,-p1z-10,10, p1x+10,-p1z-10,10, p1x+10,-p1z+10,10,
+      p1x-10,-p1z-10,10, p1x+10,-p1z+10,10, p1x-10,-p1z+10,10,
+    ]
+    let data = vertices.withUnsafeBufferPointer { FlutterStandardTypedData(float32: Data(buffer: $0)) }
+    renderer.update([
+      "bed":200,"depth":200,"plateCount":4,"activePlate":0,"vertices":data,
+      "objects":[
+        ["id":"p0","name":"A.stl","plate":0,"start":0,"count":6],
+        ["id":"p1","name":"B.stl","plate":1,"start":6,"count":6],
+      ],
+    ], replaceMesh:true)
+    XCTAssertEqual(renderer.gridCount, 8)
+    let off0 = renderer.plateCenterOffset(0), off1 = renderer.plateCenterOffset(1)
+    XCTAssertEqual(off0.x, p0x, accuracy:0.01)
+    XCTAssertEqual(off0.y, p0z, accuracy:0.01)
+    XCTAssertEqual(off1.x, p1x, accuracy:0.01)
+    XCTAssertEqual(renderer.plateCenterOffset(3).y, stepX / 2, accuracy:0.01)
+    renderer.activePlate = 1
+    XCTAssertEqual(renderer.plateCenterOffset(0), off0)
+    XCTAssertEqual(renderer.plateCenterOffset(1), off1)
+    renderer.activePlate = 0
+    let size = CGSize(width:1000,height:1000)
+    let s0 = CGPoint(x:CGFloat(500 + p0x), y:CGFloat(500 + p0z))
+    let s1 = CGPoint(x:CGFloat(500 + p1x), y:CGFloat(500 + p1z))
+    let s3 = CGPoint(x:CGFloat(500 + p0x), y:CGFloat(500 + stepX / 2))
+    XCTAssertEqual(renderer.pickPlate(s0,size:size), 0)
+    XCTAssertEqual(renderer.pickPlate(s1,size:size), 1)
+    XCTAssertEqual(renderer.pickPlate(s3,size:size), 3)
+    let hit = try XCTUnwrap(renderer.pick(s1,size:size))
+    XCTAssertEqual(hit.id, "p1")
+    XCTAssertEqual(hit.plate, 1)
+    XCTAssertNil(renderer.beginMove(s1,size:size))
+    XCTAssertFalse(renderer.isSelectedObjectAt(s0,size:size))
+    renderer.selected = "p0"
+    XCTAssertTrue(renderer.isSelectedObjectAt(s0,size:size))
+    XCTAssertEqual(renderer.beginMove(s0,size:size), "p0")
+    let controls = renderer.projectedPlateControls(size: size)
+    let p0 = try XCTUnwrap(controls.first { $0.plate == 0 })
+    let p1 = try XCTUnwrap(controls.first { $0.plate == 1 })
+    XCTAssertTrue(p0.active); XCTAssertFalse(p1.active)
+    XCTAssertEqual(p0.matrix.count, 16)
+    XCTAssertEqual(p0.corners.count, 4); XCTAssertEqual(p1.corners.count, 4)
+    XCTAssertGreaterThan(p0.minIconAxis, 10)
+    XCTAssertEqual(p0.minIconAxis, 18, accuracy: 0.25)
+    XCTAssertTrue(p0.corners.allSatisfy { $0.x > 352 && $0.x < 400 })
+    XCTAssertLessThan(p0.corners[0].y, p0.corners[2].y)
+    XCTAssertTrue(p1.corners.allSatisfy { $0.x > 600 })
+    renderer.updatePlateStates([
+      ["locked": false, "canRemove": true, "canOrient": true, "canArrange": true, "canLock": true, "canSettings": true],
+      ["locked": true, "canRemove": true, "canOrient": false, "canArrange": false, "canLock": true, "canSettings": true],
+    ])
+    let ix0 = (p0.corners[0].x + p0.corners[1].x) / 2
+    let ly0 = p0.corners[0].y + (3 * 52 + 20) / 248 * (p0.corners[2].y - p0.corners[0].y)
+    XCTAssertEqual(renderer.pickPlateAction(CGPoint(x: ix0, y: ly0), size: size), PlateActionHit(plate: 0, action: "lock"))
+    let ix1 = (p1.corners[0].x + p1.corners[1].x) / 2
+    let oy1 = p1.corners[0].y + (52 + 20) / 248 * (p1.corners[2].y - p1.corners[0].y)
+    XCTAssertNil(renderer.pickPlateAction(CGPoint(x: ix1, y: oy1), size: size, enabledOnly: true))
+    XCTAssertEqual(renderer.pickPlateAction(CGPoint(x: ix1, y: oy1), size: size, enabledOnly: false), PlateActionHit(plate: 1, action: "orient"))
+  }
   func testPinDragOnTiltedPlaneSelectsOnlyThatPinAndCommitsOnce() throws {
     let messenger=ViewportMessenger(),press=ViewportPress()
     let (viewport,renderer)=try viewport(messenger)

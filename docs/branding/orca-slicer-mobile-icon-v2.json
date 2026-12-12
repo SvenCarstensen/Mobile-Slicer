@@ -1,0 +1,27 @@
+{
+  "asset": "orca-slicer-mobile-icon-v2.png",
+  "product": "Orca Slicer Mobile",
+  "created": "2026-12-10",
+  "generator": "Built-in ImageGen",
+  "purpose": "Desktop-inspired mobile app icon design",
+  "dimensions": {
+    "width": 1254,
+    "height": 1254
+  },
+  "opaque": true,
+  "reference": {
+    "path": "../../vendor/OrcaSlicer/resources/images/OrcaSlicer.png",
+    "source": "https://github.com/OrcaSlicer/OrcaSlicer/blob/main/resources/images/OrcaSlicer.png",
+    "originalDesigner": "Justin Levine",
+    "attributionSource": "https://github.com/OrcaSlicer/OrcaSlicer#credits"
+  },
+  "status": "Approved artwork integrated into the iOS app icon catalog for build 0.4.0 (9). Independent, unofficial mobile project; no affiliation or endorsement implied.",
+  "prompt": "Use case: style-transfer.\nAsset type: square iPad app icon for Orca Slicer Mobile.\nInput image 1 is the previous mobile icon, the edit target. Input image 2 is the actual OrcaSlicer desktop app icon and is the authoritative style reference.\nUser request: redesign the mobile app icon to closely echo the desktop OrcaSlicer icon's visual language.\nReplace the realistic animal rendering in image 1 with a very clean flat geometric emblem strongly informed by image 2: compact upright rounded black orca silhouette, small dorsal fin projecting toward upper left, an angular rounded head facing upper right, a single white oval eye patch, and a bold rising diagonal teal slicing band running from lower left to upper right through the silhouette. Use the same restrained black, off-white, and teal #009688 palette as the desktop reference. Keep the desktop icon's abstract sculptural geometry and optical balance; the mark must be unmistakably related in style. For a subtle mobile-specific distinction add one slender parallel off-white separation adjacent to the teal slice, creating a precise sliced-model detail without adding another object. No literal realistic whale anatomy, no detailed fins or texture.\nBackground: solid opaque very light cool gray/off-white, full bleed to all four square edges. Mark centered, about 70 percent of total canvas, generous margins for iPadOS corner masking. Output one finished icon, 1024 x 1024 square if possible, with sharp clean vector-like contours.\nImportant: do not reproduce the reference's outer rounded tile, transparent corners, shadow or tiny pixel artifacts. The output itself is a full square of opaque light background, with no border and no pre-rounded corners.\nNo text, lettering, badges, words, gradients, glow, 3D lighting, textures, device mockups, or watermark. This is artwork for an independent mobile app.",
+  "packaging": {
+    "command": "swift scripts/make_icon.swift",
+    "catalog": "app/ios/Runner/Assets.xcassets/AppIcon.appiconset",
+    "uniqueImages": 15,
+    "format": "Opaque sRGB PNG",
+    "marketingIconPixels": 1024
+  }
+}

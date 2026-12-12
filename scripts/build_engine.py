@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Reproducible iPadOS builds of OrcaSlicer with pinned mobile dependencies."""
+"""Reproducible iPadOS and Android builds of OrcaSlicer with pinned mobile dependencies."""
 import argparse
 import concurrent.futures
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
 import tarfile
 import urllib.request
 import zipfile
+from android_ndk import ANDROID_SDKS, clang_bin, cmake_common_args, find_ndk, host_prebuilt_dir, is_android_sdk, space_free_root
 
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "Vendor/BambuStudio"  # Retained, verified mobile dependency recipes.
 ORCA = ROOT / "Vendor/OrcaSlicer"
-ORCA_PACKAGES = {"CGAL", "Eigen", "JPEG", "Draco", "OCCT"}
+ORCA_PACKAGES = {"CGAL", "Eigen", "JPEG", "Draco", "OCCT", "EXPAT"}
 CACHE = ROOT / "Build/downloads"
 SOURCES = ROOT / "Build/dependency-sources"
 TOOLS = ROOT / ".tools/bin"
@@ -98,14 +100,17 @@ OPTIONS["JPEG"] = ["CMAKE_SYSTEM_PROCESSOR=arm64", "WITH_TOOLS=OFF", "WITH_TESTS
 OPTIONS["Draco"] = ["DRACO_TESTS=OFF", "DRACO_EXAMPLES=OFF"]
 OPTIONS["OCCT"] += ["USE_FREETYPE=OFF", "INSTALL_DIR_LIB=lib/occt", "INSTALL_DIR_INCLUDE=include/occt", "INSTALL_DIR_CMAKE=lib/cmake/occt"]
 OPTIONS["OpenCV"] += ["BUILD_opencv_highgui=OFF", "WITH_QUIRC=OFF", "WITH_ADE=OFF", "BUILD_APPS_LIST="]
+OPTIONS["EXPAT"] = ["EXPAT_SHARED_LIBS=OFF", "EXPAT_DTD=ON", "EXPAT_GE=ON", "EXPAT_BUILD_TOOLS=OFF", "EXPAT_BUILD_EXAMPLES=OFF", "EXPAT_BUILD_TESTS=OFF", "EXPAT_BUILD_DOCS=OFF", "EXPAT_BUILD_FUZZERS=OFF", "EXPAT_BUILD_PKGCONFIG=OFF", "EXPAT_ENABLE_INSTALL=ON"]
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--sdk", choices=["iphoneos", "iphonesimulator"], default="iphonesimulator")
+    parser.add_argument("--sdk", choices=["iphoneos", "iphonesimulator", "android-arm64", "android-x86_64"], default="iphonesimulator")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--deps-only", action="store_true")
     parser.add_argument("--only", nargs="*")
     args = parser.parse_args()
+    android = is_android_sdk(args.sdk)
+    ndk = find_ndk() if android else None
     env = os.environ.copy()
     env["PATH"] = str(TOOLS) + os.pathsep + env["PATH"]
     env["ZERO_AR_DATE"] = "1"
@@ -113,12 +118,25 @@ def main():
     prefix = base / "prefix"
     logs = base / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    sdk = subprocess.check_output(["xcrun", "--sdk", args.sdk, "--show-sdk-path"], text=True).strip()
-    common = ["-G", "Ninja", "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=18.0", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_FLAGS=-Wno-deprecated-declarations", "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", f"-DCMAKE_INSTALL_PREFIX={prefix}", f"-DCMAKE_PREFIX_PATH={prefix}", "-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH"]
-    packages = list(dict.fromkeys(args.only or PACKAGES))
+    if android:
+        common = cmake_common_args(ndk, args.sdk, prefix)
+        sdk = None
+    else:
+        sdk = subprocess.check_output(["xcrun", "--sdk", args.sdk, "--show-sdk-path"], text=True).strip()
+        common = ["-G", "Ninja", "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=18.0", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DCMAKE_CXX_STANDARD=17", "-DCMAKE_CXX_FLAGS=-Wno-deprecated-declarations", "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF", f"-DCMAKE_INSTALL_PREFIX={prefix}", f"-DCMAKE_PREFIX_PATH={prefix}", "-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH"]
+    default_packages = (["EXPAT"] + PACKAGES) if android else PACKAGES
+    packages = list(dict.fromkeys(args.only or default_packages))
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         list(pool.map(fetch, packages))
     # CMake 4 validates source_group TREE containment; Boost 1.84 also lists locale.hpp.
+    tbb_utils = SOURCES / "TBB/cmake/utils.cmake"
+    if tbb_utils.exists():
+        text = tbb_utils.read_text()
+        text = text.replace(
+            'string(REGEX REPLACE ${flag} "" CMAKE_CXX_FLAGS ${CMAKE_CXX_FLAGS})',
+            'string(REGEX REPLACE "(^| )${flag}( |$)" "\\\\1\\\\2" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")',
+        )
+        tbb_utils.write_text(text)
     locale_cmake = SOURCES / "Boost/libs/locale/CMakeLists.txt"
     if locale_cmake.exists():
         text = locale_cmake.read_text()
@@ -130,15 +148,44 @@ def main():
         world_cmake.write_text(text)
     jpeg_cmake = SOURCES / "JPEG/CMakeLists.txt"
     if jpeg_cmake.exists():
-        text = jpeg_cmake.read_text().replace('string(TOLOWER ${CMAKE_SYSTEM_PROCESSOR} CMAKE_SYSTEM_PROCESSOR_LC)', 'string(TOLOWER "${CMAKE_OSX_ARCHITECTURES}" CMAKE_SYSTEM_PROCESSOR_LC)')
-        jpeg_cmake.write_text(text)
-    # PNG precedes OpenCV; FreeType precedes OpenCASCADE.
-    ordered = ["Boost", "TBB", "Cereal", "GMP", "MPFR", "Eigen", "CGAL", "NLopt", "libnoise", "FREETYPE", "PNG", "OCCT", "OpenCV", "Assimp", "JPEG", "Draco"]
+        text = jpeg_cmake.read_text()
+        replacement = 'if(APPLE AND CMAKE_OSX_ARCHITECTURES)\n  string(TOLOWER "${CMAKE_OSX_ARCHITECTURES}" CMAKE_SYSTEM_PROCESSOR_LC)\nelse()\n  string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" CMAKE_SYSTEM_PROCESSOR_LC)\nendif()'
+        if 'if(APPLE AND CMAKE_OSX_ARCHITECTURES)' not in text:
+            text = text.replace('string(TOLOWER ${CMAKE_SYSTEM_PROCESSOR} CMAKE_SYSTEM_PROCESSOR_LC)', replacement)
+            text = text.replace('string(TOLOWER "${CMAKE_OSX_ARCHITECTURES}" CMAKE_SYSTEM_PROCESSOR_LC)', replacement)
+            jpeg_cmake.write_text(text)
+    # EXPAT & PNG precede OpenCV; FreeType precedes OpenCASCADE.
+    ordered = ["EXPAT", "Boost", "TBB", "Cereal", "GMP", "MPFR", "Eigen", "CGAL", "NLopt", "libnoise", "FREETYPE", "PNG", "OCCT", "OpenCV", "Assimp", "JPEG", "Draco"]
     for name in ordered:
         if name not in packages: continue
         build = base / name
         marker = build / ".installed"
-        fingerprint = hashlib.sha256(json.dumps([recipe(name), common, OPTIONS[name]], sort_keys=True).encode()).hexdigest()
+        pkg_options = list(OPTIONS[name])
+        if android:
+            spec = ANDROID_SDKS[args.sdk]
+            if name == "Boost":
+                pkg_options = [
+                    f"BOOST_CONTEXT_ARCHITECTURE={spec['boost_arch']}" if o.startswith("BOOST_CONTEXT_ARCHITECTURE=")
+                    else f"BOOST_CONTEXT_ABI={spec['boost_abi']}" if o.startswith("BOOST_CONTEXT_ABI=")
+                    else o for o in pkg_options
+                ]
+            elif name == "JPEG":
+                pkg_options = [
+                    f"CMAKE_SYSTEM_PROCESSOR={spec['processor']}" if o.startswith("CMAKE_SYSTEM_PROCESSOR=")
+                    else o for o in pkg_options
+                ]
+            elif name == "OpenCV":
+                pkg_options += [
+                    "BUILD_ANDROID_PROJECTS=OFF",
+                    "BUILD_ANDROID_EXAMPLES=OFF",
+                    "INSTALL_ANDROID_EXAMPLES=OFF",
+                    "BUILD_FAT_JAVA_LIB=OFF",
+                    "WITH_TBB=OFF",
+                    "WITH_CAROTENE=OFF",
+                    "WITH_KLEIDICV=OFF",
+                    "WITH_OPENMP=OFF",
+                ]
+        fingerprint = hashlib.sha256(json.dumps([recipe(name), common, pkg_options], sort_keys=True).encode()).hexdigest()
         if marker.exists() and marker.read_text() == fingerprint: continue
         if name in ORCA_PACKAGES and build.exists() and not (build / ".orca-source").exists():
             shutil.rmtree(build)
@@ -148,16 +195,70 @@ def main():
         print(f"Building {name} for {args.sdk}; log: {logfile}", flush=True)
         with logfile.open("w") as log:
             if name in ["GMP", "MPFR"]:
-                build.mkdir(parents=True, exist_ok=True)
-                target = "arm64-apple-ios18.0" + ("-simulator" if args.sdk == "iphonesimulator" else "")
-                flags = f"-target {target} -isysroot {sdk} -O2 -fPIC"
-                native_env = dict(env, CC="clang", CXX="clang++", CFLAGS=flags, CXXFLAGS=flags, LDFLAGS=flags)
-                extra = [f"--with-gmp={prefix}"] if name == "MPFR" else []
-                run([SOURCES / name / "configure", "--host=aarch64-apple-darwin", "--build=aarch64-apple-darwin24", f"--prefix={prefix}", "--disable-shared", "--enable-static", *OPTIONS[name], *extra], cwd=build, env=native_env, log=log)
-                run(["make", f"-j{args.jobs}"], cwd=build, env=native_env, log=log)
-                run(["make", "install"], cwd=build, env=native_env, log=log)
+                sf_root = space_free_root(ROOT)
+                sf_sources = sf_root / "Build/dependency-sources"
+                sf_base = sf_root / "Build" / args.sdk
+                sf_prefix = sf_base / "prefix"
+                staged_install = None
+                if " " in str(ROOT.resolve()):
+                    sf_build = Path("/tmp") / f"orca-slicer-mobile-{args.sdk}-{name}"
+                    if sf_build.exists():
+                        shutil.rmtree(sf_build)
+                    staged_install = Path("/tmp") / f"orca-slicer-mobile-{args.sdk}-{name}-prefix"
+                    if staged_install.exists():
+                        shutil.rmtree(staged_install)
+                    staged_install.mkdir(parents=True, exist_ok=True)
+                    configure_prefix = staged_install
+                    if name == "MPFR":
+                        staged_gmp = Path("/tmp") / f"orca-slicer-mobile-{args.sdk}-gmp-stage"
+                        if staged_gmp.exists():
+                            shutil.rmtree(staged_gmp)
+                        (staged_gmp / "include").mkdir(parents=True, exist_ok=True)
+                        (staged_gmp / "lib").mkdir(parents=True, exist_ok=True)
+                        for f in (prefix / "include").glob("gmp*"):
+                            shutil.copy2(f, staged_gmp / "include" / f.name)
+                        for f in (prefix / "lib").glob("libgmp*"):
+                            if f.is_file():
+                                shutil.copy2(f, staged_gmp / "lib" / f.name)
+                        extra = [f"--with-gmp={staged_gmp}"]
+                    else:
+                        extra = []
+                else:
+                    sf_build = sf_base / name
+                    configure_prefix = sf_prefix
+                    extra = [f"--with-gmp={sf_prefix}"] if name == "MPFR" else []
+                sf_build.mkdir(parents=True, exist_ok=True)
+                if android:
+                    spec = ANDROID_SDKS[args.sdk]
+                    prebuilt = host_prebuilt_dir(ndk) / "bin"
+                    cc = clang_bin(ndk, args.sdk, cxx=False)
+                    cxx = clang_bin(ndk, args.sdk, cxx=True)
+                    flags = "-O2 -fPIC"
+                    native_env = dict(
+                        env,
+                        CC=str(cc),
+                        CXX=str(cxx),
+                        AR=str(prebuilt / "llvm-ar"),
+                        RANLIB=str(prebuilt / "llvm-ranlib"),
+                        STRIP=str(prebuilt / "llvm-strip"),
+                        CFLAGS=flags,
+                        CXXFLAGS=flags,
+                        LDFLAGS="",
+                    )
+                    host_arch = "aarch64" if platform.machine() == "arm64" else platform.machine()
+                    build_triple = f"{host_arch}-apple-darwin24" if platform.system() == "Darwin" else f"{host_arch}-pc-linux-gnu"
+                    run([sf_sources / name / "configure", f"--host={spec['triple']}", f"--build={build_triple}", f"--prefix={configure_prefix}", "--disable-shared", "--enable-static", *pkg_options, *extra], cwd=sf_build, env=native_env, log=log)
+                else:
+                    target = "arm64-apple-ios18.0" + ("-simulator" if args.sdk == "iphonesimulator" else "")
+                    flags = f"-target {target} -isysroot {sdk} -O2 -fPIC"
+                    native_env = dict(env, CC="clang", CXX="clang++", CFLAGS=flags, CXXFLAGS=flags, LDFLAGS=flags)
+                    run([sf_sources / name / "configure", "--host=aarch64-apple-darwin", "--build=aarch64-apple-darwin24", f"--prefix={configure_prefix}", "--disable-shared", "--enable-static", *pkg_options, *extra], cwd=sf_build, env=native_env, log=log)
+                run(["make", f"-j{args.jobs}"], cwd=sf_build, env=native_env, log=log)
+                run(["make", "install"], cwd=sf_build, env=native_env, log=log)
+                if staged_install is not None:
+                    shutil.copytree(staged_install, prefix, dirs_exist_ok=True)
             else:
-                run([TOOLS / "cmake", "-S", SOURCES / name, "-B", build, *common, *["-D" + x for x in OPTIONS[name]]], env=env, log=log)
+                run([TOOLS / "cmake", "-S", SOURCES / name, "-B", build, *common, *["-D" + x for x in pkg_options]], env=env, log=log)
                 run([TOOLS / "cmake", "--build", build, "--parallel", args.jobs], env=env, log=log)
                 run([TOOLS / "cmake", "--install", build], env=env, log=log)
         marker.write_text(fingerprint)

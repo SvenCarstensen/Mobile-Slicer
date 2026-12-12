@@ -2,8 +2,13 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect directly to your Bambu printers for status, file uploads, and print control.</string>
+	<string>Connect directly to your 3D printers on the local network (Bambu Lab, Klipper/Moonraker, OctoPrint, PrusaLink, Duet, and other OrcaSlicer print hosts) for status, web UI, file uploads, and print control.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

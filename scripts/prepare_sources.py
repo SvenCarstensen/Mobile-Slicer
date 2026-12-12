@@ -28,11 +28,19 @@ source_list = re.search(r'set\(lisbslic3r_sources\n(.*?)\n\)', original, re.S).g
 paths = [p.strip() for p in source_list.splitlines() if p.strip() and not p.lstrip().startswith('#')]
 # FFF slicing uses shared resin geometry, but not OpenVDB hollowing or resin export.
 paths = [p for p in paths if not p.startswith('SLAPrint') and p not in ['SLA/Hollowing.cpp', 'Format/SL1.cpp']]
-paths += ['CutSurface.cpp', 'IntersectionPoints.cpp', 'MeshBoolean.cpp', 'MeshRepair.cpp', 'TryCatchSignal.cpp', 'Triangulation.cpp', 'MacUtils.mm', 'Format/ModelIO.mm']
-missing = [p for p in paths if not (upstream / 'src/libslic3r' / p).is_file()]
+paths += ['CutSurface.cpp', 'IntersectionPoints.cpp', 'MeshBoolean.cpp', 'MeshRepair.cpp', 'TryCatchSignal.cpp', 'Triangulation.cpp']
+apple_paths = ['MacUtils.mm', 'Format/ModelIO.mm']
+missing = [p for p in (paths + apple_paths) if not (upstream / 'src/libslic3r' / p).is_file()]
 if missing:
     raise RuntimeError(f'Unexpected upstream source list: {missing}')
-write_if_changed(destination / 'sources.cmake', 'set(ENGINE_SOURCES\n' + '\n'.join('  "${LIBDIR}/libslic3r/' + p + '"' for p in dict.fromkeys(paths)) + '\n)\n')
+sources_cmake = (
+    'set(ENGINE_SOURCES\n'
+    + '\n'.join('  "${LIBDIR}/libslic3r/' + p + '"' for p in dict.fromkeys(paths))
+    + '\n)\nif(APPLE)\n  list(APPEND ENGINE_SOURCES\n'
+    + '\n'.join('    "${LIBDIR}/libslic3r/' + p + '"' for p in apple_paths)
+    + '\n  )\nendif()\n'
+)
+write_if_changed(destination / 'sources.cmake', sources_cmake)
 
 utils = (upstream / 'src/libslic3r/utils.cpp').read_text().replace('#include <libproc.h>', '#include <mach-o/dyld.h>')
 old = '''\tchar pathbuf[PROC_PIDPATHINFO_MAXSIZE] = { 0 };

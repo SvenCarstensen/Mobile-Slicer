@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'cloud_controller.dart';
 
@@ -26,8 +27,10 @@ class CloudPanel extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             if (!cloud.loggedIn) ...[
-              const Text(
-                'Sign in directly with Bambu Lab. Your session is stored in the keychain on this iPad.',
+              Text(
+                defaultTargetPlatform == TargetPlatform.android
+                    ? 'Sign in directly with Bambu Lab. Your session is stored in Android Keystore on this device.'
+                    : 'Sign in directly with Bambu Lab. Your session is stored in the keychain on this iPad.',
               ),
               const SizedBox(height: 12),
               Wrap(

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <filesystem>
 #include <mutex>
@@ -50,7 +51,8 @@ int bs_job_run(BSJob* job, const float* triangles, size_t triangle_count,
         if (job->cancelled) throw CanceledException();
         tbb::global_control threads(tbb::global_control::max_allowed_parallelism, 4);
         set_logging_level(1);
-        set_temporary_dir(std::filesystem::temp_directory_path().string());
+        const char* tmpdir = std::getenv("TMPDIR");
+        set_temporary_dir((tmpdir && *tmpdir) ? std::string(tmpdir) : std::filesystem::temp_directory_path().string());
         const auto options = nlohmann::json::parse(options_json ? options_json : "{}");
         Model model;
         auto parts=options.value("objects", nlohmann::json::array({{{"start",0},{"count",triangle_count},{"name","iPad model"},{"filament",1}}}));

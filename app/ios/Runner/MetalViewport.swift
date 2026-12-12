@@ -25,7 +25,9 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
     private var activityObserver: NSObjectProtocol?
     private var movementEnabled = true
     private let paintPress = UILongPressGestureRecognizer()
+    private let resetTap = UITapGestureRecognizer()
     private var showingPlateMenu = false
+    private var panMoving = false
     private var objectLabels: [String: UILabel] = [:]
     init(frame: CGRect, id: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
         metalView = MTKView(frame: frame, device: MTLCreateSystemDefaultDevice())
@@ -88,14 +90,15 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         metalView.addGestureRecognizer(movePress)
         zoomPinch.addTarget(self,action:#selector(pinch(_:))); zoomPinch.delegate = self
         metalView.addGestureRecognizer(zoomPinch)
-        let reset = UITapGestureRecognizer(target: self, action: #selector(resetCamera))
-        reset.numberOfTapsRequired = 2
-        reset.delegate = self
-        metalView.addGestureRecognizer(reset)
+        resetTap.addTarget(self, action: #selector(resetCamera))
+        resetTap.numberOfTapsRequired = 2
+        resetTap.delegate = self
+        metalView.addGestureRecognizer(resetTap)
         let select = UITapGestureRecognizer(target:self,action:#selector(selectObject(_:)))
         select.delegate = self
-        select.require(toFail:reset);metalView.addGestureRecognizer(select)
+        metalView.addGestureRecognizer(select)
         activityObserver = NotificationCenter.default.addObserver(forName:UIApplication.willResignActiveNotification,object:nil,queue:.main) { [weak self] _ in
+            self?.panMoving = false
             self?.renderer?.cancelPaint(); self?.renderer?.cancelMove(); self?.renderer?.gizmo.cancel(); self?.renderer?.cutPlane.cancel(); self?.metalView.setNeedsDisplay()
         }
         channel.setMethodCallHandler { [weak self] call, result in
@@ -109,8 +112,13 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             case "setSelection":
                 let selection = call.arguments as? [String: Any]
                 renderer.gizmo.cancel();renderer.cancelPaint();renderer.cutPlane.configure(nil)
+                if let active = (selection?["activePlate"] as? NSNumber)?.intValue {
+                    renderer.activePlate = min(max(0, active), max(0, renderer.plateCount - 1))
+                }
                 renderer.selected = selection?["selected"] as? String
                 renderer.selectedIds = Set(selection?["selectedIds"] as? [String] ?? [])
+            case "setPlateStates": renderer.updatePlateStates(call.arguments)
+            case "setFilamentColors": renderer.updateFilamentColors(call.arguments)
             case "setCutPlane": renderer.cutPlane.configure(call.arguments);renderer.cancelMove();renderer.gizmo.cancel()
             case "setPainting": renderer.configurePainting(call.arguments as? [String:Any] ?? [:])
             case "setShowLabels": renderer.showLabels = call.arguments as? Bool ?? false
@@ -121,6 +129,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
                 if !self.movementEnabled { renderer.cancelMove();renderer.cancelPaint() }
             case "resetCamera": renderer.cancelPaint();renderer.cancelMove(); renderer.gizmo.cancel(); renderer.cutPlane.cancel(); renderer.resetCamera()
             case "setCamera": renderer.cancelPaint();renderer.cancelMove(); renderer.gizmo.cancel(); renderer.cutPlane.cancel(); renderer.setCamera(call.arguments as? String ?? "iso")
+            case "redraw": break
             default: result(FlutterMethodNotImplemented); return
             }
             self.orbitPan.minimumNumberOfTouches = renderer.paintTool == "none" ? 1 : 2
@@ -165,6 +174,12 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         }
     }
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === resetTap {
+            guard renderer?.cutPlane.state == nil, renderer?.paintTool == "none" else { return false }
+            let loc = gestureRecognizer.location(in: metalView)
+            if renderer?.pickPlateAction(loc, size: metalView.bounds.size, enabledOnly: false) != nil { return false }
+            return renderer?.pick(loc, size: metalView.bounds.size) == nil
+        }
         if gestureRecognizer === cutPress {
             return renderer?.cutPlane.grips.enabled == true && renderer?.cutPlaneLayout(size:metalView.bounds.size)?.hit(gestureRecognizer.location(in:metalView)) == true
         }
@@ -205,17 +220,90 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         (gestureRecognizer === orbitPan && other === movePress)
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
-        guard g.state == .began || g.state == .changed else { return }
-        let delta = g.translation(in: metalView)
-        if renderer?.move == nil && renderer?.gizmo.drag == nil && renderer?.cutPlane.grips.drag == nil && renderer?.cutPlane.connectors.drag == nil && !showingPlateMenu { renderer?.orbit(dx: Float(delta.x), dy: Float(delta.y)) }
-        g.setTranslation(.zero, in: metalView); metalView.setNeedsDisplay()
+        guard let renderer else { return }
+        let point = g.location(in: metalView), size = metalView.bounds.size
+        switch g.state {
+        case .began:
+            panMoving = false
+            if movementEnabled, renderer.cutPlane.state == nil, renderer.paintTool == "none",
+               renderer.move == nil, renderer.gizmo.drag == nil, !showingPlateMenu,
+               renderer.isSelectedObjectAt(point, size: size),
+               let id = renderer.beginMove(point, size: size) {
+                panMoving = true
+                channel.invokeMethod("moveStarted", arguments: id)
+            } else if renderer.move == nil && renderer.gizmo.drag == nil && renderer.cutPlane.grips.drag == nil && renderer.cutPlane.connectors.drag == nil && !showingPlateMenu {
+                let delta = g.translation(in: metalView)
+                renderer.orbit(dx: Float(delta.x), dy: Float(delta.y))
+            }
+            g.setTranslation(.zero, in: metalView)
+        case .changed:
+            if panMoving {
+                renderer.updateMove(point, size: size)
+            } else if renderer.move == nil && renderer.gizmo.drag == nil && renderer.cutPlane.grips.drag == nil && renderer.cutPlane.connectors.drag == nil && !showingPlateMenu {
+                let delta = g.translation(in: metalView)
+                renderer.orbit(dx: Float(delta.x), dy: Float(delta.y))
+            }
+            g.setTranslation(.zero, in: metalView)
+        case .ended:
+            if panMoving {
+                panMoving = false
+                commitMove(at: point, size: size)
+            }
+        case .cancelled, .failed:
+            if panMoving {
+                panMoving = false
+                renderer.cancelMove()
+            }
+        default: break
+        }
+        metalView.setNeedsDisplay()
+    }
+    private func commitMove(at point: CGPoint, size: CGSize) {
+        guard let renderer else { return }
+        renderer.updateMove(point, size: size)
+        if let move = renderer.move, simd_length_squared(move.offset) > 0.00000001 {
+            // Keep the GPU preview until Dart replaces the mesh. No vertex
+            // buffers or undo snapshots are rebuilt during the gesture.
+            channel.invokeMethod("moveObject", arguments: [
+                "id": move.id, "dx": Double(move.offset.x),
+                "dy": Double(-move.offset.z), "revision": move.revision
+            ]) { [weak self] accepted in
+                guard let self, self.renderer?.move?.token == move.token else { return }
+                if accepted as? Bool != true {
+                    self.renderer?.cancelMove(); self.metalView.setNeedsDisplay()
+                }
+            }
+        } else { renderer.cancelMove() }
     }
     @objc private func pinch(_ g: UIPinchGestureRecognizer) {
-        if g.state == .began { renderer?.cancelPaint(); renderer?.cancelMove(); renderer?.gizmo.cancel(); renderer?.cutPlane.cancel() }
+        if g.state == .began { panMoving = false; renderer?.cancelPaint(); renderer?.cancelMove(); renderer?.gizmo.cancel(); renderer?.cutPlane.cancel() }
         renderer?.zoom(Float(g.scale)); g.scale = 1; metalView.setNeedsDisplay()
     }
     @objc private func selectObject(_ gesture: UITapGestureRecognizer) {
-        if let hit=renderer?.pick(gesture.location(in:metalView),size:metalView.bounds.size) { channel.invokeMethod("selected",arguments:hit.id) }
+        guard let renderer, renderer.cutPlane.state == nil, renderer.paintTool == "none" else { return }
+        let point = gesture.location(in: metalView), size = metalView.bounds.size
+        if let actionHit = renderer.pickPlateAction(point, size: size, enabledOnly: true) {
+            channel.invokeMethod("plateAction", arguments: ["plate": actionHit.plate, "action": actionHit.action])
+            return
+        }
+        if let hit = renderer.pick(point, size: size) {
+            let prevPlate = renderer.activePlate
+            renderer.activePlate = hit.plate
+            renderer.selected = hit.id
+            if !renderer.selectedIds.contains(hit.id) { renderer.selectedIds = [hit.id] }
+            metalView.setNeedsDisplay()
+            if hit.plate != prevPlate {
+                channel.invokeMethod("selectPlate", arguments: ["plate": hit.plate, "objectId": hit.id])
+            } else {
+                channel.invokeMethod("selected", arguments: hit.id)
+            }
+        } else if let plate = renderer.pickPlate(point, size: size), plate != renderer.activePlate {
+            renderer.activePlate = plate
+            renderer.selected = nil
+            renderer.selectedIds = []
+            metalView.setNeedsDisplay()
+            channel.invokeMethod("selectPlate", arguments: ["plate": plate])
+        }
     }
     @objc private func paintModel(_ gesture: UILongPressGestureRecognizer) {
         guard let renderer else { return }
@@ -314,20 +402,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             renderer.updateMove(point, size: size)
         case .ended:
             if showingPlateMenu { showingPlateMenu = false; break }
-            renderer.updateMove(point, size: size)
-            if let move = renderer.move, simd_length_squared(move.offset) > 0.00000001 {
-                // Keep the GPU preview until Dart replaces the mesh. No vertex
-                // buffers or undo snapshots are rebuilt during the gesture.
-                channel.invokeMethod("moveObject", arguments: [
-                    "id": move.id, "dx": Double(move.offset.x),
-                    "dy": Double(-move.offset.z), "revision": move.revision
-                ]) { [weak self] accepted in
-                    guard let self, self.renderer?.move?.token == move.token else { return }
-                    if accepted as? Bool != true {
-                        self.renderer?.cancelMove(); self.metalView.setNeedsDisplay()
-                    }
-                }
-            } else { renderer.cancelMove() }
+            commitMove(at: point, size: size)
         case .cancelled, .failed:
             showingPlateMenu = false
             renderer.cancelMove()
@@ -343,9 +418,19 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
 }
 
 private struct MeshVertex { var position: SIMD4<Float>; var normal: SIMD4<Float>; var tint = SIMD4<Float>(repeating:0) }
+private struct IconVertex { var position: SIMD4<Float>; var uvAlpha: SIMD4<Float> }
 private struct SceneUniforms { var projectionView: simd_float4x4; var model: simd_float4x4; var color: SIMD4<Float>; var cutPlane = SIMD4<Float>(repeating:0); var cutOptions = SIMD4<Float>(repeating:0) }
+struct PlateIconState: Equatable {
+    var locked = false
+    var canRemove = false
+    var canOrient = false
+    var canArrange = false
+    var canLock = true
+    var canSettings = true
+}
+struct PlateActionHit: Equatable { let plate: Int; let action: String }
 private enum RendererError: Error { case unavailable }
-struct MeshHit { let id: String; let point: SIMD3<Float>; var facet: Int = 0 }
+struct MeshHit { let id: String; let point: SIMD3<Float>; var facet: Int = 0; var plate: Int = 0 }
 struct PaintStroke { let token = UUID(); let id:String; let revision:Int; let tool:String; let value:Int; var faces:Set<Int> = [] }
 struct ObjectMove {
     let token = UUID()
@@ -362,9 +447,18 @@ struct ObjectLabelProjection {
     let depth: Float
     let selected: Bool
 }
+struct PlateControlProjection {
+    let plate: Int
+    let active: Bool
+    let matrix: [Float]
+    let corners: [CGPoint]
+    let anchor: CGPoint
+    let minIconAxis: Float
+}
 private struct ObjectLabelAnchor {
     let id: String
     let name: String
+    let plate: Int
     let point: SIMD3<Float>
 }
 
@@ -372,7 +466,11 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     let queue: MTLCommandQueue
     let pipeline: MTLRenderPipelineState
+    let iconPipeline: MTLRenderPipelineState
     let depth: MTLDepthStencilState
+    let iconDepth: MTLDepthStencilState
+    let iconSampler: MTLSamplerState?
+    let iconTexture: MTLTexture?
     var bedShape = [SIMD2<Float>]()
     var bedCount = 0
     var meshBuffer: MTLBuffer?, bedBuffer: MTLBuffer?, gridBuffer: MTLBuffer?
@@ -391,7 +489,10 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     var revision = 0
     var lastProjection = matrix_identity_float4x4
     var scale: Float = 1, rotation: Float = 0, bed: Float = 256, bedDepth: Float = 256
+    var plateCount = 1, activePlate = 0
+    var plateStates: [PlateIconState] = []
     var yaw: Float = 0.65, pitch: Float = 0.75, distance: Float = 450
+    private var cameraInitialized = false
     var modelHeight: Float = 0
 
     init(view: MTKView) throws {
@@ -401,8 +502,10 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         #include <metal_stdlib>
         using namespace metal;
         struct V { float4 position; float4 normal; float4 tint; };
+        struct IV { float4 position; float4 uvAlpha; };
         struct U { float4x4 projectionView; float4x4 model; float4 color; float4 cutPlane; float4 cutOptions; };
         struct Out { float4 position [[position]]; float3 normal; float4 color; float cutDistance; float cutEnabled; };
+        struct IconOut { float4 position [[position]]; float2 uv; float alpha; };
         vertex Out vertexMain(uint id [[vertex_id]], const device V* vertices [[buffer(0)]], constant U& u [[buffer(1)]]) {
             Out o; float4 world = u.model * vertices[id].position; o.position = u.projectionView * world; o.cutDistance = dot(u.cutPlane,world); o.cutEnabled = u.cutOptions.x;
             float3x3 normals = float3x3(cross(u.model[1].xyz,u.model[2].xyz), cross(u.model[2].xyz,u.model[0].xyz), cross(u.model[0].xyz,u.model[1].xyz));
@@ -419,6 +522,18 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
             }
             return float4(color * light, in.color.a);
         }
+        vertex IconOut iconVertex(uint id [[vertex_id]], const device IV* vertices [[buffer(0)]], constant float4x4& pv [[buffer(1)]]) {
+            IconOut o;
+            o.position = pv * vertices[id].position;
+            o.uv = vertices[id].uvAlpha.xy;
+            o.alpha = vertices[id].uvAlpha.z;
+            return o;
+        }
+        fragment float4 iconFragment(IconOut in [[stage_in]], texture2d<float> tex [[texture(0)]], sampler samp [[sampler(0)]]) {
+            float4 c = tex.sample(samp, in.uv);
+            if (c.a < 0.01) discard_fragment();
+            return float4(c.rgb, c.a * in.alpha);
+        }
         """
         let library = try device.makeLibrary(source: source, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
@@ -427,10 +542,46 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         descriptor.colorAttachments[0].pixelFormat = view.colorPixelFormat
         descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        let iconDesc = MTLRenderPipelineDescriptor()
+        iconDesc.vertexFunction = library.makeFunction(name: "iconVertex")
+        iconDesc.fragmentFunction = library.makeFunction(name: "iconFragment")
+        iconDesc.colorAttachments[0].pixelFormat = view.colorPixelFormat
+        iconDesc.colorAttachments[0].isBlendingEnabled = true
+        iconDesc.colorAttachments[0].rgbBlendOperation = .add
+        iconDesc.colorAttachments[0].alphaBlendOperation = .add
+        iconDesc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
+        iconDesc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+        iconDesc.colorAttachments[0].sourceAlphaBlendFactor = .one
+        iconDesc.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        iconDesc.depthAttachmentPixelFormat = view.depthStencilPixelFormat
+        iconPipeline = try device.makeRenderPipelineState(descriptor: iconDesc)
         let depthDescriptor = MTLDepthStencilDescriptor(); depthDescriptor.depthCompareFunction = .lessEqual; depthDescriptor.isDepthWriteEnabled = true
         guard let depth = device.makeDepthStencilState(descriptor: depthDescriptor) else { throw RendererError.unavailable }
         self.depth = depth
+        let iconDepthDesc = MTLDepthStencilDescriptor(); iconDepthDesc.depthCompareFunction = .lessEqual; iconDepthDesc.isDepthWriteEnabled = false
+        guard let iconDepth = device.makeDepthStencilState(descriptor: iconDepthDesc) else { throw RendererError.unavailable }
+        self.iconDepth = iconDepth
+        let sampDesc = MTLSamplerDescriptor()
+        sampDesc.minFilter = .linear; sampDesc.magFilter = .linear; sampDesc.mipFilter = .linear
+        sampDesc.maxAnisotropy = 8; sampDesc.sAddressMode = .clampToEdge; sampDesc.tAddressMode = .clampToEdge
+        iconSampler = device.makeSamplerState(descriptor: sampDesc)
+        iconTexture = PlateRenderer.loadIconAtlasTexture(device: device)
         super.init(); rebuildBed()
+    }
+    private static func loadIconAtlasTexture(device: MTLDevice) -> MTLTexture? {
+        let key = FlutterDartProject.lookupKey(forAsset: "assets/icons/plate/plate_icons_atlas.png")
+        let bundles = [Bundle.main, Bundle(for: PlateRenderer.self)]
+        var url: URL?
+        for bundle in bundles {
+            if let found = bundle.url(forResource: key, withExtension: nil) { url = found; break }
+            if let found = bundle.url(forResource: "plate_icons_atlas", withExtension: "png", subdirectory: "Frameworks/App.framework/flutter_assets/assets/icons/plate") { url = found; break }
+        }
+        guard let assetUrl = url else { return nil }
+        return try? MTKTextureLoader(device: device).newTexture(URL: assetUrl, options: [
+            .SRGB: false,
+            .generateMipmaps: true,
+            .origin: MTKTextureLoader.Origin.topLeft,
+        ])
     }
     func update(_ args: [String: Any], replaceMesh: Bool) {
         cancelPaint()
@@ -447,7 +598,13 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
             guard p.count == 2, p[0].floatValue.isFinite, p[1].floatValue.isFinite else { return nil }
             return SIMD2(p[0].floatValue-newBed/2,newDepth/2-p[1].floatValue)
         }
-        if newBed != bed || newDepth != bedDepth || shape != bedShape { bed = newBed; bedDepth = newDepth; bedShape = shape; rebuildBed() }
+        let bedSizeChanged = newBed != bed || newDepth != bedDepth
+        if bedSizeChanged || shape != bedShape { bed = newBed; bedDepth = newDepth; bedShape = shape; rebuildBed() }
+        let prevPlateCount = plateCount
+        if let count = (args["plateCount"] as? NSNumber)?.intValue { plateCount = max(1, count) }
+        if let active = (args["activePlate"] as? NSNumber)?.intValue { activePlate = min(max(0, active), max(0, plateCount - 1)) }
+        if args.keys.contains("plateStates") { updatePlateStates(args["plateStates"]) }
+        if args.keys.contains("filamentColors") { updateFilamentColors(args["filamentColors"]) }
         ranges = args["objects"] as? [[String:Any]] ?? ranges
         selected = args["selected"] as? String
         if let ids = args["selectedIds"] as? [String] { selectedIds = Set(ids) }
@@ -456,7 +613,10 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         revision = args["revision"] as? Int ?? revision
         meshBuffer = nil; meshCount = 0; modelHeight = 0; labelAnchors = []
         guard let data = (args["vertices"] as? FlutterStandardTypedData)?.data, !data.isEmpty,
-              data.count % 36 == 0, data.count <= 600000*36 else { resetCamera(); return }
+              data.count % 36 == 0, data.count <= 600000*36 else {
+            if !cameraInitialized || prevPlateCount != plateCount || bedSizeChanged { resetCamera() }
+            return
+        }
         var vertices = [MeshVertex](); vertices.reserveCapacity(data.count/12)
         data.withUnsafeBytes { bytes in
             for triangle in stride(from: 0, to: data.count, by: 36) {
@@ -476,6 +636,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         meshCount = vertices.count; meshBuffer = buffer(vertices)
         updatePaintColors()
         for range in ranges {
+            let plate = (range["plate"] as? NSNumber)?.intValue ?? activePlate
             let start = range["start"] as? Int ?? 0, count = range["count"] as? Int ?? 0
             guard let id = range["id"] as? String, let name = range["name"] as? String,
                   start >= 0, count > 0, start+count <= vertices.count else { continue }
@@ -484,12 +645,25 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
                 let v = vertices[index].position, point = SIMD3(v.x,v.y,v.z)
                 minimum = simd_min(minimum, point); maximum = simd_max(maximum, point)
             }
-            labelAnchors.append(ObjectLabelAnchor(id: id, name: name, point: (minimum+maximum)/2))
+            labelAnchors.append(ObjectLabelAnchor(id: id, name: name, plate: plate, point: (minimum+maximum)/2))
         }
-        if meshCount == 0 { resetCamera() }
+        if !cameraInitialized || prevPlateCount != plateCount || bedSizeChanged { resetCamera() }
     }
     var viewportAspect: Float = 1
-    func resetCamera() { yaw = 0.65; pitch = 0.75; distance = max(bed,bedDepth)*2.1 / min(1,max(0.25,viewportAspect)) }
+    func plateCenterOffset(_ plateIndex: Int) -> SIMD2<Float> {
+        guard plateCount > 1 else { return .zero }
+        let cols = min(3, max(1, plateCount))
+        let rows = (plateCount + cols - 1) / cols
+        let col = plateIndex % cols, row = plateIndex / cols
+        let centerCol = Float(cols - 1) / 2, centerRow = Float(rows - 1) / 2
+        return SIMD2((Float(col) - centerCol) * bed * 1.24, (Float(row) - centerRow) * bedDepth * 1.24)
+    }
+    func resetCamera() {
+        cameraInitialized = true
+        yaw = 0.65; pitch = 0.75
+        let factor: Float = plateCount <= 1 ? 2.55 : (plateCount == 2 ? 3.05 : 3.65)
+        distance = max(bed,bedDepth)*factor / min(1,max(0.25,viewportAspect))
+    }
     func setCamera(_ name: String) {
         switch name {
         case "top": yaw = 0; pitch = 1.569
@@ -501,7 +675,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         }
     }
     func orbit(dx: Float, dy: Float) { yaw -= dx*0.008; pitch = min(1.48,max(0.10,pitch+dy*0.008)) }
-    func zoom(_ factor: Float) { if factor > 0 { distance = min(1800,max(35,distance/factor)) } }
+    func zoom(_ factor: Float) { if factor > 0 { distance = min(2800,max(35,distance/factor)) } }
     private func buffer(_ vertices: [MeshVertex]) -> MTLBuffer? {
         vertices.withUnsafeBytes { b in guard let p = b.baseAddress else { return nil }; return device.makeBuffer(bytes: p, length: b.count, options: .storageModeShared) }
     }
@@ -546,15 +720,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
                 triangles += [a,c,b,a,d,c]
             }
         }
-        for swapped in [false,true] {
-            let extent = swapped ? bed/2 : bedDepth/2
-            for y in stride(from: -extent+0.001, through: extent, by: 10) {
-                let edges = crossings(y,swapped:swapped)
-                for i in stride(from: 0, to: max(0,edges.count-1), by: 2) {
-                    for x in [xAt(edges[i],y),xAt(edges[i+1],y)] { grid.append(swapped ? vertex(y,x,0.05) : vertex(x,y,0.05)) }
-                }
-            }
-        }
+        // Render only the outer build-plate border (no interior grid lines).
         for i in polygon.indices {
             for p in [polygon[i],polygon[(i+1)%polygon.count]] { grid.append(vertex(p.x,p.y,0.05)) }
         }
@@ -575,13 +741,15 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         guard (0..<3).allSatisfy({ origin[$0].isFinite && direction[$0].isFinite }) else { return nil }
         return (origin, direction)
     }
-    func pick(_ point: CGPoint, size: CGSize, paintableOnly:Bool=false) -> MeshHit? {
+    func pick(_ point: CGPoint, size: CGSize, paintableOnly:Bool=false, activePlateOnly:Bool=false) -> MeshHit? {
         guard let buffer=meshBuffer, let (origin,direction)=ray(point,size:size) else {return nil}
         let vertices=buffer.contents().bindMemory(to:MeshVertex.self,capacity:meshCount)
         var closest=Float.infinity, hit:MeshHit?
         for range in ranges {
             guard let id=range["id"] as? String else {continue}
-            if paintableOnly && (range["volumeType"] as? String ?? "part") != "part" {continue}
+            let plate = (range["plate"] as? NSNumber)?.intValue ?? activePlate
+            if activePlateOnly && plate != activePlate {continue}
+            if paintableOnly && ((range["volumeType"] as? String ?? "part") != "part" || plate != activePlate) {continue}
             let start=range["start"] as? Int ?? 0, count=range["count"] as? Int ?? 0
             if start<0 || count<3 || start+count>meshCount {continue}
             let model=modelMatrix(for:id)
@@ -595,7 +763,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
                 let q=simd_cross(s,e1),v=simd_dot(direction,q)/det
                 if v<0 || u+v>1 {continue}
                 let t=simd_dot(e2,q)/det
-                if t>0 && t<closest {closest=t;hit=MeshHit(id:id,point:origin+direction*t,facet:(i-start)/3)}
+                if t>0 && t<closest {closest=t;hit=MeshHit(id:id,point:origin+direction*t,facet:(i-start)/3,plate:plate)}
             }
         }
         return hit
@@ -629,11 +797,32 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         }
         updatePaintColors()
     }
+    private var filamentColors: [SIMD4<Float>] = [
+        SIMD4(0.25, 0.75, 0.42, 1),
+        SIMD4(0.23, 0.51, 0.96, 1),
+        SIMD4(0.96, 0.62, 0.04, 1),
+        SIMD4(0.75, 0.31, 0.85, 1),
+    ]
+    func updateFilamentColors(_ raw: Any?) {
+        guard let list = raw as? [[NSNumber]] else { return }
+        var parsed: [SIMD4<Float>] = []
+        for c in list where c.count >= 3 {
+            let r = c[0].floatValue, g = c[1].floatValue, b = c[2].floatValue
+            let a = c.count >= 4 ? c[3].floatValue : 1
+            if r.isFinite && g.isFinite && b.isFinite && a.isFinite {
+                parsed.append(SIMD4(min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1), min(max(a, 0), 1)))
+            }
+        }
+        if !parsed.isEmpty {
+            filamentColors = parsed
+            updatePaintColors()
+        }
+    }
     func updatePaintColors() {
         guard let buffer=meshBuffer else {return}
         let vertices=buffer.contents().bindMemory(to:MeshVertex.self,capacity:meshCount)
         let tool=paintTool == "none" ? "material" : paintTool
-        let palette:[SIMD4<Float>]=[SIMD4(0.25,0.75,0.42,1),SIMD4(0.25,0.55,0.95,1),SIMD4(0.95,0.55,0.2,1),SIMD4(0.8,0.3,0.7,1)]
+        let palette = filamentColors
         for range in ranges {
             let start=range["start"] as? Int ?? 0,count=range["count"] as? Int ?? 0
             if start<0 || count<0 || start+count>meshCount {continue}
@@ -647,8 +836,12 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
             }
         }
     }
+    func isSelectedObjectAt(_ point: CGPoint, size: CGSize) -> Bool {
+        guard let hit = pick(point, size: size, activePlateOnly: true) else { return false }
+        return hit.id == selected || selectedIds.contains(hit.id)
+    }
     func beginMove(_ point: CGPoint, size: CGSize) -> String? {
-        guard move == nil, let hit = pick(point, size: size) else { return nil }
+        guard move == nil, let hit = pick(point, size: size, activePlateOnly: true) else { return nil }
         selected = hit.id
         move = ObjectMove(id: hit.id, ids: selectedIds.contains(hit.id) ? selectedIds : [hit.id], revision: revision, anchor: hit.point)
         return hit.id
@@ -667,7 +860,100 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         guard let (origin, direction) = ray(point, size: size), abs(direction.y) > 0.0001 else { return false }
         let t = -origin.y / direction.y
         let p = origin + direction*t
-        return t > 0 && plateContains(SIMD2(p.x,p.z))
+        let off = plateCenterOffset(activePlate)
+        return t > 0 && plateContains(SIMD2(p.x - off.x, p.z - off.y))
+    }
+    func pickPlate(_ point: CGPoint, size: CGSize) -> Int? {
+        guard let (origin, direction) = ray(point, size: size), abs(direction.y) > 0.0001 else { return nil }
+        let t = -origin.y / direction.y
+        guard t > 0 && t.isFinite else { return nil }
+        let p = origin + direction*t
+        for i in 0..<plateCount {
+            let off = plateCenterOffset(i)
+            if plateContains(SIMD2(p.x - off.x, p.z - off.y)) { return i }
+        }
+        return nil
+    }
+    func updatePlateStates(_ raw: Any?) {
+        guard let list = raw as? [[String: Any]] else { return }
+        plateStates = list.map { m in
+            PlateIconState(
+                locked: m["locked"] as? Bool ?? false,
+                canRemove: m["canRemove"] as? Bool ?? false,
+                canOrient: m["canOrient"] as? Bool ?? false,
+                canArrange: m["canArrange"] as? Bool ?? false,
+                canLock: m["canLock"] as? Bool ?? true,
+                canSettings: m["canSettings"] as? Bool ?? true
+            )
+        }
+    }
+    private func plateBounds() -> (minX: Float, maxX: Float, minZ: Float, maxZ: Float)? {
+        let polygon = platePolygon
+        guard !polygon.isEmpty else { return nil }
+        var minX: Float = .infinity, maxX: Float = -.infinity
+        var minZ: Float = .infinity, maxZ: Float = -.infinity
+        for p in polygon {
+            minX = min(minX, p.x); maxX = max(maxX, p.x)
+            minZ = min(minZ, p.y); maxZ = max(maxZ, p.y)
+        }
+        return (minX, maxX, minZ, maxZ)
+    }
+    private func buildPlateIconVertices() -> [IconVertex] {
+        guard let b = plateBounds(), plateCount > 0 else { return [] }
+        let width = max(1, b.maxX - b.minX), depth = max(1, b.maxZ - b.minZ)
+        let iconWorld = min(depth / 8.0, width * 0.12) * 0.75
+        let iconGap = iconWorld * (12.0 / 40.0)
+        let gapLeft = width * 0.02, gapTop = depth * 0.02
+        let y: Float = 0.06
+        let padU: Float = (6.0 / 256.0) / 6.0, padV: Float = 6.0 / 256.0
+        var verts: [IconVertex] = []
+        verts.reserveCapacity(plateCount * 5 * 6)
+        for plate in 0..<plateCount {
+            let st = plate < plateStates.count ? plateStates[plate] : PlateIconState(canRemove: plateCount > 1)
+            let off = plateCenterOffset(plate)
+            let x0 = off.x + b.maxX + gapLeft, x1 = x0 + iconWorld
+            let plateAlpha: Float = plate == activePlate ? 1.0 : 0.78
+            for slot in 0..<5 {
+                let z0 = off.y + b.minZ + gapTop + Float(slot) * (iconWorld + iconGap), z1 = z0 + iconWorld
+                let tile: Int = switch slot { case 0: 0; case 1: 1; case 2: 2; case 3: st.locked ? 3 : 4; default: 5 }
+                let enabled: Bool = switch slot { case 0: st.canRemove; case 1: st.canOrient; case 2: st.canArrange; case 3: st.canLock; default: st.canSettings }
+                let alpha = (enabled ? 1.0 : 0.45) * plateAlpha
+                let u0 = Float(tile) / 6.0 + padU, u1 = Float(tile + 1) / 6.0 - padU
+                let v0 = padV, v1: Float = 1.0 - padV
+                let tl = IconVertex(position: SIMD4(x0, y, z0, 1), uvAlpha: SIMD4(u0, v0, alpha, 0))
+                let tr = IconVertex(position: SIMD4(x1, y, z0, 1), uvAlpha: SIMD4(u1, v0, alpha, 0))
+                let br = IconVertex(position: SIMD4(x1, y, z1, 1), uvAlpha: SIMD4(u1, v1, alpha, 0))
+                let bl = IconVertex(position: SIMD4(x0, y, z1, 1), uvAlpha: SIMD4(u0, v1, alpha, 0))
+                verts.append(contentsOf: [tl, tr, br, tl, br, bl])
+            }
+        }
+        return verts
+    }
+    func pickPlateAction(_ point: CGPoint, size: CGSize, enabledOnly: Bool = true) -> PlateActionHit? {
+        guard let b = plateBounds(), plateCount > 0, let (origin, dir) = ray(point, size: size), abs(dir.y) > 1e-6 else { return nil }
+        let t = (0.06 - origin.y) / dir.y
+        guard t > 0 && t.isFinite else { return nil }
+        let hx = origin.x + dir.x * t, hz = origin.z + dir.z * t
+        let width = max(1, b.maxX - b.minX), depth = max(1, b.maxZ - b.minZ)
+        let iconWorld = min(depth / 8.0, width * 0.12) * 0.75
+        let iconGap = iconWorld * (12.0 / 40.0)
+        let gapLeft = width * 0.02, gapTop = depth * 0.02
+        let hitPad = iconGap * 0.45
+        let actions = ["remove", "orient", "arrange", "lock", "settings"]
+        for plate in 0..<plateCount {
+            let st = plate < plateStates.count ? plateStates[plate] : PlateIconState(canRemove: plateCount > 1)
+            let off = plateCenterOffset(plate)
+            let x0 = off.x + b.maxX + gapLeft, x1 = x0 + iconWorld
+            if hx < x0 - hitPad || hx > x1 + hitPad { continue }
+            for slot in 0..<5 {
+                let z0 = off.y + b.minZ + gapTop + Float(slot) * (iconWorld + iconGap), z1 = z0 + iconWorld
+                if hz >= z0 - hitPad && hz <= z1 + hitPad {
+                    let enabled: Bool = switch slot { case 0: st.canRemove; case 1: st.canOrient; case 2: st.canArrange; case 3: st.canLock; default: st.canSettings }
+                    return (!enabledOnly || enabled) ? PlateActionHit(plate: plate, action: actions[slot]) : nil
+                }
+            }
+        }
+        return nil
     }
     private func modelMatrix(for id: String?) -> simd_float4x4 {
         var matrix = modelMatrix
@@ -715,6 +1001,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     func projectedLabels(size: CGSize) -> [ObjectLabelProjection] {
         guard showLabels, size.width > 0, size.height > 0 else { return [] }
         return labelAnchors.compactMap { anchor in
+            guard anchor.plate == activePlate else { return nil }
             let clip = lastProjection * modelMatrix(for: anchor.id) * SIMD4(anchor.point, 1)
             guard clip.w > 0 else { return nil }
             let ndc = SIMD3(clip.x,clip.y,clip.z)/clip.w
@@ -724,6 +1011,91 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
                 point: CGPoint(x: CGFloat((ndc.x+1)/2)*size.width, y: CGFloat((1-ndc.y)/2)*size.height),
                 depth: ndc.z, selected: selectedIds.contains(anchor.id) || selected == anchor.id)
         }.sorted { a, b in a.selected == b.selected ? a.depth > b.depth : !a.selected }
+    }
+    func projectedPlateControls(size: CGSize) -> [PlateControlProjection] {
+        guard size.width > 0, size.height > 0, plateCount > 0 else { return [] }
+        let polygon = platePolygon
+        guard !polygon.isEmpty else { return [] }
+        var minX: Float = .infinity, maxX: Float = -.infinity
+        var minZ: Float = .infinity, maxZ: Float = -.infinity
+        for p in polygon {
+            minX = min(minX, p.x); maxX = max(maxX, p.x)
+            minZ = min(minZ, p.y); maxZ = max(maxZ, p.y)
+        }
+        let width = max(1, maxX - minX), depth = max(1, maxZ - minZ)
+        let localIcon: Float = 40, localStripH: Float = 248
+        let iconWorld = min(depth / 8.0, width * 0.12) * 0.75
+        let mmPerUnit = iconWorld / localIcon
+        let gapLeft = width * 0.02
+        let gapTop = depth * 0.02
+        let midZ = (minZ + maxZ) / 2
+
+        let halfW = Float(size.width) / 2, halfH = Float(size.height) / 2
+        let viewport = simd_float4x4(columns: (
+            SIMD4(halfW, 0, 0, 0),
+            SIMD4(0, -halfH, 0, 0),
+            SIMD4(0, 0, 1, 0),
+            SIMD4(halfW, halfH, 0, 1)
+        ))
+        let vp = viewport * lastProjection
+
+        func projectWorld(_ w: SIMD3<Float>) -> CGPoint? {
+            let clip = lastProjection * SIMD4(w, 1)
+            guard clip.w > 0.1 else { return nil }
+            let ndc = SIMD3(clip.x, clip.y, clip.z) / clip.w
+            guard ndc.x.isFinite, ndc.y.isFinite, ndc.z.isFinite, ndc.z >= 0, ndc.z <= 1 else { return nil }
+            return CGPoint(x: CGFloat((ndc.x + 1) / 2) * size.width, y: CGFloat((1 - ndc.y) / 2) * size.height)
+        }
+        func dist(_ a: CGPoint, _ b: CGPoint) -> Float { Float(hypot(a.x - b.x, a.y - b.y)) }
+
+        var results: [PlateControlProjection] = []
+        for plate in 0..<plateCount {
+            let off = plateCenterOffset(plate)
+            let ox = off.x + maxX + gapLeft
+            let oz = off.y + minZ + gapTop
+            let planeToWorld = simd_float4x4(columns: (
+                SIMD4(mmPerUnit, 0, 0, 0),
+                SIMD4(0, 0, mmPerUnit, 0),
+                SIMD4(0, 1, 0, 0),
+                SIMD4(ox, 0.05, oz, 1)
+            ))
+            let m = vp * planeToWorld
+            func projectLocal(_ u: Float, _ v: Float) -> CGPoint? {
+                let p = m * SIMD4(u, v, 0, 1)
+                guard p.w.isFinite, p.w > 0.1 else { return nil }
+                let x = p.x / p.w, y = p.y / p.w
+                guard x.isFinite, y.isFinite else { return nil }
+                return CGPoint(x: CGFloat(x), y: CGFloat(y))
+            }
+            guard let tl = projectLocal(0, 0),
+                  let tr = projectLocal(localIcon, 0),
+                  let br = projectLocal(localIcon, localStripH),
+                  let bl = projectLocal(0, localStripH),
+                  let iconBl = projectLocal(0, localIcon) else { continue }
+            let corners = [tl, tr, br, bl]
+            let isActive = plate == activePlate
+            let margin: CGFloat = 48
+            let anyVisible = corners.contains { $0.x >= -margin && $0.x <= size.width + margin && $0.y >= -margin && $0.y <= size.height + margin }
+            if !isActive && !anyVisible { continue }
+
+            let wScale = m.columns.3.w
+            guard wScale.isFinite, abs(wScale) >= 1e-6 else { continue }
+            var h: [Float] = [
+                m.columns.0.x, m.columns.0.y, m.columns.0.z, m.columns.0.w,
+                m.columns.1.x, m.columns.1.y, m.columns.1.z, m.columns.1.w,
+                m.columns.2.x, m.columns.2.y, m.columns.2.z, m.columns.2.w,
+                m.columns.3.x, m.columns.3.y, m.columns.3.z, m.columns.3.w,
+            ].map { $0 / wScale }
+            h[2] = 0; h[6] = 0; h[14] = 0
+            h[8] = 0; h[9] = 0; h[11] = 0
+            h[10] = 1
+
+            let minIconAxis = min(dist(tl, tr), dist(tl, iconBl))
+            let anchor = projectWorld(SIMD3(ox + iconWorld / 2, 0.05, off.y + midZ))
+                ?? CGPoint(x: (tl.x + br.x) / 2, y: (tl.y + br.y) / 2)
+            results.append(PlateControlProjection(plate: plate, active: isActive, matrix: h, corners: corners, anchor: anchor, minIconAxis: minIconAxis))
+        }
+        return results.sorted { !$0.active && $1.active }
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         cancelMove()
@@ -754,21 +1126,47 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
             encoder.setVertexBuffer(b, offset: 0, index: 0); encoder.setVertexBytes(&u, length: MemoryLayout<SceneUniforms>.stride, index: 1)
             encoder.drawPrimitives(type: type, vertexStart: start, vertexCount: count)
         }
-        draw(bedBuffer,count:bedCount,type:.triangle,model:matrix_identity_float4x4,color:SIMD4(0.35,0.36,0.38,1))
-        draw(gridBuffer,count:gridCount,type:.line,model:matrix_identity_float4x4,color:SIMD4(0.48,0.49,0.52,1))
+        for i in 0..<plateCount {
+            let off = plateCenterOffset(i)
+            var plateModel = matrix_identity_float4x4
+            plateModel.columns.3 = SIMD4(off.x, 0, off.y, 1)
+            let isActive = i == activePlate
+            let bedColor = isActive ? SIMD4<Float>(0.36,0.37,0.40,1) : SIMD4<Float>(0.28,0.29,0.32,1)
+            let borderColor = isActive
+                ? (plateCount > 1 ? SIMD4<Float>(0.0,0.65,0.58,1) : SIMD4<Float>(0.52,0.54,0.58,1))
+                : SIMD4<Float>(0.42,0.43,0.46,1)
+            draw(bedBuffer,count:bedCount,type:.triangle,model:plateModel,color:bedColor)
+            draw(gridBuffer,count:gridCount,type:.line,model:plateModel,color:borderColor)
+        }
         let model = modelMatrix
-        let colors: [SIMD4<Float>] = [SIMD4(0.25,0.75,0.42,1),SIMD4(0.25,0.55,0.95,1),SIMD4(0.95,0.55,0.2,1),SIMD4(0.8,0.3,0.7,1)]
+        let colors = filamentColors
         if ranges.isEmpty { draw(meshBuffer,count:meshCount,type:.triangle,model:model,color:colors[0]) }
         else { for range in ranges {
             let start=range["start"] as? Int ?? 0, count=range["count"] as? Int ?? 0
             guard start>=0 && count>0 && start+count<=meshCount else { continue }
+            let onActive = ((range["plate"] as? NSNumber)?.intValue ?? activePlate) == activePlate
             var color=colors[max(0,(range["filament"] as? Int ?? 1)-1)%colors.count]
-            if let id = range["id"] as? String, selectedIds.contains(id) || id == selected { color = simd_min(color*1.35,SIMD4<Float>(repeating:1));color.w=1 }
+            if onActive, let id = range["id"] as? String, selectedIds.contains(id) || id == selected { color = simd_min(color*1.35,SIMD4<Float>(repeating:1));color.w=1 }
+            else if !onActive { color *= 0.72; color.w = 1 }
             let modifier=(range["volumeType"] as? String ?? "part") != "part"
-            if modifier {color=SIMD4(1,0.65,0.15,1);encoder.setTriangleFillMode(.lines)}
-            draw(meshBuffer,count:count,type:.triangle,model:modelMatrix(for:range["id"] as? String),color:color,start:start,cut:(range["id"] as? String) == cutPlane.state?.id)
+            if modifier {color = onActive ? SIMD4(1,0.65,0.15,1) : SIMD4(0.7,0.45,0.12,1);encoder.setTriangleFillMode(.lines)}
+            draw(meshBuffer,count:count,type:.triangle,model:modelMatrix(for:range["id"] as? String),color:color,start:start,cut:onActive && (range["id"] as? String) == cutPlane.state?.id)
             if modifier {encoder.setTriangleFillMode(.fill)}
         }}
+        if let iconTexture, let iconSampler {
+            let iconVerts = buildPlateIconVertices()
+            let byteLen = iconVerts.count * MemoryLayout<IconVertex>.stride
+            if !iconVerts.isEmpty, let iconBuf = device.makeBuffer(bytes: iconVerts, length: byteLen, options: .storageModeShared) {
+                var pv = projectionView
+                encoder.setRenderPipelineState(iconPipeline)
+                encoder.setDepthStencilState(iconDepth)
+                encoder.setVertexBuffer(iconBuf, offset: 0, index: 0)
+                encoder.setVertexBytes(&pv, length: MemoryLayout<simd_float4x4>.stride, index: 1)
+                encoder.setFragmentTexture(iconTexture, index: 0)
+                encoder.setFragmentSamplerState(iconSampler, index: 0)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: iconVerts.count)
+            }
+        }
         encoder.endEncoding(); command.present(drawable); command.commit()
     }
     private func lookAt(eye: SIMD3<Float>, target: SIMD3<Float>) -> simd_float4x4 {
