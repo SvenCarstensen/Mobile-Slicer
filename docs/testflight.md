@@ -12,7 +12,11 @@ This is an independent, unofficial project, not affiliated with or endorsed by O
   - SKU: **`appcreation-mobile-slicer`**
   - Categories: `Graphics & Design` (Primary), `Utilities` (Secondary)
   - Privacy Policy URL & TestFlight **Test Information** (Beta description, feedback email, marketing/privacy URLs, review contact, review notes) configured.
-  - Next step: archive and upload build **`0.4.0 (11)`** to `6846671348`, complete Export Compliance, and create a new external TestFlight beta group/link.
+  - **Build `0.4.0 (11)` uploaded & submitted for External Beta App Review**:
+    - Archived (`ARCHIVE SUCCEEDED`), signed with company team `XD4PFLFCHB`, uploaded (`EXPORT SUCCEEDED`), and processed by Apple with the new **Mobile Slicer** app icon.
+    - Export Compliance cleared (`Standard cryptographic algorithms`, **France: No**).
+    - Assigned to new external group **Public beta (outside France)** and submitted for **External Beta App Review** (verified status: **Waiting for Review**).
+    - **Public TestFlight Link enabled**: `https://testflight.apple.com/join/wng8ykQH` (becomes joinable automatically once Apple approves build `0.4.0 (11)`).
 - **Original App Icon**: Replaced the previous desktop-inspired icon with an original geometric 3D-printing emblem (`docs/branding/mobile-slicer-icon-v1.png` + `.json`), packaged via `swift scripts/make_icon.swift` for all 15 opaque iOS AppIcon sizes, Android legacy + Adaptive Icon layers, and the Flutter in-app brand badge.
 
 ## Build 0.4.0 (10), ANSSI France declaration #36076166, and Public TestFlight Link — December 12–13, 2026

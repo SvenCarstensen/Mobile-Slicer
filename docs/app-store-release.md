@@ -15,7 +15,7 @@ Prepared on December 10, 2026. This document distinguishes prepared assets from 
 | iOS bundle ID | `de.appcreation.mobileslicer` |
 | Android application ID | `de.appcreation.mobileslicer` |
 | SKU | `appcreation-mobile-slicer` |
-| Latest version/build | `0.4.0 (11)` prepared locally; awaiting first upload to `6846671348` |
+| Latest version/build | `0.4.0 (11)` uploaded to `6846671348`, submitted for External Beta App Review (*Waiting for Review*); public link `https://testflight.apple.com/join/wng8ykQH` enabled |
 | Platform | iPad, arm64, iPadOS 18.0 or later |
 | Primary language | English (U.S.) |
 | Intended price | Free; public-store pricing is not configured yet |
