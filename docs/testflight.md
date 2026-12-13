@@ -2,6 +2,19 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Build 0.4.0 (10), ANSSI France declaration #36076166, and Public TestFlight Link — December 12–13, 2026
+
+- **Public TestFlight Link (active now):** `https://testflight.apple.com/join/P5bs5kg9`
+  - Enabled on external group **Closed beta (outside France)**, currently distributing approved build **0.4.0 (9)**.
+- **Official French ANSSI declaration (`#36076166`):**
+  - Submitted and **accepted immediately** on December 12, 2026 via `demarche.numerique.gouv.fr` for **Orca Slicer Mobile** (`de.appcreation.orcaslicermobile`).
+  - Official *Attestation de déclaration* (`attestation-dossier-36076166.pdf`, retained locally under ignored `Artifacts/anssi-2026-12-12/official-receipt/`) was uploaded to App Store Connect under **App Information → App Encryption Documentation** (`Standard encryption algorithms`, **France: Yes**) on December 13, 2026. Current Apple status: **In Review** (`In Prüfung`).
+- **Build `0.4.0 (10)`:**
+  - Rebuilt native `Build/iphoneos/libPlateBambu.a` with updated `Core/WorkspaceBridge.cpp` (multi-part/multi-color 3MF import) and `Core/BambuBridge.cpp` (automatic Prime Tower placement), plus all Flutter desktop UI, multi-plate, multi-color, Wi-Fi/Device WebView, Print button, and experimental mixed-nozzle changes.
+  - Archived (`ARCHIVE SUCCEEDED`, 133.9 MB), signed with company team `XD4PFLFCHB`, uploaded (`EXPORT SUCCEEDED`) at 21:14 CET on December 12, 2026, and processed by Apple.
+  - "What to Test" release notes for build 10 are saved in App Store Connect.
+  - Build 10 currently shows **Missing Compliance** while Apple reviews the uploaded ANSSI France attestation (`attestation-dossier-36076166.pdf`). Once Apple approves the encryption document (or if compliance is temporarily cleared without France), assign build 10 to the external group and submit for External Beta App Review.
+
 ## Icon update — build 0.4.0 (9)
 
 Build 9 integrates the approved desktop-inspired Orca icon. The artwork and original-logo attribution are retained in `docs/branding/orca-slicer-mobile-icon-v2.png` and its JSON metadata. Regenerate the icon catalog from the repository root with `swift scripts/make_icon.swift`.
