@@ -35,7 +35,7 @@ The current project name is **Mobile Slicer** (renamed and recreated December 13
 | Platform | iPadOS 18.0 or later, arm64, iPad only |
 | Intended price | Free |
 | Primary function | Prepare 3D models, slice locally, preview toolpaths, and communicate with user-owned 3D printers |
-| Source | https://github.com/SvenCarstensen/Orca-Slicer-Mobile |
+| Source | https://github.com/SvenCarstensen/Mobile-Slicer |
 
 ## Build 7 source change
 

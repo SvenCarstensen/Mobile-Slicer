@@ -10,7 +10,7 @@ The app will be **free**. Both the iPad and Android tablet platform integrations
 
 **Development snapshot: 0.4.0.** This is an initial public development snapshot, not a finished product or a complete replacement for desktop OrcaSlicer. Validation so far uses automated tests, the iPad Simulator, and an `arm64-v8a` Android tablet emulator. Real iPads, physical Android tablets, Apple Pencil/Android styluses, and the different printer/firmware combinations need further testing.
 
-**Interested in trying it on iPad?** Contact `mail@appcreation.de` or open a [GitHub issue](https://github.com/SvenCarstensen/Orca-Slicer-Mobile/issues). On December 13, 2026, the app was recreated in App Store Connect under the **AppCreation GmbH** account as **Mobile Slicer** with the unified bundle/application ID **`de.appcreation.mobileslicer`** (App Store Connect app **`6846671348`**, SKU `appcreation-mobile-slicer`), replacing the removed `6845617682` (`de.appcreation.orcaslicermobile`) record and its former TestFlight link. A new TestFlight build (`0.4.0 (11)`) and public TestFlight link will follow once uploaded and approved. Keep email addresses and other private information out of public issues. See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
+**Interested in trying it on iPad?** Contact `mail@appcreation.de` or open a [GitHub issue](https://github.com/SvenCarstensen/Mobile-Slicer/issues). On December 13, 2026, the app was recreated in App Store Connect under the **AppCreation GmbH** account as **Mobile Slicer** with the unified bundle/application ID **`de.appcreation.mobileslicer`** (App Store Connect app **`6846671348`**, SKU `appcreation-mobile-slicer`), replacing the removed `6845617682` (`de.appcreation.orcaslicermobile`) record and its former TestFlight link. A new TestFlight build (`0.4.0 (11)`) and public TestFlight link will follow once uploaded and approved. Keep email addresses and other private information out of public issues. See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
 
 Please include your tablet model (iPad or Android tablet), OS version, printer model, and firmware. Feedback on interaction, import/export, slicing, multi-color printing, LAN/Wi-Fi connectivity, AMS, and camera behavior is welcome. Report bugs with reproducible steps and, where useful, a non-confidential model file. Please do not post invitation email addresses or credentials in public issues.
 
@@ -79,8 +79,8 @@ Platform adaptations are generated in `Build/orca-engine-source` and `Build/netw
 Prerequisites: macOS, configured Xcode with iOS Simulator, Flutter with Dart SDK **3.12.2 or newer**, Python 3, Git, Perl, and Ruby/Gem. The first native build needs several GB of storage and takes substantially longer than a Flutter-only build. CMake, Ninja, and native dependencies are pinned in the build scripts.
 
 ```sh
-git clone --recurse-submodules https://github.com/SvenCarstensen/Orca-Slicer-Mobile.git
-cd Orca-Slicer-Mobile
+git clone --recurse-submodules https://github.com/SvenCarstensen/Mobile-Slicer.git
+cd Mobile-Slicer
 python3 -m venv .tools
 .tools/bin/pip install cmake==4.5.1 ninja==1.13.2
 GEM_HOME="$PWD/.tools/gems" GEM_PATH="$PWD/.tools/gems" gem install xcodeproj --no-document

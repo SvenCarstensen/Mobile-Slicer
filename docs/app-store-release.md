@@ -68,9 +68,9 @@ Requires iPadOS 18 or later. The app interface is in English. Source code, docum
 
 ### Links and copyright
 
-- Support URL: https://github.com/SvenCarstensen/Orca-Slicer-Mobile/issues
-- Marketing URL: https://github.com/SvenCarstensen/Orca-Slicer-Mobile
-- Privacy policy URL: https://github.com/SvenCarstensen/Orca-Slicer-Mobile/blob/codex/desktop-parity/docs/privacy.md
+- Support URL: https://github.com/SvenCarstensen/Mobile-Slicer/issues
+- Marketing URL: https://github.com/SvenCarstensen/Mobile-Slicer
+- Privacy policy URL: https://github.com/SvenCarstensen/Mobile-Slicer/blob/main/docs/privacy.md
 - Copyright: 2026 AppCreation GmbH and open-source contributors
 - Suggested primary category: Graphics & Design
 - Suggested secondary category: Utilities
@@ -83,7 +83,7 @@ No account or printer is required to review the core workflow. In Prepare, add a
 
 Optional printer features communicate with user-owned Bambu Lab printers over the local network using Open Bamboo Networking (MQTT over TLS, FTPS and supported camera protocols). They require a compatible printer, its serial number/IP address and LAN access code. Other printer families use G-code export. Optional Bambu account login is for linked-device information and history; the app does not create its own user accounts. Cloud print upload/start and private-key import have been removed.
 
-The source is available at https://github.com/SvenCarstensen/Orca-Slicer-Mobile. Open-source notices are included in the app. Do not claim permission to use third-party trademarks beyond the actual evidence available.
+The source is available at https://github.com/SvenCarstensen/Mobile-Slicer. Open-source notices are included in the app. Do not claim permission to use third-party trademarks beyond the actual evidence available.
 
 ## Screenshots
 
