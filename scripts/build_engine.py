@@ -201,16 +201,16 @@ def main():
                 sf_prefix = sf_base / "prefix"
                 staged_install = None
                 if " " in str(ROOT.resolve()):
-                    sf_build = Path("/tmp") / f"orca-slicer-mobile-{args.sdk}-{name}"
+                    sf_build = Path("/tmp") / f"mobile-slicer-{args.sdk}-{name}"
                     if sf_build.exists():
                         shutil.rmtree(sf_build)
-                    staged_install = Path("/tmp") / f"orca-slicer-mobile-{args.sdk}-{name}-prefix"
+                    staged_install = Path("/tmp") / f"mobile-slicer-{args.sdk}-{name}-prefix"
                     if staged_install.exists():
                         shutil.rmtree(staged_install)
                     staged_install.mkdir(parents=True, exist_ok=True)
                     configure_prefix = staged_install
                     if name == "MPFR":
-                        staged_gmp = Path("/tmp") / f"orca-slicer-mobile-{args.sdk}-gmp-stage"
+                        staged_gmp = Path("/tmp") / f"mobile-slicer-{args.sdk}-gmp-stage"
                         if staged_gmp.exists():
                             shutil.rmtree(staged_gmp)
                         (staged_gmp / "include").mkdir(parents=True, exist_ok=True)

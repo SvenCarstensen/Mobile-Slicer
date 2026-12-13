@@ -2123,9 +2123,7 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<String?> exportUserPresets() async {
-    final filename = defaultTargetPlatform == TargetPlatform.android
-        ? 'Orca-Slicer-Mobile-Presets.json'
-        : 'Bambu-Studio-iPad-Presets.json';
+    const filename = 'Mobile-Slicer-Presets.json';
     final file = File('${(await getTemporaryDirectory()).path}/$filename');
     await file.writeAsString(UserPresets.encode(userPresets));
     return file.path;

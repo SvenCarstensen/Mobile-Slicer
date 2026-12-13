@@ -440,7 +440,7 @@ Future<ConnectionTestResult> testPrinterConnection(
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     final req = await client.getUrl(uri).timeout(const Duration(seconds: 5));
-    req.headers.set(HttpHeaders.userAgentHeader, 'OrcaSlicerMobile/0.4');
+    req.headers.set(HttpHeaders.userAgentHeader, 'MobileSlicer/0.4');
     if (config.hostType.supportsApiKey &&
         (!config.hostType.supportsAuthorizationType ||
             config.authType == PrintHostAuthType.apiKey) &&

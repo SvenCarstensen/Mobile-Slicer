@@ -90,7 +90,7 @@ final class CloudLoginController: UIViewController, WKScriptMessageHandler, WKNa
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self; web.uiDelegate = self
         // The official page uses BBL-Slicer to activate its desktop ticket bridge.
-        web.customUserAgent = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 BBL-Slicer/v02.09.02.62 OrcaSlicerMobile/0.4"
+        web.customUserAgent = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 BBL-Slicer/v02.09.02.62 MobileSlicer/0.4"
         view = UIView(); view.backgroundColor = .systemBackground
         web.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(web)
         NSLayoutConstraint.activate([

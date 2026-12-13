@@ -33,7 +33,7 @@ struct BSJob {
     Print print;
     std::string result, error;
 };
-const char* bs_engine_version() { return "OrcaSlicer 2.5.3 (40c05129) · Orca Slicer Mobile 0.4"; }
+const char* bs_engine_version() { return "OrcaSlicer 2.5.3 (40c05129) · Mobile Slicer 0.4"; }
 BSJob* bs_job_create() { try { return new BSJob; } catch (...) { return nullptr; } }
 float bs_job_progress(const BSJob* j) { return j ? j->progress.load() : 0; }
 void bs_job_cancel(BSJob* j) { if (j) { j->cancelled = true; j->print.cancel(); } }

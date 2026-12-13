@@ -1,4 +1,4 @@
-package de.appcreation.orcaslicermobile
+package de.appcreation.mobileslicer
 
 import java.util.Locale
 import java.util.UUID

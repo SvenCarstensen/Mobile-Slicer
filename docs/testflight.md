@@ -2,6 +2,12 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Rename to Mobile Slicer and New Original Icon — December 13, 2026
+
+- **App Store Connect (`6845617682`)**: Renamed App Information **Name** to **Mobile Slicer** and updated the TestFlight Beta App Description accordingly (retaining iOS bundle ID `de.appcreation.orcaslicermobile` and active public TestFlight link `https://testflight.apple.com/join/P5bs5kg9`).
+- **Original App Icon**: Replaced the previous desktop-inspired icon with an original geometric 3D-printing emblem (`docs/branding/mobile-slicer-icon-v1.png` + `.json`), packaged via `swift scripts/make_icon.swift` for all 15 opaque iOS AppIcon sizes, Android legacy + Adaptive Icon layers, and the Flutter in-app brand badge.
+- **Android application ID**: Set to `de.appcreation.mobileslicer` prior to Google Play release.
+
 ## Build 0.4.0 (10), ANSSI France declaration #36076166, and Public TestFlight Link — December 12–13, 2026
 
 - **Public TestFlight Link (active now):** `https://testflight.apple.com/join/P5bs5kg9`
@@ -17,7 +23,7 @@ This is an independent, unofficial project, not affiliated with or endorsed by O
 
 ## Icon update — build 0.4.0 (9)
 
-Build 9 integrates the approved desktop-inspired Orca icon. The artwork and original-logo attribution are retained in `docs/branding/orca-slicer-mobile-icon-v2.png` and its JSON metadata. Regenerate the icon catalog from the repository root with `swift scripts/make_icon.swift`.
+Build 9 integrated the earlier desktop-inspired icon (replaced on December 13, 2026 by the original **Mobile Slicer** icon in `docs/branding/mobile-slicer-icon-v1.png`). Regenerate all iOS, Android, and Flutter brand icons from the repository root with `swift scripts/make_icon.swift`.
 
 All 15 distinct icon PNGs were verified against the asset catalog for their exact dimensions and RGB format without alpha. The 1024px marketing image and the icon extracted from the archived iPad app were visually checked. The device release build and archive succeeded. Runtime source is unchanged from build 8, whose 73 Flutter tests passed. No new physical-device validation is claimed. Build 9 was signed with the company distribution certificate, passed strict signature verification, and uploaded successfully at 17:05 CET on December 10, 2026 (`EXPORT SUCCEEDED`). Apple completed processing and accepted the external Beta App Review submission on December 10, 2026. The verified group status is **Waiting for Review**. Build 9 is assigned to **Internal validation** and **Closed beta (outside France)**; both have zero testers. Automatic tester notification is off, and no public link is enabled. Approval has not yet been granted. Build 8 was withdrawn from review and detached from both groups for this update; it has zero individual testers. The build 8 state below describes its earlier submission.
 
@@ -112,7 +118,7 @@ Build **0.4.0 (7)** removes Bambu Cloud upload/start and signing-key import. Acc
 
 ## Beta description
 
-Orca Slicer Mobile is a free, independent, unofficial iPad slicer project. It is not made by, affiliated with, or endorsed by OrcaSlicer or Bambu Lab.
+Mobile Slicer is a free, independent, unofficial iPad slicer project. It is not made by, affiliated with, or endorsed by OrcaSlicer or Bambu Lab.
 
 This first beta brings model preparation, local slicing, and 3D toolpath preview to the iPad without a desktop companion. It includes touch and Apple Pencil controls, move/rotate/scale handles, painting, modifier volumes, cut tools and connectors, multiple plates, and a two-handle layer preview. Optional LAN printer controls, camera streams, AMS tools, and Bambu account features are under active development.
 

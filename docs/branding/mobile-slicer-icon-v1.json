@@ -1,0 +1,24 @@
+{
+  "asset": "mobile-slicer-icon-v1.png",
+  "product": "Mobile Slicer",
+  "created": "2026-12-13",
+  "generator": "Nano Banana (Built-in ImageGen)",
+  "purpose": "Independent original app icon for Mobile Slicer (iPadOS and Android tablets)",
+  "dimensions": {
+    "width": 1024,
+    "height": 1024
+  },
+  "opaque": true,
+  "originality": "100% original geometric 3D-printing emblem (layered isometric model with active teal extrusion path and metallic nozzle on dark slate). Unrelated to and distinct from upstream OrcaSlicer and Bambu Studio logos.",
+  "status": "Active production icon packaged for iOS AppIcon catalog, Android launcher & adaptive icons, and in-app brand badge.",
+  "packaging": {
+    "command": "swift scripts/make_icon.swift",
+    "iosCatalog": "app/ios/Runner/Assets.xcassets/AppIcon.appiconset",
+    "iosUniqueImages": 15,
+    "androidMipmaps": "app/android/app/src/main/res/mipmap-*/ic_launcher.png",
+    "androidAdaptive": "app/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+    "flutterBrandAsset": "app/assets/icons/brand/mobile_slicer_icon.png",
+    "format": "Opaque sRGB PNG",
+    "marketingIconPixels": 1024
+  }
+}

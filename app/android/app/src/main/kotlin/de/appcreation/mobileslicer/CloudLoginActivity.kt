@@ -1,4 +1,4 @@
-package de.appcreation.orcaslicermobile
+package de.appcreation.mobileslicer
 
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -51,7 +51,7 @@ class CloudLoginActivity : Activity() {
             settings.javaScriptCanOpenWindowsAutomatically = true
             // The official page uses BBL-Slicer to activate its desktop ticket bridge.
             settings.userAgentString =
-                "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 BBL-Slicer/v02.09.02.62 OrcaSlicerMobile/0.4"
+                "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 BBL-Slicer/v02.09.02.62 MobileSlicer/0.4"
             addJavascriptInterface(WxJsBridge(), "_orcaWx")
             webViewClient = LoginWebViewClient()
             webChromeClient = object : WebChromeClient() {

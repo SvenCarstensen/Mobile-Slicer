@@ -43,5 +43,5 @@ for file in NOTICES: add(ROOT / 'Vendor/OrcaSlicer/deps_src' / file, notice=True
 # Expat is provided by the iOS SDK; retain the upstream notice distributed by the dependency recipe.
 add(ROOT / 'Vendor/BambuStudio/deps/EXPAT/expat/COPYING')
 output = ROOT / 'app/assets/licenses/Native-Dependencies.txt'
-output.write_text('Native dependency licenses for Orca Slicer Mobile\n\n' + ('\n\n' + '=' * 72 + '\n\n').join(sections) + '\n')
+output.write_text('Native dependency licenses for Mobile Slicer\n\n' + ('\n\n' + '=' * 72 + '\n\n').join(sections) + '\n')
 print(f'Bundled {len(sections)} native dependency license texts and notices.')

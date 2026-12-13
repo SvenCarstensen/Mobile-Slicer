@@ -1,4 +1,4 @@
-package de.appcreation.orcaslicermobile
+package de.appcreation.mobileslicer
 
 import android.content.Context
 import android.graphics.Bitmap

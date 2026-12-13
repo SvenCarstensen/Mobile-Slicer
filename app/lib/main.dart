@@ -35,7 +35,7 @@ class PlateStudioApp extends StatelessWidget {
   const PlateStudioApp({super.key, this.controller, this.showFirstRunWizard});
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Orca Slicer Mobile',
+    title: 'Mobile Slicer',
     locale: const Locale('en'),
     debugShowCheckedModeBanner: false,
     theme: ThemeData(

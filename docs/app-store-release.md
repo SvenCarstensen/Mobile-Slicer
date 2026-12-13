@@ -11,9 +11,10 @@ Prepared on December 10, 2026. This document distinguishes prepared assets from 
 | Developer organization | AppCreation GmbH |
 | Apple Developer team | `XD4PFLFCHB` |
 | App Store Connect app ID | `6845617682` |
-| Product name | Orca Slicer Mobile |
-| New bundle ID | `de.appcreation.orcaslicermobile` |
-| New SKU | `appcreation-orca-slicer-mobile` |
+| Product name | Mobile Slicer (renamed in App Store Connect on December 13, 2026; formerly Orca Slicer Mobile) |
+| iOS bundle ID | `de.appcreation.orcaslicermobile` |
+| Android application ID | `de.appcreation.mobileslicer` |
+| SKU | `appcreation-orca-slicer-mobile` |
 | Latest version/build | 0.4.0 (9), submitted for Beta App Review — Waiting for Review |
 | Platform | iPad, arm64, iPadOS 18.0 or later |
 | Primary language | English (U.S.) |
@@ -23,7 +24,7 @@ Prepared on December 10, 2026. This document distinguishes prepared assets from 
 
 The new bundle ID is registered in the company account. The user explicitly approved this new identifier. The previous individual-account app used `de.appcreation.orcamobile` and app record `6843335778`. Both old builds were detached from all test groups and individual testers. Build 7 was observed as approved for TestFlight on December 10, 2026; this approval does not apply to a new company-account upload. The maintainer subsequently reported deleting the old app record.
 
-The exact name **Orca Slicer Mobile** was accepted and the company app record was created on December 10, 2026. The current task is a **closed TestFlight beta**, not a public App Store submission. See [TestFlight preparation](testflight.md) for its status.
+The company app record (`6845617682`) was created on December 10, 2026 under the earlier name and renamed to **Mobile Slicer** in App Store Connect on December 13, 2026. The current task is a **closed TestFlight beta**, not a public App Store submission. See [TestFlight preparation](testflight.md) for its status.
 
 Public-store drafts saved: version 0.4.0, English description/promotional text/keywords/links, subtitle, Graphics & Design / Utilities categories, age rating 4+, and manual release. Draft availability covers 173 countries/regions, excluding France and mainland China; automatic availability in new territories is disabled. This store territory setting does not enforce TestFlight eligibility. Screenshots, free pricing, final privacy disclosures and public review contact details still need completion before a later public submission.
 
@@ -41,7 +42,7 @@ Prepare models, slice locally and inspect 3D toolpaths on your iPad. A free, ind
 
 ### Description
 
-Orca Slicer Mobile is a free, independent iPad app for preparing 3D prints. It is not an official OrcaSlicer or Bambu Lab product and is not affiliated with or endorsed by either.
+Mobile Slicer is a free, independent iPad app for preparing 3D prints. It is not an official OrcaSlicer or Bambu Lab product and is not affiliated with or endorsed by either.
 
 Prepare models, slice locally and inspect toolpaths without a desktop companion or a slicing server. The interface is designed for touch and Apple Pencil on 11-inch and 13-inch Apple Silicon iPads.
 

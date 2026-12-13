@@ -1,4 +1,4 @@
-package de.appcreation.orcaslicermobile
+package de.appcreation.mobileslicer
 
 import kotlin.math.PI
 import kotlin.math.abs

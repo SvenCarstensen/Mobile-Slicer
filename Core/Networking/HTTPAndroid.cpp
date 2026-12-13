@@ -198,7 +198,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
         return JNI_ERR;
     }
-    jclass local = env->FindClass("de/appcreation/orcaslicermobile/NativeBridge");
+    jclass local = env->FindClass("de/appcreation/mobileslicer/NativeBridge");
     if (local) {
         g_bridge_class = static_cast<jclass>(env->NewGlobalRef(local));
         g_http_perform = env->GetStaticMethodID(
@@ -214,7 +214,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_de_appcreation_orcaslicermobile_NativeBridge_nativeInitHttpBridge(JNIEnv* env, jclass cls) {
+Java_de_appcreation_mobileslicer_NativeBridge_nativeInitHttpBridge(JNIEnv* env, jclass cls) {
     std::lock_guard<std::mutex> lock(g_jni_mutex);
     if (!g_jvm) env->GetJavaVM(&g_jvm);
     if (g_bridge_class) {

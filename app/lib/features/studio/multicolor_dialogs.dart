@@ -846,7 +846,7 @@ Future<void> showMixedNozzlesDialog(
                         ),
                         SizedBox(height: 6),
                         Text(
-                          'Mixed nozzle sizes within a single project are still in an experimental stage in OrcaSlicer 2.5.3 and Orca Slicer Mobile:\n'
+                          'Mixed nozzle sizes within a single project are still in an experimental stage in OrcaSlicer 2.5.3 and Mobile Slicer:\n'
                           '• All extruders on a plate share ONE layer height (clamped to the smallest active nozzle).\n'
                           '• Prime Tower generation with mixed nozzle sizes is experimental and may behave unexpectedly.\n'
                           '• Fixed-mm line widths must be converted to percentages (%) so each nozzle scales its extrusion width.\n'

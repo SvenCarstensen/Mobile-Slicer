@@ -1051,7 +1051,7 @@ class PrintHostClient {
     PrinterConnectionConfig config,
     HttpClientRequest req,
   ) {
-    req.headers.set(HttpHeaders.userAgentHeader, 'OrcaSlicerMobile/0.4');
+    req.headers.set(HttpHeaders.userAgentHeader, 'MobileSlicer/0.4');
     req.headers.set(HttpHeaders.acceptHeader, 'application/json, */*;q=0.5');
     final useApiKey =
         config.hostType.supportsApiKey &&
@@ -1184,7 +1184,7 @@ class PrintHostClient {
     final client = _createClient(config);
     try {
       final boundary =
-          '----OrcaSlicerMobile${DateTime.now().microsecondsSinceEpoch}';
+          '----MobileSlicer${DateTime.now().microsecondsSinceEpoch}';
       final builder = BytesBuilder(copy: false);
       for (final entry in fields.entries) {
         builder.add(

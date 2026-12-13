@@ -2,7 +2,7 @@ import Flutter
 import MetalKit
 import XCTest
 import Security
-@testable import Orca_Slicer_Mobile
+@testable import Mobile_Slicer
 
 /// Native viewport tests exercise real Metal buffers and platform-channel
 /// messages. Gesture phases are supplied directly, without synthetic OS input.

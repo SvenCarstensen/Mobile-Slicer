@@ -52,7 +52,7 @@ void connect(const json& r) {
     session.reset();
     {std::lock_guard<std::mutex> l(stateMutex);state["connection"]="connecting";state["telemetry"]=json::object();state["error"]=nullptr;state["serial"]=next->serial;}
     auto* handle=next.get();
-    next->client=std::make_unique<obn::mqtt::Client>("BambuStudioForIPad-"+obn::next_mqtt_seq_id());
+    next->client=std::make_unique<obn::mqtt::Client>("MobileSlicer-"+obn::next_mqtt_seq_id());
     next->client->set_on_connect([handle](int rc) {
         setState("connection",rc==0 ? "connected" : "error");
         if(rc) {setState("error",obn::mqtt::Client::connack_str(rc));return;}

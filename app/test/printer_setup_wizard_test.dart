@@ -122,7 +122,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // Step 1: Welcome header & model selection.
-        expect(find.text('Welcome to Orca Slicer Mobile'), findsOneWidget);
+        expect(find.text('Welcome to Mobile Slicer'), findsOneWidget);
         expect(find.text('1. Select printer models'), findsOneWidget);
 
         // Select Bambu Lab P1S.
@@ -160,7 +160,7 @@ void main() {
         await tester.tap(find.byKey(const Key('wizard-finish')));
         await tester.pumpAndSettle();
 
-        expect(find.text('Welcome to Orca Slicer Mobile'), findsNothing);
+        expect(find.text('Welcome to Mobile Slicer'), findsNothing);
         expect(c.needsPrinterSetup, isFalse);
         expect(c.configuredPrinterIds, contains(PrinterProfile.p1s.id));
         expect(c.configuredPrinterIds, contains(p1s06.id));
@@ -210,7 +210,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Welcome to Orca Slicer Mobile'), findsNothing);
+        expect(find.text('Welcome to Mobile Slicer'), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

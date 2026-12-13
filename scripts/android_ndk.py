@@ -12,7 +12,7 @@ def space_free_root(root: Path) -> Path:
     if " " not in str(resolved):
         return resolved
     digest = hashlib.sha256(str(resolved).encode()).hexdigest()[:12]
-    link = Path("/tmp") / f"orca-slicer-mobile-{digest}"
+    link = Path("/tmp") / f"mobile-slicer-{digest}"
     if link.is_symlink():
         if link.resolve() != resolved:
             link.unlink()

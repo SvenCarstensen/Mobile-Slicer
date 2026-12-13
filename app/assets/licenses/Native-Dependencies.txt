@@ -1,4 +1,4 @@
-Native dependency licenses for Orca Slicer Mobile
+Native dependency licenses for Mobile Slicer
 
 Build/dependency-sources/Boost/LICENSE_1_0.txt
 Boost Software License - Version 1.0 - August 17th, 2003

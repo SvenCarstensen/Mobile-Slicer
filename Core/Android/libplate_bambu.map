@@ -2,7 +2,7 @@
   global:
     bs_*;
     JNI_OnLoad;
-    Java_de_appcreation_orcaslicermobile_NativeBridge_*;
+    Java_de_appcreation_mobileslicer_NativeBridge_*;
   local:
     *;
 };

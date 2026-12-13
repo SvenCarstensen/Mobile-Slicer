@@ -1,4 +1,4 @@
-package de.appcreation.orcaslicermobile
+package de.appcreation.mobileslicer
 
 import android.annotation.SuppressLint
 import android.content.Context
@@ -55,7 +55,7 @@ class DeviceWebPlatformView(
             builtInZoomControls = true
             displayZoomControls = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            userAgentString = "$userAgentString OrcaSlicerMobile/0.4"
+            userAgentString = "$userAgentString MobileSlicer/0.4"
         }
 
         webView.webChromeClient = object : WebChromeClient() {

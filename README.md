@@ -1,6 +1,6 @@
 > **Independent, unofficial community project. This is not an official OrcaSlicer or Bambu Lab project and is not affiliated with or endorsed by either project or company.**
 
-# Orca Slicer Mobile
+# Mobile Slicer
 
 A standalone slicer for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**, with a Flutter interface and the original OrcaSlicer C++ slicing engine. Model processing and slicing run locally on the tablet; no running desktop application or slicing server is required.
 
@@ -10,13 +10,13 @@ The app will be **free**. Both the iPad and Android tablet platform integrations
 
 **Development snapshot: 0.4.0.** This is an initial public development snapshot, not a finished product or a complete replacement for desktop OrcaSlicer. Validation so far uses automated tests, the iPad Simulator, and an `arm64-v8a` Android tablet emulator. Real iPads, physical Android tablets, Apple Pencil/Android styluses, and the different printer/firmware combinations need further testing.
 
-**Interested in trying it on iPad?** Join the public TestFlight beta directly: **https://testflight.apple.com/join/P5bs5kg9** (or contact `mail@appcreation.de` / open a [GitHub issue](https://github.com/SvenCarstensen/Orca-Slicer-Mobile/issues)). The app is published under the **AppCreation GmbH** account (`de.appcreation.orcaslicermobile`, App Store Connect app `6845617682`). Build **0.4.0 (9)** is approved and active on the TestFlight link. The updated feature build **0.4.0 (10)** has been uploaded and processed, and the official French ANSSI encryption declaration (**Dossier #36076166**, accepted December 12, 2026) has been submitted to Apple (*App Encryption Documentation*, currently **In Review**) before assigning build 10 to external TestFlight. Keep email addresses and other private information out of public issues. See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
+**Interested in trying it on iPad?** Join the public TestFlight beta directly: **https://testflight.apple.com/join/P5bs5kg9** (or contact `mail@appcreation.de` / open a [GitHub issue](https://github.com/SvenCarstensen/Orca-Slicer-Mobile/issues)). The app is published as **Mobile Slicer** under the **AppCreation GmbH** account (iOS bundle ID `de.appcreation.orcaslicermobile`, App Store Connect app `6845617682`; Android application ID `de.appcreation.mobileslicer`). Build **0.4.0 (9)** is approved and active on the TestFlight link. The updated feature build **0.4.0 (10)** has been uploaded and processed, and the official French ANSSI encryption declaration (**Dossier #36076166**, accepted December 12, 2026) has been submitted to Apple (*App Encryption Documentation*, currently **In Review**) before assigning build 10 to external TestFlight. Keep email addresses and other private information out of public issues. See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
 
 Please include your tablet model (iPad or Android tablet), OS version, printer model, and firmware. Feedback on interaction, import/export, slicing, multi-color printing, LAN/Wi-Fi connectivity, AMS, and camera behavior is welcome. Report bugs with reproducible steps and, where useful, a non-confidential model file. Please do not post invitation email addresses or credentials in public issues.
 
 ## Screenshots
 
-Three captures of Orca Slicer Mobile 0.4.0 running on an Android tablet (`arm64-v8a`), showing desktop-style OrcaSlicer UI, multi-part/multi-color `.3mf` import (`T0`–`T3` on Snapmaker U1), native 4-color slicing with automatic Prime Tower placement, and direct network print confirmation.
+Three captures of Mobile Slicer 0.4.0 running on an Android tablet (`arm64-v8a`), showing desktop-style UI, multi-part/multi-color `.3mf` import (`T0`–`T3` on Snapmaker U1), native 4-color slicing with automatic Prime Tower placement, and direct network print confirmation.
 
 ### Multi-color 3MF Prepare workspace
 
@@ -107,7 +107,7 @@ flutter build ios --release --no-codesign
 open ios/Runner.xcworkspace
 ```
 
-The current release bundle ID is `de.appcreation.orcaslicermobile`; the earlier individual-account build used `de.appcreation.orcamobile`. For a fork, choose your own signing team and bundle ID in Xcode and adjust `scripts/configure_xcode.rb`. The [TestFlight release guide](docs/testflight.md) documents the previous app-scoped manual signing workflow; [App Store preparation](docs/app-store-release.md) records the company-account migration. An unsigned build cannot be installed directly on a physical iPad. TestFlight also requires Apple signing, App Store Connect configuration, and an approved test build; publishing this repository does not complete those steps.
+The current iOS release bundle ID is `de.appcreation.orcaslicermobile` (retained for App Store Connect app `6845617682` / TestFlight continuity); the Android application ID is `de.appcreation.mobileslicer`. For a fork, choose your own signing team and bundle ID in Xcode and adjust `scripts/configure_xcode.rb`. The [TestFlight release guide](docs/testflight.md) documents the previous app-scoped manual signing workflow; [App Store preparation](docs/app-store-release.md) records the company-account migration. An unsigned build cannot be installed directly on a physical iPad. TestFlight also requires Apple signing, App Store Connect configuration, and an approved test build; publishing this repository does not complete those steps.
 
 After changes to `Core/`, rebuild and package the native libraries. Run Flutter/Xcode builds that generate the same SwiftPM files sequentially.
 
@@ -157,6 +157,6 @@ Automated network checks use local test servers or simulated telemetry. They do 
 
 These additions use **AGPL-3.0**, like [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer), [Bambu Studio](https://github.com/bambulab/BambuStudio) and [Open Bamboo Networking](https://github.com/ClusterM/open-bamboo-networking); see [LICENSE](LICENSE). Dependencies retain their respective licenses. License texts are in `app/assets/licenses`, upstream sources, and the app license dialog. `app/assets/profiles/sources.json` records preset provenance.
 
-OrcaSlicer, Bambu Lab, Bambu Studio, and printer brands belong to their respective rights holders. Orca Slicer Mobile is an independent project. The upstream slicer, profiles, and toolbar icons retain their original attribution.
+OrcaSlicer, Bambu Lab, Bambu Studio, and printer brands belong to their respective rights holders. Mobile Slicer is an independent project with its own original app icon (`docs/branding/mobile-slicer-icon-v1.png`). The upstream slicer engine, profiles, and toolbar icons retain their original attribution.
 
 The profile importer records 378 repairs/fallbacks for missing or inconsistent upstream defaults and layer-change code in `app/assets/profiles/sources.json`. A replacement process must explicitly list the exact printer/nozzle; missing filament references fall back to the shared Generic PLA preset. Plate selection follows the machine default and a supported temperature entry in its default material. Per-layer extrusion resets are reconciled with relative/absolute E addressing. The imported machine start/end sequences otherwise remain upstream code. Review material and machine settings before printing.

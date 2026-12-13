@@ -269,12 +269,19 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
       children: [
         Row(
           children: [
-            const Icon(Icons.layers_outlined, color: _wizardAccent, size: 24),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.asset(
+                'assets/icons/brand/mobile_slicer_icon.png',
+                width: 26,
+                height: 26,
+              ),
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
                 widget.firstRun
-                    ? 'Welcome to Orca Slicer Mobile'
+                    ? 'Welcome to Mobile Slicer'
                     : 'Configure Printers & Nozzles',
                 style: const TextStyle(
                   fontSize: 19,

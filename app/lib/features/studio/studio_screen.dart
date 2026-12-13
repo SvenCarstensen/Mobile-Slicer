@@ -340,7 +340,7 @@ class _StudioScreenState extends State<StudioScreen>
             const PopupMenuDivider(),
             const PopupMenuItem(
               value: 'about',
-              child: Text('About Orca Slicer Mobile'),
+              child: Text('About Mobile Slicer'),
             ),
           ],
         ),
@@ -368,11 +368,18 @@ class _StudioScreenState extends State<StudioScreen>
           margin: const EdgeInsets.symmetric(horizontal: 6),
           color: const Color(0xff3e3e45),
         ),
-        const Icon(Icons.layers_outlined, size: 17, color: orcaAccent),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: Image.asset(
+            'assets/icons/brand/mobile_slicer_icon.png',
+            width: 18,
+            height: 18,
+          ),
+        ),
         const SizedBox(width: 6),
         const Flexible(
           child: Text(
-            'Orca Slicer Mobile',
+            'Mobile Slicer',
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
@@ -2287,7 +2294,7 @@ class _StudioScreenState extends State<StudioScreen>
     }
     final size = TextEditingController(text: '20'),
         height = TextEditingController(text: action == 'text' ? '2' : '20'),
-        text = TextEditingController(text: 'Orca Slicer Mobile');
+        text = TextEditingController(text: 'Mobile Slicer');
     final cut = TextEditingController(
       text: object == null
           ? '10'
@@ -2798,8 +2805,16 @@ class _StudioScreenState extends State<StudioScreen>
   );
   void _about() => showAboutDialog(
     context: context,
-    applicationName: 'Orca Slicer Mobile',
+    applicationName: 'Mobile Slicer',
     applicationVersion: '0.4 · OrcaSlicer 2.5.3',
+    applicationIcon: ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Image.asset(
+        'assets/icons/brand/mobile_slicer_icon.png',
+        width: 48,
+        height: 48,
+      ),
+    ),
     applicationLegalese:
         'OrcaSlicer / Bambu Studio / PrusaSlicer / Slic3r · AGPL-3.0\nIndependent mobile project. Not an official OrcaSlicer or Bambu Lab product.',
   );

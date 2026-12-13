@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "de.appcreation.orcaslicermobile"
+    namespace = "de.appcreation.mobileslicer"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
 
@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "de.appcreation.orcaslicermobile"
+        applicationId = "de.appcreation.mobileslicer"
         minSdk = 26
         targetSdk = 36
         versionCode = flutter.versionCode

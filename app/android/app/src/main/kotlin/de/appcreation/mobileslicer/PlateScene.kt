@@ -1,4 +1,4 @@
-package de.appcreation.orcaslicermobile
+package de.appcreation.mobileslicer
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder

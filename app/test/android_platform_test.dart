@@ -77,7 +77,7 @@ void main() {
       final controller = StudioController();
       await tester.runAsync(controller.initialize);
       await tester.pumpWidget(PlateStudioApp(controller: controller));
-      expect(find.text('Orca Slicer Mobile'), findsOneWidget);
+      expect(find.text('Mobile Slicer'), findsOneWidget);
       expect(find.byType(AndroidView), findsOneWidget);
 
       await tester.tap(find.byTooltip('Example cube'));

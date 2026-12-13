@@ -68,7 +68,7 @@ void main() {
       );
       await tester.pumpWidget(PlateStudioApp(controller: c));
       await tester.pumpAndSettle();
-      expect(find.text('Orca Slicer Mobile'), findsOneWidget);
+      expect(find.text('Mobile Slicer'), findsOneWidget);
       expect(find.text('Part A'), findsOneWidget);
       await binding.takeScreenshot('studio-prepare');
       await capture('prepare');
