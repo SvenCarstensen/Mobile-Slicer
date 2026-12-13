@@ -10,12 +10,12 @@ Prepared on December 10, 2026. This document distinguishes prepared assets from 
 | --- | --- |
 | Developer organization | AppCreation GmbH |
 | Apple Developer team | `XD4PFLFCHB` |
-| App Store Connect app ID | `6845617682` |
-| Product name | Mobile Slicer (renamed in App Store Connect on December 13, 2026; formerly Orca Slicer Mobile) |
-| iOS bundle ID | `de.appcreation.orcaslicermobile` |
+| App Store Connect app ID | `6846671348` (recreated December 13, 2026; replaces removed `6845617682`) |
+| Product name | Mobile Slicer |
+| iOS bundle ID | `de.appcreation.mobileslicer` |
 | Android application ID | `de.appcreation.mobileslicer` |
-| SKU | `appcreation-orca-slicer-mobile` |
-| Latest version/build | 0.4.0 (9), submitted for Beta App Review — Waiting for Review |
+| SKU | `appcreation-mobile-slicer` |
+| Latest version/build | `0.4.0 (11)` prepared locally; awaiting first upload to `6846671348` |
 | Platform | iPad, arm64, iPadOS 18.0 or later |
 | Primary language | English (U.S.) |
 | Intended price | Free; public-store pricing is not configured yet |
@@ -24,7 +24,7 @@ Prepared on December 10, 2026. This document distinguishes prepared assets from 
 
 The new bundle ID is registered in the company account. The user explicitly approved this new identifier. The previous individual-account app used `de.appcreation.orcamobile` and app record `6843335778`. Both old builds were detached from all test groups and individual testers. Build 7 was observed as approved for TestFlight on December 10, 2026; this approval does not apply to a new company-account upload. The maintainer subsequently reported deleting the old app record.
 
-The company app record (`6845617682`) was created on December 10, 2026 under the earlier name and renamed to **Mobile Slicer** in App Store Connect on December 13, 2026. The current task is a **closed TestFlight beta**, not a public App Store submission. See [TestFlight preparation](testflight.md) for its status.
+On December 13, 2026, the earlier company app record (`6845617682`, `de.appcreation.orcaslicermobile`) was removed from App Store Connect and replaced with a clean **Mobile Slicer** app record (**`6846671348`**, Bundle ID **`de.appcreation.mobileslicer`**, SKU **`appcreation-mobile-slicer`**) under **AppCreation GmbH** (`XD4PFLFCHB`). App Information (name, subtitle, categories), Privacy Policy URL, and TestFlight Test Information were configured on `6846671348`. See [TestFlight preparation](testflight.md) for current build status.
 
 Public-store drafts saved: version 0.4.0, English description/promotional text/keywords/links, subtitle, Graphics & Design / Utilities categories, age rating 4+, and manual release. Draft availability covers 173 countries/regions, excluding France and mainland China; automatic availability in new territories is disabled. This store territory setting does not enforce TestFlight eligibility. Screenshots, free pricing, final privacy disclosures and public review contact details still need completion before a later public submission.
 

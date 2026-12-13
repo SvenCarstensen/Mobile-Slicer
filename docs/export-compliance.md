@@ -1,6 +1,6 @@
 # Encryption documentation for TestFlight
 
-December 13, 2026 rename update: The app has been renamed to **Mobile Slicer** across code, assets (with a new original icon in `docs/branding/mobile-slicer-icon-v1.png`), Android (`de.appcreation.mobileslicer`), and App Store Connect (`6845617682`, retaining iOS bundle ID `de.appcreation.orcaslicermobile`). Note that ANSSI **Dossier n° 36076166** (accepted December 12, 2026) was filed under the earlier product name *Orca Slicer Mobile* (`de.appcreation.orcaslicermobile`); cryptographic implementation is unchanged.
+December 13, 2026 rename & recreation update: The app has been renamed to **Mobile Slicer** with a new original icon (`docs/branding/mobile-slicer-icon-v1.png`), unified identifier **`de.appcreation.mobileslicer`** on both iOS and Android, and a fresh App Store Connect record (**`6846671348`**, SKU `appcreation-mobile-slicer`) replacing the removed `6845617682` (`de.appcreation.orcaslicermobile`) record. Note that the accepted ANSSI declaration (**Dossier n° 36076166**, December 12, 2026) named the previous product *Orca Slicer Mobile* (`de.appcreation.orcaslicermobile`); before enabling France on `6846671348`, submit an updated ANSSI declaration reflecting **Mobile Slicer** (`de.appcreation.mobileslicer`) or exclude France initially while the updated declaration is processed.
 
 December 12–13, 2026 update: **Official ANSSI French encryption declaration completed and accepted.** On December 12, 2026, AppCreation GmbH submitted the online declaration on `demarche.numerique.gouv.fr` (procedure `#127585`) for the then-named *Orca Slicer Mobile* (`de.appcreation.orcaslicermobile`, version `0.4.0 (build 10)`, App Store Connect app `6845617682`) with Sven Carstensen's signed official Section 3 attestation, updated product/technical/user brochures, company profile, and German commercial register extract dated December 4, 2026. ANSSI (**Bureau Contrôles Réglementaires**) accepted the filing immediately under **Dossier n° 36076166** and issued the official *Attestation de déclaration* (`attestation-dossier-36076166.pdf`, retained locally under ignored `Artifacts/anssi-2026-12-12/official-receipt/`). On December 13, 2026, `attestation-dossier-36076166.pdf` was uploaded to App Store Connect under **App Information → App Encryption Documentation** (`Standard encryption algorithms`, **France: Yes**), with verified Apple status **In Review**. Once Apple approves this document, build **0.4.0 (10)** can clear Export Compliance with France included.
 
@@ -22,7 +22,7 @@ When France was previously included, App Store Connect required a **French encry
 
 ## Product and supplier facts for a filing
 
-The current project name is **Mobile Slicer** (renamed December 13, 2026; previously *Orca Slicer Mobile* from December 5, 2026). Company iOS builds use `de.appcreation.orcaslicermobile` (App Store Connect app `6845617682`); Android uses `de.appcreation.mobileslicer`; the earlier individual-account build 0.4.0 (7) used `de.appcreation.orcamobile`. The replacement binary removes the former cloud-print implementation; its build-specific export-compliance answers were saved and accepted on December 5, 2026. The former build 0.3.0 (5) and the historical, unsubmitted ANSSI draft identify **Bambu Studio for iPad**. Any future filing update must use the exact name/version of the binary being declared and updated attachments.
+The current project name is **Mobile Slicer** (renamed and recreated December 13, 2026; previously *Orca Slicer Mobile* from December 5, 2026). Both iOS (`6846671348`) and Android use **`de.appcreation.mobileslicer`**; the removed company record (`6845617682`) used `de.appcreation.orcaslicermobile` and the earlier individual-account build 0.4.0 (7) used `de.appcreation.orcamobile`. The replacement binary removes the former cloud-print implementation. Any new ANSSI filing for `6846671348` must use the exact name **Mobile Slicer**, identifier **`de.appcreation.mobileslicer`**, and current version.
 
 | Field | Current information |
 | --- | --- |
@@ -30,8 +30,8 @@ The current project name is **Mobile Slicer** (renamed December 13, 2026; previo
 | Contact | mail@appcreation.de |
 | Website | https://www.appcreation.de |
 | Product | Mobile Slicer, independent and unofficial; not an OrcaSlicer or Bambu Lab product or endorsement |
-| Version | Uploaded 0.4.0, company TestFlight build 10 |
-| App identifier (iOS / Android) | `de.appcreation.orcaslicermobile` (iOS) / `de.appcreation.mobileslicer` (Android) |
+| Version | 0.4.0 (build 11 prepared for `6846671348`) |
+| App identifier (iOS & Android) | `de.appcreation.mobileslicer` |
 | Platform | iPadOS 18.0 or later, arm64, iPad only |
 | Intended price | Free |
 | Primary function | Prepare 3D models, slice locally, preview toolpaths, and communicate with user-owned 3D printers |

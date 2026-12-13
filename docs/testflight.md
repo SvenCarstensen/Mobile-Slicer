@@ -2,11 +2,18 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
-## Rename to Mobile Slicer and New Original Icon — December 13, 2026
+## Recreated App Store Connect Record (`6846671348`) with Unified Bundle ID `de.appcreation.mobileslicer` — December 13, 2026
 
-- **App Store Connect (`6845617682`)**: Renamed App Information **Name** to **Mobile Slicer** and updated the TestFlight Beta App Description accordingly (retaining iOS bundle ID `de.appcreation.orcaslicermobile` and active public TestFlight link `https://testflight.apple.com/join/P5bs5kg9`).
+- **Removed previous record (`6845617682`)**: Removed the earlier `de.appcreation.orcaslicermobile` app record from App Store Connect (retiring the former public TestFlight link `P5bs5kg9`).
+- **Registered new Apple App ID**: Created explicit Bundle ID **`de.appcreation.mobileslicer`** in the Apple Developer Portal under **AppCreation GmbH** (`XD4PFLFCHB`).
+- **Created fresh App Store Connect record (`6846671348`)**:
+  - Name: **Mobile Slicer** · Subtitle: `Local 3D printing preparation`
+  - Bundle ID: **`de.appcreation.mobileslicer`** (now unified across both iOS and Android)
+  - SKU: **`appcreation-mobile-slicer`**
+  - Categories: `Graphics & Design` (Primary), `Utilities` (Secondary)
+  - Privacy Policy URL & TestFlight **Test Information** (Beta description, feedback email, marketing/privacy URLs, review contact, review notes) configured.
+  - Next step: archive and upload build **`0.4.0 (11)`** to `6846671348`, complete Export Compliance, and create a new external TestFlight beta group/link.
 - **Original App Icon**: Replaced the previous desktop-inspired icon with an original geometric 3D-printing emblem (`docs/branding/mobile-slicer-icon-v1.png` + `.json`), packaged via `swift scripts/make_icon.swift` for all 15 opaque iOS AppIcon sizes, Android legacy + Adaptive Icon layers, and the Flutter in-app brand badge.
-- **Android application ID**: Set to `de.appcreation.mobileslicer` prior to Google Play release.
 
 ## Build 0.4.0 (10), ANSSI France declaration #36076166, and Public TestFlight Link — December 12–13, 2026
 
