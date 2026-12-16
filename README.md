@@ -2,15 +2,19 @@
 
 # Mobile Slicer
 
+**[Join the public iPad beta on TestFlight](https://testflight.apple.com/join/wng8ykQH)** · iPadOS 18 or later · Available outside France
+
+Open the link on your iPad. No email invitation is needed. If you see “Loading presets …” in build 11, check TestFlight for **0.4.0 (12)** or later. [Follow the fix in issue #4](https://github.com/SvenCarstensen/Mobile-Slicer/issues/4).
+
 A standalone slicer for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**, with a Flutter interface and the original OrcaSlicer C++ slicing engine. Model processing and slicing run locally on the tablet; no running desktop application or slicing server is required.
 
 The app will be **free**. Both the iPad and Android tablet platform integrations are implemented in this repository. The app interface and project documentation are in **English**, which is also the language for future documentation.
 
 ## Early development snapshot — testers wanted
 
-**Development snapshot: 0.4.0.** This is an initial public development snapshot, not a finished product or a complete replacement for desktop OrcaSlicer. Validation so far uses automated tests, the iPad Simulator, and an `arm64-v8a` Android tablet emulator. Real iPads, physical Android tablets, Apple Pencil/Android styluses, and the different printer/firmware combinations need further testing.
+**Version 0.4.0** is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was also used to check slicing and layer preview. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
-**Interested in trying it on iPad?** The new public TestFlight link is **https://testflight.apple.com/join/wng8ykQH** (external group **Public beta (outside France)** under **AppCreation GmbH**, unified bundle/application ID **`de.appcreation.mobileslicer`**, App Store Connect app **`6846671348`**). Build **0.4.0 (11)** — featuring the **Mobile Slicer** name, original app icon, multi-part/multi-color `.3mf` import, multi-color AMS/toolhead support, Wi-Fi/Device WebView & Print, and experimental mixed nozzles — has been signed, uploaded, cleared for export compliance (outside France), and submitted for **External Beta App Review** (*Waiting for Review*). The public link will accept testers automatically as soon as Apple approves build 11. You can also contact `mail@appcreation.de` or open a [GitHub issue](https://github.com/SvenCarstensen/Mobile-Slicer/issues). Keep email addresses and other private information out of public issues. See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
+You can contact `mail@appcreation.de` or [open a GitHub issue](https://github.com/SvenCarstensen/Mobile-Slicer/issues). See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
 
 Please include your tablet model (iPad or Android tablet), OS version, printer model, and firmware. Feedback on interaction, import/export, slicing, multi-color printing, LAN/Wi-Fi connectivity, AMS, and camera behavior is welcome. Report bugs with reproducible steps and, where useful, a non-confidential model file. Please do not post invitation email addresses or credentials in public issues.
 
