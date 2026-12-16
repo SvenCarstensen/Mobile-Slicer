@@ -1,5 +1,6 @@
 package de.appcreation.mobileslicer
 
+import androidx.annotation.Keep
 import java.io.ByteArrayOutputStream
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
@@ -48,6 +49,7 @@ object NativeBridge {
      * Uses Android's verified system TLS stack, disables redirects, and caps responses at 16 MB.
      * Returns Object[4]: [Integer statusCode, byte[] body, String contentType, String error].
      */
+    @Keep // HTTPAndroid.cpp resolves this method by name and signature through JNI.
     @JvmStatic
     fun httpPerform(
         method: String,
