@@ -2,6 +2,14 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## 0.4.0 (12) — iPad preset loading
+
+The archive step for build 11 stripped the C entry points loaded by name from Dart. The linker had already included the native code, but `bs_workspace` and the other entry points were missing from the dynamic exports. Runner now preserves the names in `FlutterFFI.exports` during stripping.
+
+- **Archive check** — The verifier rejected both the original build 11 archive and a fresh archive made before the fix. All 11 expected symbols were present in the build 12 archive and the signed IPA.
+- **iPad simulator** — `flutter test integration_test/preset_slicing_test.dart -d <simulator-id>` from `app/` tested preset loading, slicing and preview for a 20 mm cube on the Prusa MK3.5 with a 0.4 mm nozzle and Generic PLA, then a 0.6 mm nozzle and Elegoo ASA.
+- **Physical devices** — The Android 0.4.0 (11) native library on a Samsung SM-X620 loaded both profiles and produced 100 and 80 print layers respectively. Verification of build 12 on a physical iPad is still pending. No print was sent.
+
 ## Recreated App Store Connect Record (`6846671348`) with Unified Bundle ID `de.appcreation.mobileslicer` — December 13, 2026
 
 - **Removed previous record (`6845617682`)**: Removed the earlier `de.appcreation.orcaslicermobile` app record from App Store Connect (retiring the former public TestFlight link `P5bs5kg9`).
@@ -85,6 +93,8 @@ This free, independent, unofficial closed beta is not offered in France. It uses
 - Report iPad model/iPadOS, printer/firmware, steps and screenshots through TestFlight or mail@appcreation.de. Do not include access codes, account tokens or private model files.
 
 ### Repeating the company upload
+
+Before uploading, run `python3 scripts/verify_ios_archive.py /path/to/MobileSlicer.xcarchive` from the repository root. This checks the arm64 exports in the final, stripped executable. A simulator test or a regular Release build alone misses the archive stripping step that broke preset loading in build 11 (issue #4). When adding a Dart FFI entry point, add its Mach-O name to `app/ios/Runner/FlutterFFI.exports` and rerun `scripts/configure_xcode.rb --link-engine` to update the linker flags.
 
 Build the release configuration with `flutter build ios --release --no-codesign`, then archive Runner for generic iOS with `CODE_SIGNING_ALLOWED=NO`. Keep archives and distribution logs in ignored `Build/` directories. Open the archive in Xcode Organizer, choose **Distribute App → Custom → App Store Connect → Upload**, select **AppCreation GmbH**, include symbols, disable version/build-number management, leave **TestFlight internal testing only** off, and choose automatic signing. Verify the team, bundle ID and build in the final summary before uploading.
 

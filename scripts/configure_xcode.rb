@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 require 'xcodeproj'
 root = File.expand_path('..', __dir__)
+ffi_exports = File.readlines(File.join(root, 'app/ios/Runner/FlutterFFI.exports'), chomp: true)
 project = Xcodeproj::Project.open(File.join(root, 'app/ios/Runner.xcodeproj'))
 runner = project.targets.find { |t| t.name == 'Runner' }
 group = project.main_group.find_subpath('Runner', false)
@@ -31,7 +32,7 @@ runner.build_configurations.each do |config|
   end
   if ARGV.include?('--link-engine')
     config.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '"$(PROJECT_DIR)/../../Build/$(PLATFORM_NAME)/libPlateBambu.a"',
-      '-Wl,-u,_bs_job_create,-u,_bs_job_destroy,-u,_bs_job_run,-u,_bs_job_progress,-u,_bs_job_cancel,-u,_bs_job_error,-u,_bs_job_result,-u,_bs_engine_version,-u,_bs_workspace,-u,_bs_network,-u,_bs_cloud',
+      "-Wl,-u,#{ffi_exports.join(',-u,')}",
       '-lc++', '-lz', '-lexpat', '-liconv', '-framework', 'ModelIO', '-framework', 'CoreText', '-framework', 'Accelerate']
   end
 end

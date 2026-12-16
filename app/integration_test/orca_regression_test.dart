@@ -4,6 +4,7 @@ import 'documentation_screenshots_test.dart' as documentation;
 import 'catalog_test.dart' as catalog;
 import 'cloud_read_only_test.dart' as cloud_read_only;
 import 'slicing_test.dart' as slicing;
+import 'preset_slicing_test.dart' as preset_slicing;
 import 'geometry_test.dart' as geometry;
 import 'orientation_test.dart' as orientation;
 import 'model_editing_test.dart' as model_editing;
@@ -23,6 +24,7 @@ void main() {
   group('catalog', catalog.main);
   group('cloud_read_only', cloud_read_only.main);
   group('slicing', slicing.main);
+  group('preset_slicing', preset_slicing.main);
   group('geometry', geometry.main);
   group('orientation', orientation.main);
   group('model_editing', model_editing.main);
