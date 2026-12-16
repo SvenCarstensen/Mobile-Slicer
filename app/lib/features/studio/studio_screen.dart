@@ -2181,9 +2181,7 @@ class _StudioScreenState extends State<StudioScreen>
   Future<void> _layerRanges() async {
     final object = c.selection;
     if (object == null) return;
-    final text = TextEditingController(
-      text: object.layerRanges.map((r) => r.join(';')).join('\n'),
-    );
+    var text = object.layerRanges.map((r) => r.join(';')).join('\n');
     String? error;
     await showDialog<void>(
       context: context,
@@ -2198,8 +2196,9 @@ class _StudioScreenState extends State<StudioScreen>
                 const Text(
                   'One line per range: from Z; to Z; layer height (mm). The process settings apply outside these ranges. Leave empty to remove all ranges.',
                 ),
-                TextField(
-                  controller: text,
+                TextFormField(
+                  initialValue: text,
+                  onChanged: (value) => text = value,
                   minLines: 4,
                   maxLines: 8,
                   decoration: const InputDecoration(
@@ -2222,7 +2221,7 @@ class _StudioScreenState extends State<StudioScreen>
             FilledButton(
               onPressed: () {
                 try {
-                  final ranges = text.text
+                  final ranges = text
                       .split('\n')
                       .where((s) => s.trim().isNotEmpty)
                       .map(
@@ -2250,7 +2249,6 @@ class _StudioScreenState extends State<StudioScreen>
         ),
       ),
     );
-    text.dispose();
   }
 
   Future<void> _geometry(String action) async {
@@ -2292,14 +2290,12 @@ class _StudioScreenState extends State<StudioScreen>
       c.notifyListeners();
       return;
     }
-    final size = TextEditingController(text: '20'),
-        height = TextEditingController(text: action == 'text' ? '2' : '20'),
-        text = TextEditingController(text: 'Mobile Slicer');
-    final cut = TextEditingController(
-      text: object == null
-          ? '10'
-          : ((object.bounds[2] + object.bounds[5]) / 2).toStringAsFixed(2),
-    );
+    var size = '20',
+        height = action == 'text' ? '2' : '20',
+        text = 'Mobile Slicer';
+    var cut = object == null
+        ? '10'
+        : ((object.bounds[2] + object.bounds[5]) / 2).toStringAsFixed(2);
     String? other = choices.firstOrNull?.id, error;
     final apply = await showDialog<bool>(
       context: context,
@@ -2336,14 +2332,16 @@ class _StudioScreenState extends State<StudioScreen>
                     onChanged: (v) => other = v,
                   ),
                 if (action == 'text')
-                  TextField(
-                    controller: text,
+                  TextFormField(
+                    initialValue: text,
+                    onChanged: (value) => text = value,
                     maxLength: 80,
                     decoration: const InputDecoration(labelText: 'Text'),
                   ),
                 if (!boolean && action != 'cut') ...[
-                  TextField(
-                    controller: size,
+                  TextFormField(
+                    initialValue: size,
+                    onChanged: (value) => size = value,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -2355,8 +2353,9 @@ class _StudioScreenState extends State<StudioScreen>
                   ),
                   const SizedBox(height: 12),
                   if (action != 'sphere')
-                    TextField(
-                      controller: height,
+                    TextFormField(
+                      initialValue: height,
+                      onChanged: (value) => height = value,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
@@ -2366,8 +2365,9 @@ class _StudioScreenState extends State<StudioScreen>
                     ),
                 ],
                 if (action == 'cut') ...[
-                  TextField(
-                    controller: cut,
+                  TextFormField(
+                    initialValue: cut,
+                    onChanged: (value) => cut = value,
                     keyboardType: const TextInputType.numberWithOptions(
                       decimal: true,
                     ),
@@ -2398,9 +2398,9 @@ class _StudioScreenState extends State<StudioScreen>
                 double? parse(String s) =>
                     double.tryParse(s.replaceAll(',', '.'));
                 if ([
-                  size.text,
-                  height.text,
-                  cut.text,
+                  size,
+                  height,
+                  cut,
                 ].any((s) => parse(s) == null || !parse(s)!.isFinite)) {
                   set(() => error = 'Enter valid numbers.');
                   return;
@@ -2417,16 +2417,12 @@ class _StudioScreenState extends State<StudioScreen>
       await c.geometryAction(
         action,
         otherId: boolean ? other : null,
-        size: double.parse(size.text.replaceAll(',', '.')),
-        height: double.parse(height.text.replaceAll(',', '.')),
-        z: double.parse(cut.text.replaceAll(',', '.')),
-        text: text.text,
+        size: double.parse(size.replaceAll(',', '.')),
+        height: double.parse(height.replaceAll(',', '.')),
+        z: double.parse(cut.replaceAll(',', '.')),
+        text: text,
       );
     }
-    size.dispose();
-    height.dispose();
-    cut.dispose();
-    text.dispose();
   }
 
   Future<void> _transform(String title, List<double> original) async {
@@ -2533,7 +2529,7 @@ class _StudioScreenState extends State<StudioScreen>
   Future<void> _objectProperties() async {
     final object = c.selection;
     if (object == null) return;
-    final name = TextEditingController(text: object.name);
+    var name = object.name;
     var plate = object.plate;
     var filament = object.filament;
     final save = await showDialog<bool>(
@@ -2545,8 +2541,9 @@ class _StudioScreenState extends State<StudioScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TextField(
-                controller: name,
+              TextFormField(
+                initialValue: name,
+                onChanged: (value) => name = value,
                 decoration: const InputDecoration(labelText: 'Name'),
               ),
               const SizedBox(height: 16),
@@ -2597,9 +2594,8 @@ class _StudioScreenState extends State<StudioScreen>
       ),
     );
     if (save == true) {
-      c.editObject(name: name.text, plate: plate, filament: filament);
+      c.editObject(name: name, plate: plate, filament: filament);
     }
-    name.dispose();
   }
 
   Widget _project() => ListView(

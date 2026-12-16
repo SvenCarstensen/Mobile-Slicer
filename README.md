@@ -136,24 +136,43 @@ flutter build apk --release --target-platform android-arm64
 
 ## Validation
 
-The Orca migration passes **117 Flutter unit/widget tests** (including 6 Android platform/tablet-layout tests, 6 printer/nozzle setup wizard tests, 4 multi-plate layout/UI tests, 3 printer Wi-Fi connection tests, 7 connection-specific Device tab, top-bar Print, and HTTP host protocol tests, 4 multi-color AMS/toolhead/mixed-filament tests, 5 experimental mixed-nozzle helper/UI/warning tests, 8 3MF/model format detection and multi-color desktop 3MF import tests, and desktop 25-icon Prepare toolbar tests across iOS and Android) and static analysis without errors. Every one of the **1,209 printer/nozzle presets** loads in the native engine and produces actual G-code for a small test model. Native regression checks cover geometry, painting, modifier volumes, cut connectors, transforms, adaptive layers, multi-material 3MF, preview, offline MQTT/FTPS, both camera protocols and Keychain/Keystore storage. Seven Bambu print packages also pass ZIP/metadata/checksum validation. The retired cloud-print implementation and its signing/dispatch test suite have been removed. Official web-login interaction is excluded from unattended tests; no real cloud account, printer or AMS is used.
+The offline suite exercises the shared Flutter UI, the native slicer and both sets of platform views. In the December 16, 2026 run, all **1,209 printer and nozzle profiles** produced G-code on both platforms. Each integration run skipped one opt-in test that opens the live login page.
 
-- **iPad Simulator**: All **19 native UIKit/Metal tests** pass, including touch/Pencil handles and polygon bed rendering/hit testing. The native engine and networking libraries build for simulator and device `arm64`.
-- **Android tablet emulator (`arm64-v8a`, 16 KB page size)**: Kotlin JVM viewport tests pass (`./gradlew testDebugUnitTest`). All **134 active tests** in `integration_test/orca_regression_test.dart` pass on the emulator (1 opt-in live login-page test skipped), including native OrcaSlicer 2.5.3 slicing, FreeType text extrusion, offline TLS MQTT/FTPS, MJPEG and RTSPS/H.264 `MediaCodec` camera platform views, and Android Keystore session round-trip. Release APK 16 KB page alignment of `libplate_bambu.so` is verified via `zipalign -c -P 16 -v 4`.
+| Suite | Passed | What it checks |
+| --- | ---: | --- |
+| Flutter unit and widget tests | 202 | Project and plate history, selection, editing dialogs, layer preview, AMS, print confirmations, camera lifecycle and host protocols |
+| iPad Pro 11-inch (M5) simulator, iPadOS 27 | 1,262 | Full profile catalog, native slicing and cancellation, 3MF import, editing, platform views, LAN protocols and Keychain |
+| Android tablet emulator, API 37.1, arm64, 16 KB pages | 1,262 | Same integration suite, including Android WebView, camera decoding and Keystore |
+| iOS XCTest | 33 | Metal viewport, cut planes, gestures, camera frames, web navigation and storage |
+| Android JVM | 21 | Projection, transforms, picking, cut handles, painting and build plates |
 
-Current validation and the earlier Bambu-engine test history are recorded in [desktop parity](docs/desktop-parity.md). No physical-printer, physical iPad, or physical Android tablet compatibility claim is made.
+The integration suite checks all 11 Flutter FFI symbols in the loaded debug app. A distribution archive still needs the separate [release archive check](scripts/verify_ios_archive.py) to catch symbols removed by release stripping. Seven Bambu package fixtures cover P1S, P2S, X1C, H2D, H3C, A1 and A1 mini. See the [validation history](docs/desktop-parity.md) for previous package and device checks.
+
+### Reproduce the coverage run
+
+Build the simulator and Android native libraries as described above before testing changes to `Core/`. Set `IPAD_ID` and `ANDROID_ID` to the identifiers of a booted simulator and emulator from `flutter devices`. Use dedicated test devices because Flutter installs a debug test app. Omit `--dart-define=ALL_PRINTER_PROFILES=true` to slice a smaller representative set while still validating every profile.
 
 ```sh
 cd app
-flutter analyze
-flutter test
-# iPad Simulator
-flutter test integration_test/orca_regression_test.dart --dart-define=ALL_PRINTER_PROFILES=true -d <iPad-Simulator-ID>
-xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug -destination 'platform=iOS Simulator,id=<iPad-Simulator-ID>' -parallel-testing-enabled NO -only-testing:RunnerTests
-# Android tablet emulator (arm64-v8a)
-(cd android && ./gradlew testDebugUnitTest)
-flutter test integration_test/orca_regression_test.dart -d <Android-Emulator-ID>
+flutter analyze --no-fatal-infos
+flutter test --coverage --coverage-path=coverage/unit.info
+flutter test integration_test/orca_regression_test.dart -d "$ANDROID_ID" \
+  --dart-define=ALL_PRINTER_PROFILES=true --coverage --coverage-path=coverage/android.info
+flutter test integration_test/orca_regression_test.dart -d "$IPAD_ID" \
+  --dart-define=ALL_PRINTER_PROFILES=true --coverage --coverage-path=coverage/ipad.info
+python3 ../scripts/mobile_coverage.py coverage/unit.info coverage/android.info coverage/ipad.info
+
+(cd android && ./gradlew :app:testDebugUnitTest)
+# Restore the app entry point after running integration_test.
+flutter build ios --simulator --debug -t lib/main.dart
+xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
+  -destination "platform=iOS Simulator,id=$IPAD_ID" -parallel-testing-enabled NO \
+  -only-testing:RunnerTests -enableCodeCoverage YES
 ```
+
+Flutter unit and widget tests covered **76.99%** of reported Dart lines, up from **66.13%**. Combining their LCOV data with both integration runs covered **82.69%** (9,031 of 10,922 lines). The report counts each `lib/` source line once across all three runs. Use reports from the same revision. The generated list of printer constants has no separate LCOV entry.
+
+Xcode measured **73.90%** line coverage across the eight Swift files in `app/ios/Runner` during XCTest. Kotlin and C++ line coverage were not measured. The results describe simulator, emulator and offline tests. Physical tablets, an Apple Pencil, real printers and production accounts need separate validation.
 
 Automated network checks use local test servers or simulated telemetry. They do not sign in to a real Bambu account or trigger physical prints/heating. The explicitly identified test key pair in `app/integration_test/network_fixture.dart` belongs only to the local test printer and is not a trust anchor for the production app.
 

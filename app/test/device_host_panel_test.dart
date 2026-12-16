@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/print_settings.dart';
 import 'package:plate_studio/domain/printer_connection.dart';
+import 'package:plate_studio/features/device/print_host_panel.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'package:plate_studio/main.dart';
 import 'package:plate_studio/platform/device_web_view.dart';
@@ -71,6 +72,160 @@ class _FakePrintHostClient extends PrintHostClient {
 class _PassthroughHttpOverrides extends HttpOverrides {}
 
 void main() {
+  group('Print host actions', () {
+    late _FakePrintHostClient client;
+    late StudioController studio;
+    var edits = 0;
+
+    setUp(() {
+      edits = 0;
+      client = _FakePrintHostClient({});
+      studio = StudioController(hostClient: client)..output = 'cube.gcode';
+    });
+    tearDown(() => studio.dispose());
+
+    Future<void> mount(WidgetTester t, PrintHostSnapshot snapshot) async {
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(1024, 2150);
+      addTearDown(t.view.reset);
+      client.snapshots[snapshot.hostType] = snapshot;
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PrintHostPanel(
+              studio: studio,
+              config: PrinterConnectionConfig(
+                hostType: snapshot.hostType,
+                host: 'http://127.0.0.1:8080',
+              ),
+              onOpenWifiSettings: () => edits++,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    Future<void> tap(WidgetTester t, Finder button) async {
+      await t.ensureVisible(button);
+      await t.tap(button);
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('a paused PrusaLink job can resume or be cancelled by ID', (
+      t,
+    ) async {
+      const type = PrintHostType.prusaLink;
+      await mount(
+        t,
+        PrintHostSnapshot(
+          hostType: type,
+          reachable: true,
+          statusLabel: 'Paused',
+          printState: 'paused',
+          jobId: '17',
+        ),
+      );
+      expect(
+        t
+            .widget<FilledButton>(find.byKey(const Key('host-upload-print')))
+            .onPressed,
+        isNull,
+      );
+      await tap(t, find.byKey(const Key('host-action-resume')));
+      await tap(t, find.byKey(const Key('host-action-cancel')));
+      await tap(t, find.text('Cancel'));
+      expect(client.commands, [(type, 'resume', '17')]);
+      await tap(t, find.byKey(const Key('host-action-cancel')));
+      await tap(t, find.text('Confirm'));
+      expect(client.commands.last, (type, 'cancel', '17'));
+      expect(find.byKey(const Key('host-gcode-input')), findsNothing);
+    });
+
+    testWidgets(
+      'OctoPrint distinguishes file upload, upload and print, and stored file start',
+      (t) async {
+        const type = PrintHostType.octoprint;
+        await mount(
+          t,
+          PrintHostSnapshot(
+            hostType: type,
+            reachable: true,
+            statusLabel: 'Ready',
+            files: const [PrintHostFile(name: 'saved.gcode', sizeBytes: 2560)],
+          ),
+        );
+        await tap(t, find.byKey(const Key('host-upload-only')));
+        await tap(t, find.byKey(const Key('host-upload-print')));
+        expect(client.uploads, [
+          (type, '${studio.projectName}.gcode', false),
+          (type, '${studio.projectName}.gcode', true),
+        ]);
+        await tap(t, find.text('Print'));
+        expect(client.commands, isEmpty);
+        await tap(t, find.text('Confirm'));
+        expect(client.commands, [(type, 'start_file', 'saved.gcode')]);
+      },
+    );
+
+    testWidgets('Duet console trims commands and clears the input on send', (
+      t,
+    ) async {
+      const type = PrintHostType.duet;
+      await mount(
+        t,
+        PrintHostSnapshot(hostType: type, reachable: true, statusLabel: 'Idle'),
+      );
+      final input = find.byKey(const Key('host-gcode-input'));
+      final send = find.byKey(const Key('host-gcode-send'));
+      await t.enterText(input, '   ');
+      await tap(t, send);
+      expect(client.commands, isEmpty);
+      await t.enterText(input, '  M105 ');
+      await tap(t, send);
+      expect(t.widget<TextField>(input).controller!.text, isEmpty);
+      await t.enterText(input, 'M115');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pumpAndSettle();
+      expect(client.commands, [
+        (type, 'gcode', 'M105'),
+        (type, 'gcode', 'M115'),
+      ]);
+    });
+
+    testWidgets(
+      'offline printer settings and retry restore access to uploads',
+      (t) async {
+        const type = PrintHostType.moonraker;
+        await mount(
+          t,
+          PrintHostSnapshot(
+            hostType: type,
+            reachable: false,
+            statusLabel: 'Offline',
+            statusDetail: 'No response',
+          ),
+        );
+        await tap(t, find.text('Edit connection'));
+        expect(edits, 1);
+        expect(client.commands, isEmpty);
+        client.snapshots[type] = PrintHostSnapshot(
+          hostType: type,
+          reachable: true,
+          statusLabel: 'Ready',
+        );
+        await tap(t, find.text('Retry'));
+        expect(find.text('Retry'), findsNothing);
+        expect(
+          t
+              .widget<FilledButton>(find.byKey(const Key('host-upload-print')))
+              .onPressed,
+          isNotNull,
+        );
+      },
+    );
+  });
+
   group('PrintHostClient HTTP protocol parsing', () {
     test(
       'parses live Moonraker / Klipper telemetry, commands, and G-code upload',

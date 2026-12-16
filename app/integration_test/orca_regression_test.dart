@@ -2,6 +2,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'documentation_screenshots_test.dart' as documentation;
 import 'catalog_test.dart' as catalog;
+import 'engine_contract_test.dart' as engine_contract;
+import 'device_web_view_test.dart' as device_web_view;
 import 'cloud_read_only_test.dart' as cloud_read_only;
 import 'slicing_test.dart' as slicing;
 import 'preset_slicing_test.dart' as preset_slicing;
@@ -22,6 +24,7 @@ import 'cloud_ui_test.dart' as cloud_ui;
 
 void main() {
   group('catalog', catalog.main);
+  group('engine_contract', engine_contract.main);
   group('cloud_read_only', cloud_read_only.main);
   group('slicing', slicing.main);
   group('preset_slicing', preset_slicing.main);
@@ -39,5 +42,6 @@ void main() {
   group('network', network.main);
   group('camera', camera.main);
   group('cloud_ui', cloud_ui.main);
+  group('device_web_view', device_web_view.main);
   group('documentation', documentation.main);
 }

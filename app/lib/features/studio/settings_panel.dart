@@ -1506,7 +1506,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
   }
 
   Future<void> _edit(Map<String, dynamic> f, String value) async {
-    final controller = TextEditingController(text: value);
+    var draft = value;
     String? validation;
     final choices = (f['enumValues'] as List).cast<String>();
     final type = f['type'] as int;
@@ -1527,9 +1527,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     style: const TextStyle(fontSize: 12, color: Colors.white60),
                   ),
                   const SizedBox(height: 18),
-                  if (type == 9 && choices.contains(controller.text))
+                  if (type == 9 && choices.contains(draft))
                     DropdownButtonFormField<String>(
-                      initialValue: controller.text,
+                      initialValue: draft,
                       isExpanded: true,
                       items: choices
                           .map(
@@ -1539,11 +1539,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
                             ),
                           )
                           .toList(),
-                      onChanged: (v) => controller.text = v!,
+                      onChanged: (v) => draft = v!,
                     )
                   else
-                    TextField(
-                      controller: controller,
+                    TextFormField(
+                      initialValue: value,
+                      onChanged: (v) => draft = v,
                       autofocus: true,
                       minLines: f['multiline'] == true ? 5 : 1,
                       maxLines: f['multiline'] == true ? 12 : 1,
@@ -1570,7 +1571,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
               onPressed: () {
                 if ([1, 2, 4, 5].contains(type)) {
                   final number = double.tryParse(
-                    controller.text.replaceAll('%', ''),
+                    draft.replaceAll('%', ''),
                   );
                   if (number == null ||
                       !number.isFinite ||
@@ -1580,7 +1581,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     return;
                   }
                 }
-                Navigator.pop(ctx, controller.text);
+                Navigator.pop(ctx, draft);
               },
               child: const Text('Apply'),
             ),
@@ -1591,6 +1592,5 @@ class _SettingsPanelState extends State<SettingsPanel> {
     if (result != null) {
       c.setSetting(f['key'] as String, result, perObject: objectMode);
     }
-    controller.dispose();
   }
 }

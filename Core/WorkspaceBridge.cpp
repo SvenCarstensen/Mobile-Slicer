@@ -328,7 +328,7 @@ static json import_model(const json& request) {
                 if (name.empty()) name = v->name;
 
                 json itemSettings = isRoot ? config_values(object->config.get()) : json::object();
-                for (auto& [k, val] : config_values(v->config.get()).items()) itemSettings[k] = val;
+                itemSettings.update(config_values(v->config.get()));
 
                 json volumeDetails = json::array({{
                     {"type", int(v->type())},

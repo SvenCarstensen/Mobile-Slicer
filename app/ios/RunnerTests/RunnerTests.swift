@@ -1,7 +1,9 @@
 import Flutter
 import MetalKit
-import XCTest
 import Security
+import WebKit
+import XCTest
+import simd
 @testable import Mobile_Slicer
 
 /// Native viewport tests exercise real Metal buffers and platform-channel
@@ -679,5 +681,227 @@ private final class ViewportMessenger: NSObject, FlutterBinaryMessenger {
   func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) { handler = nil }
   func deliver(_ method: String, _ arguments: Any) {
     handler?(codec.encode(FlutterMethodCall(methodName: method, arguments: arguments)), { _ in })
+  }
+}
+
+extension RunnerTests {
+  func testIdentityProjectionRoundTrip() {
+    let projection = GizmoProjection(matrix: matrix_identity_float4x4, size: CGSize(width: 100, height: 100))
+    let center = projection.project(SIMD3<Float>(0, 0, 0.5))
+    XCTAssertEqual(center?.x ?? -1, 50, accuracy: 1e-6)
+    XCTAssertEqual(center?.y ?? -1, 50, accuracy: 1e-6)
+    XCTAssertNil(projection.project(SIMD3<Float>(0, 0, -0.1)), "before near plane")
+    XCTAssertNil(projection.project(SIMD3<Float>(0, 0, 1.1)), "beyond far plane")
+    XCTAssertNil(projection.project(SIMD3<Float>(Float.nan, 0, 0.5)))
+    let world = projection.unproject(CGPoint(x: 75, y: 25), depth: 0.5)
+    XCTAssertEqual(world.x, 0.5, accuracy: 1e-5)
+    XCTAssertEqual(world.y, 0.5, accuracy: 1e-5)
+    XCTAssertEqual(world.z, 0.5, accuracy: 1e-5)
+    let screen = projection.project(world)
+    XCTAssertEqual(screen?.x ?? -1, 75, accuracy: 1e-4)
+    XCTAssertEqual(screen?.y ?? -1, 25, accuracy: 1e-4)
+  }
+
+  func testProjectionAngleAxisMappingAndParallelRay() throws {
+    let projection = GizmoProjection(matrix: matrix_identity_float4x4, size: CGSize(width: 100, height: 100))
+    let pivot = SIMD3<Float>(0, 0, 0.5)
+    // In the printer frame the Y axis points along -Z in render space.
+    let angle = try XCTUnwrap(projection.angle(CGPoint(x: 75, y: 50), pivot: pivot, axis: 1))
+    XCTAssertEqual(angle, Float.pi / 2, accuracy: 1e-4)
+    XCTAssertNil(projection.angle(CGPoint(x: 75, y: 50), pivot: pivot, axis: 2))
+    XCTAssertNil(projection.angle(CGPoint(x: 50, y: 75), pivot: pivot, axis: 0))
+  }
+
+  private var validPlane: [String: Any] {
+    ["id": "p1", "revision": 4, "version": 2, "origin": [1.0, -2.0, 0.25],
+     "normal": [3.0, 4.0, 0.0], "radius": 2.0]
+  }
+
+  func testPlaneCoordinatesAndNormalSurviveFlutterRoundTrip() throws {
+    let gizmo = CutPlaneGizmo()
+    gizmo.configure(validPlane)
+    let preview = try XCTUnwrap(gizmo.preview)
+    XCTAssertEqual(preview.origin.x, 1)
+    XCTAssertEqual(preview.origin.y, 0.35, accuracy: 1e-5)
+    XCTAssertEqual(preview.origin.z, 2)
+    XCTAssertEqual(preview.normal.z, -0.8, accuracy: 1e-5)
+    let message = try XCTUnwrap(gizmo.message())
+    XCTAssertEqual(message["id"] as? String, "p1")
+    XCTAssertEqual(message["revision"] as? Int, 4)
+    XCTAssertEqual(message["version"] as? Int, 2)
+    let origin = try XCTUnwrap(message["origin"] as? [Double])
+    let normal = try XCTUnwrap(message["normal"] as? [Double])
+    XCTAssertEqual(origin.count, 3)
+    XCTAssertEqual(normal.count, 3)
+    for (value, expected) in zip(origin, [1.0, -2.0, 0.25]) {
+      XCTAssertEqual(value, expected, accuracy: 1e-5)
+    }
+    for (value, expected) in zip(normal, [0.6, 0.8, 0.0]) {
+      XCTAssertEqual(value, expected, accuracy: 1e-5)
+    }
+  }
+
+  func testInvalidPlaneReplacesPreviouslyValidPreview() {
+    let gizmo = CutPlaneGizmo()
+    let malformed: [(String, Any?)] = [
+      ("id", 7), ("version", "2"), ("revision", nil),
+      ("origin", [0.0, 1.0]), ("origin", [0.0, 0.0, Double.nan]),
+      ("normal", [0.0, 0.0, 0.0]), ("normal", [Double.infinity, 0.0, 0.0]),
+      ("radius", 0), ("radius", 100001)
+    ]
+    for (key, value) in malformed {
+      gizmo.configure(validPlane)
+      XCTAssertNotNil(gizmo.preview)
+      var args = validPlane
+      args[key] = value
+      gizmo.configure(args)
+      XCTAssertNil(gizmo.preview, key)
+      XCTAssertNil(gizmo.message(), key)
+    }
+  }
+
+  func testRotationAndEnabledStateResetWhenSwitchingPlanes() {
+    let gizmo = CutPlaneGizmo()
+    var args = validPlane
+    args["enabled"] = true
+    args["tool"] = "rotate"
+    gizmo.configure(args)
+    XCTAssertTrue(gizmo.grips.enabled)
+    XCTAssertEqual(gizmo.grips.tool, .rotate)
+    gizmo.configure(validPlane)
+    XCTAssertFalse(gizmo.grips.enabled)
+    XCTAssertEqual(gizmo.grips.tool, .move)
+  }
+}
+
+extension RunnerTests {
+  private func makeJPEG() -> Data {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 4), format: format)
+    return renderer.jpegData(withCompressionQuality: 0.9) { ctx in
+      UIColor.green.setFill()
+      ctx.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+      UIColor.red.setFill()
+      ctx.fill(CGRect(x: 2, y: 0, width: 2, height: 2))
+      UIColor.blue.setFill()
+      ctx.fill(CGRect(x: 0, y: 2, width: 4, height: 2))
+    }
+  }
+
+  func testAcceptJpegUpdatesPictureAndLayout() throws {
+    let surface = CameraSurface(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+    surface.setNeedsLayout()
+    surface.layoutIfNeeded()
+    XCTAssertEqual(surface.picture.frame, surface.bounds)
+    XCTAssertEqual(surface.video.frame, surface.bounds)
+    XCTAssertEqual(surface.status.frame, surface.bounds.insetBy(dx: 20, dy: 20))
+    XCTAssertEqual(surface.status.text, "Connecting camera …")
+    let jpeg = makeJPEG()
+    surface.accept(jpeg, jpeg: true)
+    let image = try XCTUnwrap(surface.picture.image)
+    XCTAssertEqual(image.size.width, 4, accuracy: 0.5)
+    XCTAssertEqual(surface.acceptedFrames, 1)
+    XCTAssertNil(surface.status.text)
+  }
+
+  func testInvalidJpegKeepsLastGoodPicture() throws {
+    let surface = CameraSurface(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    let jpeg = makeJPEG()
+    surface.accept(jpeg, jpeg: true)
+    let good = try XCTUnwrap(surface.picture.image)
+    surface.accept(Data([0xFF, 0xD8, 0xFF, 0xE0]), jpeg: true)
+    surface.accept(Data("not an image".utf8), jpeg: true)
+    XCTAssertEqual(surface.acceptedFrames, 1, "invalid JPEG must not count")
+    XCTAssertTrue(surface.picture.image === good, "last good picture must stay")
+  }
+
+  func testH264SamplesStoreExactParameterSetsOnly() {
+    let surface = CameraSurface(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    surface.accept(Data([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00]), jpeg: false)
+    surface.accept(Data([0xFF]), jpeg: false)
+    XCTAssertEqual(surface.sps, Data([0x67, 0x42, 0x00]))
+    XCTAssertNil(surface.pps)
+    XCTAssertNil(surface.format)
+    XCTAssertEqual(surface.acceptedFrames, 0)
+
+    let other = CameraSurface(frame: .zero)
+    other.accept(Data([0x00, 0x00, 0x01, 0x68, 0xCE]), jpeg: false)
+    XCTAssertEqual(other.pps, Data([0x68, 0xCE]))
+    XCTAssertNil(other.sps)
+    XCTAssertNil(other.format)
+    XCTAssertEqual(other.acceptedFrames, 0)
+  }
+
+  func testCameraChannelReportsTheDecodedFrameAndStopsTheWorker() throws {
+    let messenger = ViewportMessenger()
+    let factory = CameraViewportFactory(messenger: messenger)
+    let view = try XCTUnwrap(factory.create(
+      withFrame: CGRect(x: 0, y: 0, width: 240, height: 160),
+      viewIdentifier: 10, arguments: nil
+    ) as? CameraViewport)
+    let surface = try XCTUnwrap(view.view() as? CameraSurface)
+    surface.accept(makeJPEG(), jpeg: true)
+    let handler = try XCTUnwrap(messenger.handler)
+    let request = FlutterMethodCall(methodName: "diagnostics", arguments: nil)
+    var response: Data?
+    handler(messenger.codec.encode(request)) { response = $0 }
+    let bytes = try XCTUnwrap(response)
+    let info = try XCTUnwrap(messenger.codec.decodeEnvelope(bytes) as? [String: Any])
+    XCTAssertEqual(info["framesAccepted"] as? Int, 1)
+    XCTAssertEqual(info["width"] as? Int, 4)
+    XCTAssertEqual(info["height"] as? Int, 4)
+    XCTAssertEqual(info["rendering"] as? Bool, true)
+    messenger.deliver("stop", [:] as [String: Any])
+    XCTAssertFalse(view.worker.active())
+  }
+
+  func testCameraWorkerStopsIdempotentlyBeforeOpeningAStream() {
+    let worker = CameraWorker()
+    XCTAssertTrue(worker.active())
+    worker.stop()
+    XCTAssertFalse(worker.active())
+    worker.stop()
+    XCTAssertFalse(worker.active())
+  }
+}
+
+extension RunnerTests {
+  func testPrinterWebViewForwardsNavigationAndBothFailurePhases() throws {
+    let messenger = ViewportMessenger()
+    let factory = DeviceWebViewFactory(messenger: messenger)
+    let view = try XCTUnwrap(factory.create(
+      withFrame: CGRect(x: 0, y: 0, width: 720, height: 480),
+      viewIdentifier: 8, arguments: nil
+    ) as? DeviceWebView)
+    let web = try XCTUnwrap(view.view() as? WKWebView)
+    XCTAssertTrue(web.navigationDelegate === view)
+    XCTAssertTrue(web.configuration.allowsInlineMediaPlayback)
+    view.webView(web, didStartProvisionalNavigation: nil)
+    view.webView(web, didFinish: nil)
+    let error = URLError(.notConnectedToInternet)
+    view.webView(web, didFailProvisionalNavigation: nil, withError: error)
+    view.webView(web, didFail: nil, withError: error)
+    let calls = messenger.calls.filter { $0.method != "onProgress" }
+    XCTAssertEqual(calls.map { $0.method }, ["onPageStarted", "onPageFinished", "onError", "onError"])
+    let page = try XCTUnwrap(calls.first?.arguments as? [String: Any])
+    XCTAssertEqual(page["canGoBack"] as? Bool, false)
+    XCTAssertEqual(page["canGoForward"] as? Bool, false)
+    for call in calls.suffix(2) {
+      let args = try XCTUnwrap(call.arguments as? [String: Any])
+      XCTAssertEqual(args["message"] as? String, error.localizedDescription)
+    }
+  }
+
+  func testPrinterWebViewIgnoresMissingURLAndEmptyHistory() throws {
+    let messenger = ViewportMessenger()
+    let view = DeviceWebView(frame: .zero, arguments: nil, messenger: messenger, id: 9)
+    let web = try XCTUnwrap(view.view() as? WKWebView)
+    XCTAssertNotNil(messenger.handler)
+    for command in ["goBack", "goForward", "loadUrl"] {
+      messenger.deliver(command, [:] as [String: Any])
+      XCTAssertNil(web.url)
+      XCTAssertFalse(web.isLoading)
+    }
   }
 }
