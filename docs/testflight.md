@@ -4,6 +4,8 @@ This is an independent, unofficial project, not affiliated with or endorsed by O
 
 ## 0.4.0 (12) — iPad preset loading
 
+On December 16, 2026, App Store Connect showed **Testing** for build 12 in **Public beta (outside France)** with automatic tester notifications enabled. [Join on TestFlight](https://testflight.apple.com/join/wng8ykQH). [Issue #4](https://github.com/SvenCarstensen/Mobile-Slicer/issues/4) remains open for confirmation on a physical iPad.
+
 The archive step for build 11 stripped the C entry points loaded by name from Dart. The linker had already included the native code, but `bs_workspace` and the other entry points were missing from the dynamic exports. Runner now preserves the names in `FlutterFFI.exports` during stripping.
 
 - **Archive check** — The verifier rejected both the original build 11 archive and a fresh archive made before the fix. All 11 expected symbols were present in the build 12 archive and the signed IPA.
