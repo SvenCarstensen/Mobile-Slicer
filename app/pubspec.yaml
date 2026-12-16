@@ -2,7 +2,7 @@ name: plate_studio
 description: "Mobile Slicer: an independent offline tablet slicer for iPad and Android using Flutter and the OrcaSlicer engine."
 publish_to: 'none'
 
-version: 0.4.0+12
+version: 0.4.1+13
 
 environment:
   sdk: ^3.12.2

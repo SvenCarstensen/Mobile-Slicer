@@ -12,7 +12,7 @@ The app will be **free**. Both the iPad and Android tablet platform integrations
 
 ## Early development snapshot — testers wanted
 
-**Version 0.4.0** is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was also used to check slicing and layer preview. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
+**Version 0.4.1** fixes issues with 3MF modifier settings and closing editing dialogs. This is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was used to check slicing and layer preview in 0.4.0. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
 You can contact `mail@appcreation.de` or [open a GitHub issue](https://github.com/SvenCarstensen/Mobile-Slicer/issues). See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
 
@@ -129,8 +129,10 @@ python3 scripts/package_engine.py --sdk android-arm64
 cd app
 flutter pub get
 flutter build apk --debug --target-platform android-arm64
-flutter build apk --release --target-platform android-arm64
+flutter build apk --release --target-platform android-arm64 -P disable-abi-filtering=true
 ```
+
+The release command keeps the project's ABI filter so that Flutter includes only architectures with a packaged slicer. Local release builds use the debug key by default. Sign with the existing release key before distributing an update to testers.
 
 `scripts/package_engine.py --sdk android-arm64` links a stripped, 16 KB page-aligned `libplate_bambu.so` (exporting only the `bs_*` and JNI bridge symbols) into `app/android/app/src/main/jniLibs/arm64-v8a/libplate_bambu.so`. Passing `--sdk android-x86_64` builds an `x86_64` binary for x86_64 emulators.
 

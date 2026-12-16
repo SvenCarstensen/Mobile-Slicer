@@ -2802,7 +2802,7 @@ class _StudioScreenState extends State<StudioScreen>
   void _about() => showAboutDialog(
     context: context,
     applicationName: 'Mobile Slicer',
-    applicationVersion: '0.4 · OrcaSlicer 2.5.3',
+    applicationVersion: '0.4.1 · OrcaSlicer 2.5.3',
     applicationIcon: ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: Image.asset(

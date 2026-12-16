@@ -2,6 +2,14 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## 0.4.1 (13) — 3MF import and editing dialogs
+
+This build fixes the lifetime of volume settings during 3MF import and the handling of text fields when an editing dialog closes.
+
+- **Signed iPad build** — Both the device archive and the signed IPA exported all 11 Flutter entry points. The package targets iPadOS 18 or later.
+- **Automated checks** — All 202 Flutter tests passed. Four additional tests on the 11-inch iPad Pro (M5) simulator covered native exports, repeated 3MF imports with distinct modifier settings, recovery after invalid workspace input and cancellation followed by another slice.
+- **Physical iPads** — Please open a copy of a project containing a modifier, check both sets of settings and inspect the sliced preview. Try saving and cancelling edits in text and layer range dialogs, then open them again. Please include the iPad model, OS version and printer profile in TestFlight feedback.
+
 ## 0.4.0 (12) — iPad preset loading
 
 On December 16, 2026, App Store Connect showed **Testing** for build 12 in **Public beta (outside France)** with automatic tester notifications enabled. [Join on TestFlight](https://testflight.apple.com/join/wng8ykQH). [Issue #4](https://github.com/SvenCarstensen/Mobile-Slicer/issues/4) remains open for confirmation on a physical iPad.
