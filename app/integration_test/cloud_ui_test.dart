@@ -8,7 +8,7 @@ import 'package:plate_studio/features/device/cloud_controller.dart';
 // Opt-in: opens the real official login page without entering credentials.
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('native Keychain session round trip', (tester) async {
+  testWidgets('native cloud session round trip', (tester) async {
     // Never overwrite an existing account when a developer reuses this bundle.
     if (await CloudController.mobile.invokeMethod<String>('secureRead') !=
         null) {
@@ -30,26 +30,22 @@ void main() {
       await CloudController.mobile.invokeMethod<String>('secureRead'),
       isNull,
     );
-  });
-  testWidgets(
-    'official login window can open and cancel',
-    (tester) async {
-      final c = StudioController();
-      await c.initialize();
-      await tester.pumpWidget(PlateStudioApp(controller: c));
-      await tester.pumpAndSettle();
-      c.setTab(2);
-      await tester.pumpAndSettle();
-      final login = c.cloud.login();
-      await Future<void>.delayed(const Duration(seconds: 15));
-      debugPrint('CAPTURE_NATIVE:cloud-login');
-      await Future<void>.delayed(const Duration(seconds: 4));
-      await CloudController.mobile.invokeMethod<void>('cloudFinish');
-      await login;
-      await tester.pumpAndSettle();
-      expect(c.cloud.busy, false);
-      expect(c.cloud.error, isNull);
-    },
-    skip: !const bool.fromEnvironment('LIVE_LOGIN_PAGE'),
-  );
+  }, skip: !const bool.fromEnvironment('ISOLATED_SECURITY_STORAGE_TEST'));
+  testWidgets('official login window can open and cancel', (tester) async {
+    final c = StudioController();
+    await c.initialize();
+    await tester.pumpWidget(PlateStudioApp(controller: c));
+    await tester.pumpAndSettle();
+    c.setTab(2);
+    await tester.pumpAndSettle();
+    final login = c.cloud.login();
+    await Future<void>.delayed(const Duration(seconds: 15));
+    debugPrint('CAPTURE_NATIVE:cloud-login');
+    await Future<void>.delayed(const Duration(seconds: 4));
+    await CloudController.mobile.invokeMethod<void>('cloudFinish');
+    await login;
+    await tester.pumpAndSettle();
+    expect(c.cloud.busy, false);
+    expect(c.cloud.error, isNull);
+  }, skip: !const bool.fromEnvironment('LIVE_LOGIN_PAGE'));
 }

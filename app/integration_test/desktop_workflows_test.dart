@@ -161,16 +161,25 @@ void main() {
         );
         await c.setFilament(material, 1);
         expect(c.error, isNull);
-        c.setSetting('filament_flow_ratio', '0.91,0.87');
+        const flowRatio = 'filament_flow_ratio';
+        final firstPresetFlowRatio = c.setting(flowRatio, filamentSlot: 0);
+        c.setSetting(flowRatio, '0.91,0.87');
         await c.saveUserPreset('$prefix-material', filament: true, slot: 1);
         expect(c.error, isNull);
         final saved = c.filaments.firstWhere(
           (p) => p['name'] == '$prefix-material',
         );
-        expect(saved['config']['filament_flow_ratio'], ['0.87']);
+        expect(saved['config'][flowRatio], ['0.87']);
         await c.setFilament(saved, 1);
         expect(c.error, isNull);
-        expect(c.baseProfile['filament_flow_ratio'], ['0.91', '0.87']);
+        expect(c.setting(flowRatio, filamentSlot: 0), '0.91');
+        expect(c.setting(flowRatio, filamentSlot: 1), '0.87');
+        expect(c.isSettingModified(flowRatio, filamentSlot: 0), isTrue);
+        expect(c.isSettingModified(flowRatio, filamentSlot: 1), isFalse);
+        c.resetSetting(flowRatio, filamentSlot: 0);
+        expect(c.setting(flowRatio, filamentSlot: 0), firstPresetFlowRatio);
+        expect(c.setting(flowRatio, filamentSlot: 1), '0.87');
+        expect(c.isSettingModified(flowRatio, filamentSlot: 0), isFalse);
         expect(c.setting('wall_loops'), '5');
         final reload = StudioController();
         await reload.initialize();

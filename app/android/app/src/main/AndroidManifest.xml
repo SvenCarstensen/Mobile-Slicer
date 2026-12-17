@@ -42,7 +42,7 @@
         <activity
             android:name=".CloudLoginActivity"
             android:exported="false"
-            android:label="Sign in to Bambu account"
+            android:label="@string/cloud_login_title"
             android:theme="@style/CloudLoginTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
             android:hardwareAccelerated="true" />

@@ -23,7 +23,7 @@ add_library(TabletBambooNetworking STATIC
   NetworkBridge.cpp "${ROOT}/Build/network-source/print_job_lan.cpp"
   "${OBN}/src/print_job_naming.cpp" "${OBN}/src/print_params_ftp_prefs.cpp"
   "${OBN}/src/mqtt_client.cpp" "${ROOT}/Build/network-source/ftps.cpp" "${OBN}/src/ssdp.cpp"
-  "${OBN}/src/lan_tls.cpp" "${OBN}/src/config.cpp" "${OBN}/src/log.cpp"
+  "${ROOT}/Build/network-source/MobileLanTls.cpp" "${OBN}/src/config.cpp" "${ROOT}/Build/network-source/MobileLog.cpp"
   "${ROOT}/Build/network-source/os_compat.cpp" "${ROOT}/Build/network-source/net_compat.cpp")
 target_include_directories(TabletBambooNetworking PRIVATE
   "${OBN}/include" "${CMAKE_CURRENT_BINARY_DIR}" "${ROOT}/Vendor/OrcaSlicer/deps_src")

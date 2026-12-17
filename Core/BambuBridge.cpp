@@ -1,4 +1,5 @@
 #include "BambuBridge.h"
+#include "libslic3r_version.h"
 #include "ModelEditing.hpp"
 #include "generated/BambuFilamentIds.hpp"
 #include "libslic3r/pchheader.hpp"
@@ -33,7 +34,9 @@ struct BSJob {
     Print print;
     std::string result, error;
 };
-const char* bs_engine_version() { return "OrcaSlicer 2.5.3 (40c05129) · Mobile Slicer 0.4.1"; }
+const char* bs_engine_version() {
+    return "OrcaSlicer " SoftFever_VERSION " (" ORCA_REVISION ") · Mobile Slicer " MOBILE_SLICER_VERSION;
+}
 BSJob* bs_job_create() { try { return new BSJob; } catch (...) { return nullptr; } }
 float bs_job_progress(const BSJob* j) { return j ? j->progress.load() : 0; }
 void bs_job_cancel(BSJob* j) { if (j) { j->cancelled = true; j->print.cancel(); } }

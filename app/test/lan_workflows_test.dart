@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,9 @@ class _Recorder extends WorkspaceEngine {
 
 class _OfflinePrinter extends PrinterController {
   final recorder = _Recorder();
+  LanPrintDestination destination = (host: '192.0.2.1', serial: 'TEST', session: 1);
+  @override
+  LanPrintDestination? get printDestination => connected ? destination : null;
   @override
   WorkspaceEngine get api => recorder;
   @override
@@ -43,8 +47,11 @@ void main() {
   late _Studio studio;
   late _OfflinePrinter printer;
   late List<Map<String, Object?>> sent;
+  late Directory files;
   setUp(() {
-    studio = _Studio()..printPackage = 'test.3mf';
+    files = Directory.systemTemp.createTempSync('lan-print-test-');
+    final package = File('${files.path}/test.3mf')..writeAsStringSync('test package');
+    studio = _Studio()..printPackage = package.path;
     printer = studio.printerDouble..model = studio.printer.label;
     sent = printer.recorder.requests;
     printer.state = {
@@ -54,7 +61,10 @@ void main() {
       },
     };
   });
-  tearDown(() => studio.dispose());
+  tearDown(() {
+    studio.dispose();
+    files.deleteSync(recursive: true);
+  });
 
   Future<void> mount(WidgetTester t, {bool camera = false}) async {
     t.view.devicePixelRatio = 1;
@@ -73,8 +83,28 @@ void main() {
   }
 
   Future<void> tap(WidgetTester t, String label) async {
-    await t.tap(find.text(label).last);
-    await t.pumpAndSettle();
+    // The print paths stream files through dart:io. Other controls use the
+    // test binding's normal virtual clock.
+    final readsPrintFile = label == 'Print plate' || label == 'Upload only' ||
+        label == 'Start print' || label == 'Upload';
+    if (!readsPrintFile) {
+      await t.tap(find.text(label).last);
+      await t.pumpAndSettle();
+      return;
+    }
+    await t.runAsync(() => t.tap(find.text(label).last));
+    final awaitsDialog = (label == 'Print plate' || label == 'Upload only') &&
+        printer.model == studio.printer.label;
+    for (var attempt = 0; attempt < 100; attempt++) {
+      await t.pump(const Duration(milliseconds: 50));
+      if ((!awaitsDialog || find.byType(AlertDialog).evaluate().isNotEmpty) &&
+          !studio.busy && !printer.busy) {
+        await t.pump(const Duration(milliseconds: 250));
+        return;
+      }
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+    }
+    fail('Timed out waiting for $label');
   }
 
   testWidgets('a mismatched printer blocks upload and print', (t) async {
@@ -100,7 +130,9 @@ void main() {
     expect(find.text('Bed leveling'), findsNothing);
     await tap(t, 'Upload');
     expect(sent.single['operation'], 'upload');
-    expect(sent.single['path'], 'test.3mf');
+    final stagedPath = sent.single['path'] as String;
+    expect(stagedPath, endsWith('/job.gcode.3mf'));
+    expect(File(stagedPath).existsSync(), isFalse);
     await tap(t, 'Load printer files');
     expect(find.text('cube.3mf'), findsOneWidget);
     expect(find.text('420 Bytes'), findsOneWidget);
@@ -118,6 +150,15 @@ void main() {
     expect(sent.last['remote'], 'remote.3mf');
     expect(sent.last['bedLeveling'], isFalse);
     expect(sent.last['useAms'], isFalse);
+  });
+
+  testWidgets('a changed LAN session needs a new print approval', (t) async {
+    await mount(t);
+    await tap(t, 'Print plate');
+    printer.destination = (host: '192.0.2.1', serial: 'TEST', session: 2);
+    await tap(t, 'Start print');
+    expect(sent, isEmpty);
+    expect(find.textContaining('Review the job again'), findsOneWidget);
   });
 
   testWidgets('multiple filaments require mapped trays before starting', (
@@ -234,7 +275,7 @@ void main() {
         final params = const StandardMessageCodec().decodeMessage(
           ByteData.sublistView(args['params'] as Uint8List),
         );
-        expect(params, {'mode': 'mjpeg'});
+        expect(params, {'mode': 'mjpeg', 'language': 'en'});
         messenger.setMockMethodCallHandler(
           MethodChannel('plate_studio/camera/${args["id"]}'),
           (call) async {

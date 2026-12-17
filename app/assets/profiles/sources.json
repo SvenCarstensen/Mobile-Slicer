@@ -1,12 +1,12 @@
 {
   "engine": "OrcaSlicer",
-  "version": "2.5.3",
-  "commit": "40c05129f566f3aef354ef4f9a6b3761fc678365",
+  "version": "2.5.4",
+  "commit": "74449c731fb5ebcbb13dd950aa2016feef83a76c",
   "url": "https://github.com/OrcaSlicer/OrcaSlicer",
   "counts": {
     "machine": 1209,
     "process": 3313,
-    "filament": 7952
+    "filament": 8005
   },
   "vendors": 73,
   "supplementalMachines": 8,

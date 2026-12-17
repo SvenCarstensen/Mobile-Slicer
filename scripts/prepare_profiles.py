@@ -24,7 +24,19 @@ def clean(config):
 def sequence(value):
     return value if isinstance(value,list) else [value] if value else []
 
+def upstream_version():
+    path = UPSTREAM / 'version.inc'
+    match = re.search(
+        r'^\s*set\(\s*SoftFever_VERSION\s+"([^"]+)"\s*\)',
+        path.read_text(encoding='utf-8'),
+        re.MULTILINE,
+    )
+    if not match:
+        raise ValueError(f'Cannot read SoftFever_VERSION from {path}')
+    return match.group(1)
+
 def main():
+    version = upstream_version()
     registry, registered, by_name, aliases = {}, defaultdict(list), defaultdict(list), {}
     manifests = sorted(PROFILES.glob('*.json'))
     for path in manifests:
@@ -160,7 +172,7 @@ def main():
                 fallbacks.append({'machine':name,'field':'before_layer_change_gcode','reason':'Added required relative-extrusion reset for Marlin'})
         merged['filament_ids']=[material.get('filament_id','')]
         merged.setdefault('fins_extrude_safe_temp',['0'])
-        merged.update(name='project_settings',version='2.5.3',print_settings_id=process,printer_settings_id=name,filament_settings_id=[filament[0]])
+        merged.update(name='project_settings',version=version,print_settings_id=process,printer_settings_id=name,filament_settings_id=[filament[0]])
         source_vendor=vendor
         if vendor=='BambuSupplement':vendor='BBL'
         slug=re.sub('[^a-z0-9]+','-',name.removeprefix('Bambu Lab ').lower()).strip('-')
@@ -190,10 +202,10 @@ def main():
         chunks.append(dict(vendor=vendor,path=filename,processes=len(presets['process']),filaments=len(presets['filament'])))
         (OUT/filename).write_text(json.dumps(presets,ensure_ascii=False,separators=(',',':')))
     commit=subprocess.check_output(['git','-C',str(UPSTREAM),'rev-parse','HEAD'],text=True).strip()
-    sources={'engine':'OrcaSlicer','version':'2.5.3','commit':commit,'url':'https://github.com/OrcaSlicer/OrcaSlicer','counts':{kind:len(registered[kind]) for kind in KINDS},'vendors':len(manifests),'supplementalMachines':len(missing_names),'supplementalSource':{'url':'https://github.com/bambulab/BambuStudio','commit':subprocess.check_output(['git','-C',str(ROOT/'Vendor/BambuStudio'),'rev-parse','HEAD'],text=True).strip()},'machines':models,'fallbacks':fallbacks}
+    sources={'engine':'OrcaSlicer','version':version,'commit':commit,'url':'https://github.com/OrcaSlicer/OrcaSlicer','counts':{kind:len(registered[kind]) for kind in KINDS},'vendors':len(manifests),'supplementalMachines':len(missing_names),'supplementalSource':{'url':'https://github.com/bambulab/BambuStudio','commit':subprocess.check_output(['git','-C',str(ROOT/'Vendor/BambuStudio'),'rev-parse','HEAD'],text=True).strip()},'machines':models,'fallbacks':fallbacks}
     (OUT/'catalog.json').write_text(json.dumps({'machines':models,'vendors':chunks},ensure_ascii=False,separators=(',',':')))
     (OUT/'sources.json').write_text(json.dumps(sources,indent=2)+'\n')
-    (ROOT/'app/lib/domain/generated_printers.dart').write_text("// Generated from OrcaSlicer 2.5.3 by scripts/prepare_profiles.py.\npart of 'print_settings.dart';\nconst _allPrinters = <PrinterProfile>[\n"+'\n'.join(generated)+'\n];\n')
+    (ROOT/'app/lib/domain/generated_printers.dart').write_text(f"// Generated from OrcaSlicer {version} by scripts/prepare_profiles.py.\npart of 'print_settings.dart';\nconst _allPrinters = <PrinterProfile>[\n"+'\n'.join(generated)+'\n];\n')
     # Remove only obsolete generated profiles, preserving source and catalog manifests.
     retained=ids|{Path(c['path']).stem for c in chunks}|{'catalog','sources'}
     for path in OUT.glob('*.json'):

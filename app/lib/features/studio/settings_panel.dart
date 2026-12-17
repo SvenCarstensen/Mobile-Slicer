@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:plate_studio/l10n/strings.dart';
 import 'multicolor_dialogs.dart';
 import 'printer_connection_dialog.dart';
 import 'printer_picker.dart';
@@ -8,6 +11,7 @@ import 'printer_setup_wizard.dart';
 import 'studio_controller.dart';
 import '../../domain/multicolor.dart';
 import '../../domain/printer_models.dart';
+import '../../services/expert_mode_preference.dart';
 
 const orcaAccent = Color(0xff009688),
     orcaAccentDark = Color(0xff00675b),
@@ -23,15 +27,55 @@ const orcaAccent = Color(0xff009688),
 
 class SettingsPanel extends StatefulWidget {
   final StudioController controller;
-  const SettingsPanel({super.key, required this.controller});
+  final ExpertModePreference? expertModePreference;
+
+  const SettingsPanel({
+    super.key,
+    required this.controller,
+    this.expertModePreference,
+  });
+
   @override
   State<SettingsPanel> createState() => _SettingsPanelState();
 }
 
 class _SettingsPanelState extends State<SettingsPanel> {
-  String category = 'Quality', query = '';
-  bool advanced = true, objectMode = false;
+  static const _processInset = 10.0;
+  static const _defaultValueWidth = 108.0;
+
+  static const _fieldLabels = {
+    'fan_min_speed': 'Minimum Fan Speed',
+    'fan_max_speed': 'Maximum Fan Speed',
+    'min_layer_height': 'Minimum Layer Height',
+    'max_layer_height': 'Maximum Layer Height',
+  };
+
+  final _search = TextEditingController();
+  String category = 'Quality';
+  bool objectMode = false;
   StudioController get c => widget.controller;
+  ExpertModePreference get _expertMode =>
+      widget.expertModePreference ?? ExpertModePreference.local;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_expertMode.load());
+  }
+
+  @override
+  void didUpdateWidget(SettingsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expertModePreference != widget.expertModePreference) {
+      unawaited(_expertMode.load());
+    }
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   Future<void> _syncDeviceFilaments() async {
     if (!mounted) return;
@@ -40,16 +84,22 @@ class _SettingsPanelState extends State<SettingsPanel> {
         final count = await c.syncFilamentsFromAms();
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Synchronized $count filaments from AMS.')),
+          SnackBar(
+            content: Text(
+              context.tr('Synchronized {0} filaments from AMS.', [count]),
+            ),
+          ),
         );
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text(
-              'Connect your Bambu Lab printer in the Device tab to sync AMS trays.',
+            content: Text(
+              context.tr(
+                'Connect your Bambu Lab printer in the Device tab to sync AMS trays.',
+              ),
             ),
             action: SnackBarAction(
-              label: 'Device',
+              label: context.tr('Device'),
               onPressed: () => c.setTab(2),
             ),
           ),
@@ -61,7 +111,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${c.printer.label} · Toolheads'),
+        title: Text(ctx.tr('{0} · Toolheads', [c.printer.label])),
         content: SizedBox(
           width: 400,
           child: Column(
@@ -70,8 +120,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
             children: [
               Text(
                 c.isFixedMultiExtruder
-                    ? 'This Orca profile provides ${c.printer.extruders} fixed physical toolheads (T0–T${c.printer.extruders - 1}).'
-                    : 'Multi-material slots mapped across ${c.printer.extruders} extruder(s).',
+                    ? ctx.tr(
+                        'This Orca profile provides {0} fixed physical toolheads (T0–T{1}).',
+                        [c.printer.extruders, c.printer.extruders - 1],
+                      )
+                    : ctx.tr(
+                        'Multi-material slots mapped across {0} extruder(s).',
+                        [c.printer.extruders],
+                      ),
                 style: const TextStyle(fontSize: 12, color: Colors.white70),
               ),
               const SizedBox(height: 12),
@@ -136,7 +192,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 size: 15,
                 color: Color(0xffffb74d),
               ),
-              label: const Text('Nozzle sizes (Exp.)'),
+              label: Text(ctx.tr('Nozzle sizes (Exp.)')),
             ),
           if (c.isMultiExtruder)
             TextButton(
@@ -147,11 +203,11 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 c.autoCalculateFlushVolumes();
                 Navigator.pop(ctx);
               },
-              child: const Text('Reset 1:1 mapping'),
+              child: Text(ctx.tr('Reset 1:1 mapping')),
             ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
+            child: Text(ctx.tr('Close')),
           ),
         ],
       ),
@@ -168,7 +224,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     height: 24,
     child: IconButton(
       key: key,
-      tooltip: tooltip,
+      tooltip: context.tr(tooltip),
       padding: EdgeInsets.zero,
       onPressed: onPressed,
       icon: Opacity(
@@ -206,10 +262,10 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 height: 16,
               ),
               const SizedBox(width: 7),
-              const Expanded(
+              Expanded(
                 child: Text(
-                  'Filament',
-                  style: TextStyle(
+                  context.tr('Filament'),
+                  style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: Color(0xffefeff0),
@@ -304,11 +360,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         height: 15,
                       ),
                       const SizedBox(width: 6),
-                      const Text(
-                        'Add Mixed Filament',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Color(0xffd8d8dc),
+                      Flexible(
+                        child: Text(
+                          context.tr('Add Mixed Filament'),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xffd8d8dc),
+                          ),
                         ),
                       ),
                     ],
@@ -322,10 +381,10 @@ class _SettingsPanelState extends State<SettingsPanel> {
             padding: const EdgeInsets.fromLTRB(10, 4, 8, 2),
             child: Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Mixed Filament',
-                    style: TextStyle(
+                    context.tr('Mixed Filament'),
+                    style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                       color: Color(0xffb2b3b5),
@@ -394,10 +453,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
     final label = c.filamentNames[slot];
     final badgeText = isMixed ? 'M$mixedNumber' : '${slot + 1}';
     final tooltipText = isMixed
-        ? 'Mixed Filament $mixedNumber ($label)'
+        ? context.tr('Mixed Filament {0} ({1})', [mixedNumber, label])
         : c.isMultiExtruder
-        ? 'Filament ${slot + 1} · ${c.toolheadLabelForSlot(slot)} · $label'
-        : 'Filament ${slot + 1} · $label';
+        ? context.tr('Filament {0} · {1} · {2}', [
+            slot + 1,
+            context.tr(c.toolheadLabelForSlot(slot)),
+            label,
+          ])
+        : context.tr('Filament {0} · {1}', [slot + 1, label]);
 
     void openEditor() => showFilamentSlotDialog(
       context,
@@ -405,12 +468,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
       slot,
       onChoosePreset: () => _selectPreset(c.filaments, true, slot: slot),
       onSavePreset: () => _savePreset(true, slot),
+      onOpenSettings: (context) =>
+          _openDomainSettings(context, filamentSlot: slot),
     );
 
     return Row(
       children: [
         Tooltip(
-          message: '$tooltipText (tap to change color)',
+          message: context.tr('{0} (tap to change color)', [tooltipText]),
           child: InkWell(
             key: Key('filament-color-$slot'),
             borderRadius: BorderRadius.circular(2),
@@ -491,7 +556,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
           height: 24,
           child: IconButton(
             key: Key('filament-edit-$slot'),
-            tooltip: 'Edit filament ${slot + 1}',
+            tooltip: context.tr('Edit filament {0}', [slot + 1]),
             padding: EdgeInsets.zero,
             onPressed: c.busy ? null : openEditor,
             icon: SvgPicture.asset(
@@ -535,30 +600,120 @@ class _SettingsPanelState extends State<SettingsPanel> {
       await c.savePrinterConnection(result.config!);
     }
   }
-  static const tabs = [
-    'Quality',
-    'Strength',
-    'Speed',
-    'Supports',
-    'Other',
-    'Filament',
-    'Printer',
-  ];
+
+  static const _processFields = {
+    'Quality': [
+      'layer_height',
+      'initial_layer_print_height',
+      'line_width',
+      'seam_position',
+      'wall_generator',
+      'ironing_type',
+    ],
+    'Strength': [
+      'wall_loops',
+      'top_shell_layers',
+      'bottom_shell_layers',
+      'sparse_infill_density',
+      'sparse_infill_pattern',
+    ],
+    'Speed': [
+      'initial_layer_speed',
+      'outer_wall_speed',
+      'inner_wall_speed',
+      'sparse_infill_speed',
+      'travel_speed',
+    ],
+    'Supports': [
+      'enable_support',
+      'support_type',
+      'support_style',
+      'support_on_build_plate_only',
+      'support_threshold_angle',
+      'support_top_z_distance',
+    ],
+    'Other': [
+      'skirt_loops',
+      'brim_type',
+      'brim_width',
+      'enable_prime_tower',
+      'print_sequence',
+    ],
+  };
+
+  static const _commonFields = {
+    ..._processFields,
+    'Filament': [
+      'nozzle_temperature',
+      'nozzle_temperature_initial_layer',
+      'filament_flow_ratio',
+      'filament_max_volumetric_speed',
+      'fan_min_speed',
+      'fan_max_speed',
+    ],
+    'Printer': [
+      'curr_bed_type',
+      'nozzle_diameter',
+      'printable_height',
+      'min_layer_height',
+      'max_layer_height',
+    ],
+  };
+
+  static const _internalFields = {
+    'extruder',
+    'filament_dev_value_count',
+    'filament_extruder_variant',
+    'filament_ids',
+    'filament_map',
+    'filament_map_2',
+    'filament_map_mode',
+    'filament_self_index',
+    'filament_volume_map',
+    'physical_extruder_map',
+    'print_extruder_variant',
+    'printer_model',
+    'printer_variant',
+  };
+
+  bool _isManualSetting(Map<String, dynamic> field) {
+    final key = field['key'] as String;
+    return !_internalFields.contains(key) && !key.endsWith('_settings_id');
+  }
+
+  static final _commonCategories = {
+    for (final entry in _commonFields.entries)
+      for (final key in entry.value) key: entry.key,
+  };
+  static final _commonRanks = Map<String, int>.fromIterables(
+    _commonCategories.keys,
+    Iterable<int>.generate(_commonCategories.length),
+  );
+
   String _category(Map<String, dynamic> f) {
-    final k = f['key'] as String, cat = (f['category'] as String).toLowerCase();
-    if (k.contains('gcode') ||
-        k.startsWith('printer') ||
-        k.startsWith('machine') ||
-        k.contains('printable') ||
-        k.contains('bed_type')) {
-      return 'Printer';
+    final k = f['key'] as String;
+    if (k == 'curr_bed_type' || f['printerOption'] == true) return 'Printer';
+    if (c.filamentKeys.contains(k)) return 'Filament';
+    final commonCategory = _commonCategories[k];
+    if (commonCategory != null) return commonCategory;
+    if (!c.processKeys.contains(k)) {
+      if (k.startsWith('filament_') ||
+          k.startsWith('fan_') ||
+          k.contains('temperature') ||
+          k.endsWith('_temp') ||
+          k.contains('_plate_temp')) {
+        return 'Filament';
+      }
+      if (k.contains('gcode') ||
+          k.startsWith('printer') ||
+          k.startsWith('machine') ||
+          k.contains('printable') ||
+          k.contains('bed_type') ||
+          k == 'nozzle_diameter') {
+        return 'Printer';
+      }
     }
-    if (k.startsWith('filament') ||
-        k.contains('temperature') ||
-        k.endsWith('_temp') ||
-        k.startsWith('nozzle_temperature')) {
-      return 'Filament';
-    }
+    final cat = (f['category'] as String).toLowerCase();
     if (k.startsWith('support') ||
         k == 'enable_support' ||
         cat.contains('support')) {
@@ -583,47 +738,63 @@ class _SettingsPanelState extends State<SettingsPanel> {
     return 'Other';
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final filtered = c.fields
-        .where(
-          (f) =>
-              f['key'] != 'extruder' &&
-              (advanced || (f['mode'] as int) == 0) &&
-              (query.isNotEmpty
-                  ? '${f['label']} ${f['key']} ${f['tooltip']}'
-                        .toLowerCase()
-                        .contains(query.toLowerCase())
-                  : _category(f) == category),
-        )
-        .toList();
-    const order = [
-      'layer_height',
-      'initial_layer_print_height',
-      'line_width',
-      'outer_wall_line_width',
-      'inner_wall_line_width',
-      'seam_position',
-      'wall_loops',
-      'top_shell_layers',
-      'bottom_shell_layers',
-      'sparse_infill_density',
-      'sparse_infill_pattern',
-      'enable_support',
-      'support_type',
-      'support_style',
-    ];
-    int rank(Map<String, dynamic> f) {
-      final i = order.indexOf(f['key'] as String);
-      return i < 0 ? 1000 : i;
-    }
+  String _fieldLabel(Map<String, dynamic> field) =>
+      _fieldLabels[field['key']] ?? field['label'] as String;
 
-    filtered.sort((a, b) {
+  bool _matchesSearch(
+    BuildContext context,
+    Map<String, dynamic> field,
+    String query,
+  ) {
+    if (query.isEmpty) return true;
+    final label = _fieldLabel(field);
+    final tooltip = field['tooltip'] as String;
+    return ('$label ${field['key']} $tooltip '
+            '${context.tr(label)} ${context.tr(tooltip)}')
+        .toLowerCase()
+        .contains(query);
+  }
+
+  List<Map<String, dynamic>> _visibleFields(
+    Iterable<Map<String, dynamic>> matching,
+    bool expertMode,
+  ) {
+    final fields = matching
+        .where((f) => expertMode || _commonCategories.containsKey(f['key']))
+        .toList();
+    int rank(Map<String, dynamic> f) =>
+        _commonRanks[f['key']] ?? _commonRanks.length;
+    fields.sort((a, b) {
       final r = rank(a).compareTo(rank(b));
-      return r == 0
-          ? (a['label'] as String).compareTo(b['label'] as String)
-          : r;
+      return r == 0 ? _fieldLabel(a).compareTo(_fieldLabel(b)) : r;
     });
+    return fields;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      ListenableBuilder(listenable: _expertMode, builder: _buildPanel);
+
+  Widget _buildPanel(BuildContext context, Widget? child) {
+    final query = _search.text.trim().toLowerCase();
+    final isSearching = query.isNotEmpty;
+    final expertMode = _expertMode.enabled;
+    final toolheads = c.isFixedMultiExtruder
+        ? context.tr('Toolheads: {0}', [c.printer.extruders])
+        : c.isMultiExtruder
+        ? context.tr('Nozzles: {0} + AMS', [c.printer.extruders])
+        : context.tr(
+            c.supportsMultiColor ? 'AMS / Multi-color' : 'Single color',
+          );
+
+    final matching = c.fields.where(_isManualSetting).where((f) {
+      final fieldCategory = _category(f);
+      return _processFields.containsKey(fieldCategory) &&
+          (isSearching
+              ? _matchesSearch(context, f, query)
+              : fieldCategory == category);
+    });
+    final filtered = _visibleFields(matching, expertMode);
     return ColoredBox(
       color: panelColor,
       child: Column(
@@ -683,6 +854,29 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
+                          color: orcaInputBg,
+                          border: Border.all(color: orcaInputBorder),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: IconButton(
+                          key: const Key('printer-edit'),
+                          tooltip: context.tr('Printer settings'),
+                          padding: EdgeInsets.zero,
+                          onPressed: c.busy
+                              ? null
+                              : () => _openDomainSettings(context),
+                          icon: const Icon(
+                            Icons.edit_outlined,
+                            size: 16,
+                            color: Color(0xffd0d0d5),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
                           color: c.activePrinterConnection != null
                               ? orcaActiveFill
                               : orcaInputBg,
@@ -695,7 +889,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         ),
                         child: IconButton(
                           key: const Key('sidebar-printer-wifi'),
-                          tooltip: 'Printer Wi-Fi connection',
+                          tooltip: context.tr('Printer Wi-Fi connection'),
                           padding: EdgeInsets.zero,
                           onPressed: c.busy ? null : _openPrinterConnection,
                           icon: Icon(
@@ -716,8 +910,8 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     children: [
                       Expanded(
                         child: Text(
-                          '${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} × ${c.printer.height.toInt()} mm · ${c.nozzleSummaryLabel} · '
-                          '${c.isFixedMultiExtruder ? 'Toolheads: ${c.printer.extruders}' : c.isMultiExtruder ? 'Nozzles: ${c.printer.extruders} + AMS' : c.supportsMultiColor ? 'AMS / Multi-color' : 'Single color'}',
+                          '${c.printer.bed.toInt()} × ${c.printer.depth.toInt()} × ${c.printer.height.toInt()} mm · ${context.tr(c.nozzleSummaryLabel)} · '
+                          '$toolheads',
                           style: TextStyle(
                             fontSize: 11,
                             color: c.hasMixedNozzleSizes
@@ -763,7 +957,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                                     const SizedBox(width: 3),
                                   ],
                                   Text(
-                                    'Nozzles',
+                                    context.tr('Nozzles'),
                                     style: TextStyle(
                                       fontSize: 10.5,
                                       fontWeight: FontWeight.w600,
@@ -793,18 +987,20 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Row(
+                        Row(
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.warning_amber_rounded,
                               size: 15,
                               color: Color(0xffffb74d),
                             ),
-                            SizedBox(width: 5),
+                            const SizedBox(width: 5),
                             Expanded(
                               child: Text(
-                                'EXPERIMENTAL: Mixed nozzles active',
-                                style: TextStyle(
+                                context.tr(
+                                  'EXPERIMENTAL: Mixed nozzles active',
+                                ),
+                                style: const TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.w700,
                                   color: Color(0xffffcc80),
@@ -816,7 +1012,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         const SizedBox(height: 3),
                         Text(
                           '${c.perToolheadNozzleSummary}\n'
-                          'Shared layer height ≤ ${MixedNozzleHelper.recommendedMaxLayerHeight(c.minNozzleDiameter).toStringAsFixed(2)} mm · Prime Tower experimental. Verify Preview & offsets before printing.',
+                          '${context.tr('Shared layer height ≤ {0} mm · Prime Tower experimental. Verify Preview & offsets before printing.', [MixedNozzleHelper.recommendedMaxLayerHeight(c.minNozzleDiameter).toStringAsFixed(2)])}',
                           style: const TextStyle(
                             fontSize: 10.5,
                             height: 1.3,
@@ -840,9 +1036,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
                               onPressed: c.busy
                                   ? null
                                   : () => showMixedNozzlesDialog(context, c),
-                              child: const Text(
-                                'Edit',
-                                style: TextStyle(fontSize: 11),
+                              child: Text(
+                                context.tr('Edit'),
+                                style: const TextStyle(fontSize: 11),
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -860,9 +1056,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
                               onPressed: c.busy
                                   ? null
                                   : c.resetUniformNozzleDiameters,
-                              child: const Text(
-                                'Reset',
-                                style: TextStyle(fontSize: 11),
+                              child: Text(
+                                context.tr('Reset'),
+                                style: const TextStyle(fontSize: 11),
                               ),
                             ),
                           ],
@@ -876,143 +1072,136 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   Icons.layers_outlined,
                   trailing: _scopeSegmentedToggle(),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
-                  child: Row(
-                    children: [
-                      if (objectMode && c.selection != null)
-                        Expanded(
-                          child: Text(
-                            c.selection!.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: orcaAccent,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        )
-                      else
-                        const Spacer(),
-                      const Text(
-                        'Advanced',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Color(0xffb2b3b5),
-                        ),
+                if (objectMode && c.selection != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+                    child: Text(
+                      c.selection!.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: orcaAccent,
+                        fontWeight: FontWeight.w500,
                       ),
-                      const SizedBox(width: 6),
-                      SizedBox(
-                        height: 24,
-                        child: FittedBox(
-                          fit: BoxFit.contain,
-                          child: Switch(
-                            value: advanced,
-                            activeThumbColor: Colors.white,
-                            activeTrackColor: orcaAccent,
-                            inactiveThumbColor: const Color(0xffd8d9d9),
-                            inactiveTrackColor: const Color(0xff242428),
-                            onChanged: (v) => setState(() => advanced = v),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                _advancedToggle(context, const Key('expert-mode-switch')),
                 _preset(
-                  c.processName.isEmpty ? 'Select process' : c.processName,
+                  c.processName.isEmpty
+                      ? context.tr('Select process')
+                      : c.processName,
                   c.processes,
                   false,
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+                  padding: const EdgeInsets.fromLTRB(10, 2, 10, 0),
                   child: SizedBox(
                     height: 34,
                     child: TextField(
+                      controller: _search,
                       style: const TextStyle(
                         fontSize: 12,
                         color: Color(0xffefeff0),
                       ),
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(
                           Icons.search,
                           size: 16,
                           color: Color(0xff9a9aa2),
                         ),
-                        prefixIconConstraints: BoxConstraints(
+                        prefixIconConstraints: const BoxConstraints(
                           minWidth: 32,
                           minHeight: 32,
                         ),
-                        contentPadding: EdgeInsets.symmetric(
+                        suffixIcon: _search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: context.tr('Clear search'),
+                                iconSize: 16,
+                                onPressed: () => setState(_search.clear),
+                                icon: const Icon(Icons.close),
+                              ),
+                        suffixIconConstraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 34,
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
                           horizontal: 8,
                           vertical: 0,
                         ),
-                        hintText: 'Search settings',
-                        hintStyle: TextStyle(
+                        hintText: context.tr('Search settings'),
+                        hintStyle: const TextStyle(
                           fontSize: 12,
                           color: Color(0xff818183),
                         ),
                       ),
-                      onChanged: (v) => setState(() => query = v),
+                      onChanged: (_) => setState(() {}),
                     ),
                   ),
                 ),
                 Container(
                   decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: Color(0xff44444c))),
+                    border: Border(
+                      bottom: BorderSide(color: Color(0xff44444c)),
+                    ),
                   ),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: tabs
-                          .map(
-                            (t) => InkWell(
-                              onTap: () => setState(() => category = t),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  border: Border(
-                                    bottom: BorderSide(
-                                      color: t == category
-                                          ? orcaAccent
-                                          : Colors.transparent,
-                                      width: 2,
-                                    ),
-                                  ),
-                                ),
-                                child: Text(
-                                  t,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: t == category
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                    color: t == category
-                                        ? Colors.white
-                                        : const Color(0xff9a9aa2),
-                                  ),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceEvenly,
+                    children: [
+                      for (final t in _processFields.keys)
+                        InkWell(
+                          key: ValueKey('settings-category-$t'),
+                          onTap: () => setState(() {
+                            category = t;
+                            _search.clear();
+                          }),
+                          child: Container(
+                            constraints: const BoxConstraints(minWidth: 48),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4.5,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              border: Border(
+                                bottom: BorderSide(
+                                  color: t == category
+                                      ? orcaAccent
+                                      : Colors.transparent,
+                                  width: 2,
                                 ),
                               ),
                             ),
-                          )
-                          .toList(),
-                    ),
+                            child: Text(
+                              context.tr(t),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: t == category
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: t == category
+                                    ? Colors.white
+                                    : const Color(0xff9a9aa2),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 if (filtered.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Text(
-                      c.fields.isEmpty
-                          ? 'Loading presets …'
-                          : 'No matching settings.',
-                    ),
+                  _emptySettings(
+                    context,
+                    searching: isSearching,
+                    hasHiddenMatches: matching.isNotEmpty,
                   ),
-                for (final field in filtered) _field(field),
+                for (final field in filtered)
+                  _field(
+                    context,
+                    field,
+                    perObject: objectMode && c.selection != null,
+                  ),
               ],
             ),
           ),
@@ -1027,7 +1216,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 const Icon(Icons.tune, size: 14, color: Color(0xff8e8e93)),
                 const SizedBox(width: 6),
                 Text(
-                  '${c.fields.length} engine settings',
+                  context.tr('{0} engine settings', [c.fields.length]),
                   style: const TextStyle(
                     fontSize: 10,
                     color: Color(0xff8e8e93),
@@ -1037,6 +1226,157 @@ class _SettingsPanelState extends State<SettingsPanel> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _advancedToggle(BuildContext context, Key key) => Material(
+    type: MaterialType.transparency,
+    child: SwitchTheme(
+      data: SwitchTheme.of(context).copyWith(padding: EdgeInsets.zero),
+      child: SwitchListTile(
+        key: key,
+        value: _expertMode.enabled,
+        dense: true,
+        controlAffinity: ListTileControlAffinity.leading,
+        contentPadding: const EdgeInsets.symmetric(horizontal: _processInset),
+        activeThumbColor: Colors.white,
+        activeTrackColor: orcaAccent,
+        inactiveThumbColor: const Color(0xffd8d9d9),
+        inactiveTrackColor: orcaInputBg,
+        onChanged: _expertMode.setEnabled,
+        title: Text(
+          context.tr('Advanced settings'),
+          style: const TextStyle(fontSize: 12, color: Color(0xffb2b3b5)),
+        ),
+      ),
+    ),
+  );
+
+  Widget _emptySettings(
+    BuildContext context, {
+    required bool searching,
+    required bool hasHiddenMatches,
+  }) => Padding(
+    padding: const EdgeInsets.all(20),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          context.tr(
+            c.fields.isEmpty
+                ? 'Loading presets …'
+                : searching
+                ? 'No matching settings.'
+                : 'No settings in this category.',
+          ),
+        ),
+        if (hasHiddenMatches)
+          Text(
+            context.tr(
+              searching
+                  ? 'Turn on Advanced settings to search all settings.'
+                  : 'Turn on Advanced settings to see more settings.',
+            ),
+            style: const TextStyle(fontSize: 12, color: Color(0xffb2b3b5)),
+          ),
+      ],
+    ),
+  );
+
+  Future<void> _openDomainSettings(
+    BuildContext context, {
+    int? filamentSlot,
+  }) async {
+    final isFilament = filamentSlot != null;
+    final domain = isFilament ? 'Filament' : 'Printer';
+    final listenable = Listenable.merge([c, _expertMode]);
+    var query = '';
+    await showDialog<void>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) => ListenableBuilder(
+          listenable: listenable,
+          builder: (context, _) {
+            final matching = c.fields
+                .where(_isManualSetting)
+                .where(
+                  (f) =>
+                      _category(f) == domain &&
+                      _matchesSearch(context, f, query),
+                );
+            final fields = _visibleFields(matching, _expertMode.enabled);
+            return AlertDialog(
+              title: Text(
+                context.tr(
+                  isFilament ? 'Filament settings' : 'Printer settings',
+                ),
+              ),
+              content: SizedBox(
+                width: 520,
+                height: 440,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (filamentSlot != null &&
+                        filamentSlot < c.filamentNames.length)
+                      Text(
+                        '${filamentSlot + 1} · ${c.filamentNames[filamentSlot]}',
+                      )
+                    else if (!isFilament)
+                      Text(c.printer.presetName),
+                    const SizedBox(height: 8),
+                    TextField(
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(Icons.search),
+                        hintText: context.tr('Search settings'),
+                      ),
+                      onChanged: (value) =>
+                          setState(() => query = value.trim().toLowerCase()),
+                    ),
+                    _advancedToggle(
+                      context,
+                      Key('${domain.toLowerCase()}-settings-advanced'),
+                    ),
+                    Expanded(
+                      child: fields.isEmpty
+                          ? SingleChildScrollView(
+                              child: _emptySettings(
+                                context,
+                                searching: query.isNotEmpty,
+                                hasHiddenMatches: matching.isNotEmpty,
+                              ),
+                            )
+                          : LayoutBuilder(
+                              builder: (context, constraints) {
+                                final valueWidth =
+                                    !isFilament && constraints.maxWidth >= 320
+                                    ? 168.0
+                                    : _defaultValueWidth;
+                                return ListView.builder(
+                                  itemCount: fields.length,
+                                  itemBuilder: (context, index) => _field(
+                                    context,
+                                    fields[index],
+                                    filamentSlot: filamentSlot,
+                                    valueWidth: valueWidth,
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(context.tr('Close')),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -1052,7 +1392,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
           borderRadius: BorderRadius.circular(11),
         ),
         child: Text(
-          label,
+          context.tr(label),
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w600,
@@ -1073,40 +1413,42 @@ class _SettingsPanelState extends State<SettingsPanel> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          seg(
-            'Global',
-            !objectMode,
-            () => setState(() => objectMode = false),
-          ),
+          seg('Global', !objectMode, () => setState(() => objectMode = false)),
           seg(
             'Objects',
             objectMode,
-            c.selection == null ? null : () => setState(() => objectMode = true),
+            c.selection == null
+                ? null
+                : () => setState(() => objectMode = true),
           ),
         ],
       ),
     );
   }
 
-  Widget _comboBox({required VoidCallback? onTap, required Widget child}) =>
-      Material(
-        color: orcaInputBg,
-        borderRadius: BorderRadius.circular(4),
-        child: InkWell(
-          onTap: onTap,
+  Widget _comboBox({
+    Key? key,
+    required VoidCallback? onTap,
+    required Widget child,
+  }) => Material(
+    key: key,
+    color: orcaInputBg,
+    borderRadius: BorderRadius.circular(4),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        height: 34,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          border: Border.all(color: orcaInputBorder),
           borderRadius: BorderRadius.circular(4),
-          child: Container(
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            decoration: BoxDecoration(
-              border: Border.all(color: orcaInputBorder),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            alignment: Alignment.centerLeft,
-            child: child,
-          ),
         ),
-      );
+        alignment: Alignment.centerLeft,
+        child: child,
+      ),
+    ),
+  );
 
   Widget _heading(
     String label,
@@ -1128,7 +1470,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
         const SizedBox(width: 7),
         Expanded(
           child: Text(
-            label,
+            context.tr(label),
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontWeight: FontWeight.w600,
@@ -1152,7 +1494,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
         ? c.filamentColors[slot]
         : orcaAccent;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+      padding: const EdgeInsets.fromLTRB(_processInset, 6, _processInset, 4),
       child: Row(
         children: [
           if (filament) ...[
@@ -1177,6 +1519,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
           ],
           Expanded(
             child: _comboBox(
+              key: filament ? null : const Key('process-preset'),
               onTap: c.busy || entries.isEmpty
                   ? null
                   : () => _selectPreset(entries, filament, slot: slot),
@@ -1208,9 +1551,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
             width: 30,
             height: 30,
             child: IconButton(
-              tooltip: filament
-                  ? 'Save filament preset'
-                  : 'Save process preset',
+              tooltip: context.tr(
+                filament ? 'Save filament preset' : 'Save process preset',
+              ),
               padding: EdgeInsets.zero,
               icon: const Icon(
                 Icons.save_outlined,
@@ -1224,36 +1567,42 @@ class _SettingsPanelState extends State<SettingsPanel> {
       ),
     );
   }
+
   Future<void> _savePreset(bool filament, int slot) async {
     final controller = TextEditingController(
-      text:
-          '${filament ? c.filamentNames[slot] : c.processName} · Custom preset',
+      text: context.tr('{0} · Custom preset', [
+        filament ? c.filamentNames[slot] : c.processName,
+      ]),
     );
     final apply = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(filament ? 'Save filament preset' : 'Save process preset'),
+        title: Text(
+          ctx.tr(filament ? 'Save filament preset' : 'Save process preset'),
+        ),
         content: SizedBox(
           width: 420,
           child: TextField(
             controller: controller,
             autofocus: true,
             maxLength: 80,
-            decoration: const InputDecoration(
-              labelText: 'Name',
-              helperText:
-                  'Using the same name replaces the custom preset for this printer.',
+            decoration: InputDecoration(
+              labelText: ctx.tr('Name'),
+              helperText: ctx.tr(
+                'Using the same name replaces the custom preset for this printer.',
+              ),
+              helperMaxLines: 3,
             ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
+            child: Text(ctx.tr('Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save'),
+            child: Text(ctx.tr('Save')),
           ),
         ],
       ),
@@ -1277,7 +1626,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: Text(filament ? 'Filament preset' : 'Process preset'),
+          title: Text(ctx.tr(filament ? 'Filament preset' : 'Process preset')),
           content: SizedBox(
             width: 580,
             height: 470,
@@ -1285,9 +1634,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
               children: [
                 TextField(
                   autofocus: true,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'Search presets',
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: ctx.tr('Search presets'),
                   ),
                   onChanged: (v) => set(() => search = v),
                 ),
@@ -1305,34 +1654,36 @@ class _SettingsPanelState extends State<SettingsPanel> {
                             title: Text(e['name'] as String),
                             subtitle: e['user'] == true
                                 ? Text(
-                                    defaultTargetPlatform ==
-                                            TargetPlatform.android
-                                        ? 'Custom preset · On this tablet'
-                                        : 'Custom preset · On this iPad',
+                                    ctx.tr(
+                                      defaultTargetPlatform ==
+                                              TargetPlatform.android
+                                          ? 'Custom preset · On this tablet'
+                                          : 'Custom preset · On this iPad',
+                                    ),
                                   )
                                 : null,
                             trailing: e['user'] == true
                                 ? IconButton(
-                                    tooltip: 'Delete custom preset',
+                                    tooltip: ctx.tr('Delete custom preset'),
                                     icon: const Icon(Icons.delete_outline),
                                     onPressed: () async {
                                       final remove = await showDialog<bool>(
                                         context: ctx,
                                         builder: (dialog) => AlertDialog(
-                                          title: const Text(
-                                            'Delete user preset?',
+                                          title: Text(
+                                            dialog.tr('Delete user preset?'),
                                           ),
                                           content: Text(e['name'] as String),
                                           actions: [
                                             TextButton(
                                               onPressed: () =>
                                                   Navigator.pop(dialog),
-                                              child: const Text('Cancel'),
+                                              child: Text(dialog.tr('Cancel')),
                                             ),
                                             FilledButton(
                                               onPressed: () =>
                                                   Navigator.pop(dialog, true),
-                                              child: const Text('Delete'),
+                                              child: Text(dialog.tr('Delete')),
                                             ),
                                           ],
                                         ),
@@ -1362,7 +1713,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Close'),
+              child: Text(ctx.tr('Close')),
             ),
           ],
         ),
@@ -1377,15 +1728,45 @@ class _SettingsPanelState extends State<SettingsPanel> {
     }
   }
 
-  Widget _field(Map<String, dynamic> f) {
-    final key = f['key'] as String,
-        value = c.setting(key, perObject: objectMode),
-        type = f['type'] as int,
-        unit = (f['unit'] as String?) ?? '';
-    final modified = objectMode
-        ? c.selection?.overrides.containsKey(key) ?? false
-        : c.overrides.containsKey(key);
+  String _enumLabel(
+    BuildContext context,
+    Map<String, dynamic> field,
+    String value,
+  ) {
+    final index = (field['enumValues'] as List?)?.indexOf(value) ?? -1;
+    if (index < 0) return value;
+    final labels = field['enumLabels'] as List?;
+    final label = labels != null && index < labels.length
+        ? labels[index] as String
+        : '';
+    return context.tr(label.isEmpty ? value : label);
+  }
+
+  Widget _field(
+    BuildContext context,
+    Map<String, dynamic> f, {
+    bool perObject = false,
+    int? filamentSlot,
+    double valueWidth = _defaultValueWidth,
+  }) {
+    final key = f['key'] as String;
+    final fieldType = f['type'] as int;
+    final isVector = (fieldType & 0x4000) != 0 || c.baseProfile[key] is List;
+    final slot = isVector ? filamentSlot : null;
+    final shared =
+        filamentSlot != null && slot == null && c.filamentNames.length > 1;
+    final type = filamentSlot == null ? fieldType : fieldType & ~0x4000;
+    final value = c.setting(key, perObject: perObject, filamentSlot: slot);
+    final unit = context.tr((f['unit'] as String?) ?? '');
+    final modified = c.isSettingModified(
+      key,
+      perObject: perObject,
+      filamentSlot: slot,
+    );
     final disabled = c.busy || f['readonly'] == true;
+    void setValue(String value) =>
+        c.setSetting(key, value, perObject: perObject, filamentSlot: slot);
+
     return Container(
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Color(0xff38383f))),
@@ -1395,22 +1776,35 @@ class _SettingsPanelState extends State<SettingsPanel> {
         children: [
           Expanded(
             child: Tooltip(
-              message: f['tooltip'] as String,
-              child: Text(
-                f['label'] as String,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: modified
-                      ? orcaModifiedColor
-                      : const Color(0xffd6d6da),
-                ),
+              message: context.tr(f['tooltip'] as String),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr(_fieldLabel(f)),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: modified
+                          ? orcaModifiedColor
+                          : const Color(0xffd6d6da),
+                    ),
+                  ),
+                  if (shared)
+                    Text(
+                      context.tr('Shared by all filaments'),
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: Color(0xffb2b3b5),
+                      ),
+                    ),
+                ],
               ),
             ),
           ),
           const SizedBox(width: 6),
           if (type == 8)
             SizedBox(
-              width: 108,
+              width: valueWidth,
               height: 28,
               child: Align(
                 alignment: Alignment.centerLeft,
@@ -1420,23 +1814,32 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   onChanged: disabled
                       ? null
-                      : (v) => c.setSetting(
-                          key,
-                          v == true ? '1' : '0',
-                          perObject: objectMode,
-                        ),
+                      : (v) => setValue(v == true ? '1' : '0'),
                 ),
               ),
             )
           else
             SizedBox(
-              width: 108,
+              width: valueWidth,
               child: Material(
                 color: disabled ? const Color(0xff333337) : orcaInputBg,
                 borderRadius: BorderRadius.circular(3),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(3),
-                  onTap: disabled ? null : () => _edit(f, value),
+                  onTap: disabled
+                      ? null
+                      : () async {
+                          final result = await _edit(
+                            context,
+                            f,
+                            value,
+                            type,
+                            singleFilamentValue: slot != null,
+                          );
+                          if (result != null && context.mounted) {
+                            setValue(result);
+                          }
+                        },
                   child: Container(
                     height: 28,
                     padding: const EdgeInsets.symmetric(horizontal: 7),
@@ -1458,7 +1861,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         ],
                         Expanded(
                           child: Text(
-                            value.replaceAll('\n', ' ↵ '),
+                            type == 9
+                                ? _enumLabel(context, f, value)
+                                : value.replaceAll('\n', ' ↵ '),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -1490,8 +1895,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
             child: modified
                 ? IconButton(
                     padding: EdgeInsets.zero,
-                    tooltip: 'Reset to preset value',
-                    onPressed: () => c.resetSetting(key, perObject: objectMode),
+                    tooltip: context.tr('Reset to preset value'),
+                    onPressed: disabled
+                        ? null
+                        : () => c.resetSetting(
+                            key,
+                            perObject: perObject,
+                            filamentSlot: slot,
+                          ),
                     icon: const Icon(
                       Icons.undo,
                       size: 14,
@@ -1505,16 +1916,53 @@ class _SettingsPanelState extends State<SettingsPanel> {
     );
   }
 
-  Future<void> _edit(Map<String, dynamic> f, String value) async {
+  Future<String?> _edit(
+    BuildContext context,
+    Map<String, dynamic> f,
+    String value,
+    int type, {
+    required bool singleFilamentValue,
+  }) {
     var draft = value;
     String? validation;
     final choices = (f['enumValues'] as List).cast<String>();
-    final type = f['type'] as int;
-    final result = await showDialog<String>(
+    final printerVector = (type & 0x4000) != 0 && _category(f) == 'Printer';
+    final numericType = printerVector ? type & ~0x4000 : type;
+    final isNumeric = const {1, 2, 4, 5}.contains(numericType);
+    final schemaValue = c.values[f['key']] ?? f['value'] as String?;
+    final presetParts = (schemaValue?.isNotEmpty == true ? schemaValue! : value)
+        .split(',');
+    final allowsNil =
+        (printerVector || singleFilamentValue) &&
+        (f['nullable'] == true ||
+            value.split(',').any((part) => part.trim() == 'nil') ||
+            presetParts.any((part) => part.trim() == 'nil'));
+
+    bool validNumber(String part) {
+      var literal = part.trim();
+      if (allowsNil && literal == 'nil') return true;
+      final allowsPercent = numericType == 4 || numericType == 5;
+      if (allowsPercent && literal.endsWith('%')) {
+        literal = literal.substring(0, literal.length - 1).trimRight();
+      }
+      final num? number = numericType == 2
+          ? int.tryParse(literal, radix: 10)
+          : double.tryParse(literal);
+      final min = f['min'] as num?;
+      final max = f['max'] as num?;
+      return number != null &&
+          number.isFinite &&
+          (numericType != 2 ||
+              (number >= -0x80000000 && number <= 0x7fffffff)) &&
+          (min == null || number >= min) &&
+          (max == null || number <= max);
+    }
+
+    return showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: Text(f['label'] as String),
+          title: Text(ctx.tr(_fieldLabel(f))),
           content: SizedBox(
             width: 560,
             child: SingleChildScrollView(
@@ -1523,7 +1971,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    f['tooltip'] as String,
+                    ctx.tr(f['tooltip'] as String),
                     style: const TextStyle(fontSize: 12, color: Colors.white60),
                   ),
                   const SizedBox(height: 18),
@@ -1535,7 +1983,10 @@ class _SettingsPanelState extends State<SettingsPanel> {
                           .map(
                             (v) => DropdownMenuItem(
                               value: v,
-                              child: Text(v, overflow: TextOverflow.ellipsis),
+                              child: Text(
+                                _enumLabel(ctx, f, v),
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           )
                           .toList(),
@@ -1549,8 +2000,10 @@ class _SettingsPanelState extends State<SettingsPanel> {
                       minLines: f['multiline'] == true ? 5 : 1,
                       maxLines: f['multiline'] == true ? 12 : 1,
                       decoration: InputDecoration(
-                        labelText: f['unit'] as String,
-                        errorText: validation,
+                        labelText: ctx.tr(f['unit'] as String),
+                        errorText: validation == null
+                            ? null
+                            : ctx.tr(validation!),
                       ),
                     ),
                   const SizedBox(height: 8),
@@ -1565,32 +2018,29 @@ class _SettingsPanelState extends State<SettingsPanel> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(ctx.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () {
-                if ([1, 2, 4, 5].contains(type)) {
-                  final number = double.tryParse(
-                    draft.replaceAll('%', ''),
-                  );
-                  if (number == null ||
-                      !number.isFinite ||
-                      (f['min'] != null && number < (f['min'] as num)) ||
-                      (f['max'] != null && number > (f['max'] as num))) {
+                if (singleFilamentValue && type != 3 && draft.contains(',')) {
+                  set(() => validation = 'Value is outside the valid range');
+                  return;
+                }
+                if (isNumeric) {
+                  final parts = printerVector ? draft.split(',') : [draft];
+                  if ((printerVector && parts.length != presetParts.length) ||
+                      !parts.every(validNumber)) {
                     set(() => validation = 'Value is outside the valid range');
                     return;
                   }
                 }
                 Navigator.pop(ctx, draft);
               },
-              child: const Text('Apply'),
+              child: Text(ctx.tr('Apply')),
             ),
           ],
         ),
       ),
     );
-    if (result != null) {
-      c.setSetting(f['key'] as String, result, perObject: objectMode);
-    }
   }
 }

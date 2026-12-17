@@ -21,10 +21,13 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <nlohmann/json.hpp>
 #include <miniz.h>
+#include <numeric>
 #include <fstream>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <mutex>
+#include <unordered_set>
 #include <tbb/global_control.h>
 #include <tbb/task_arena.h>
 using namespace Slic3r;
@@ -62,6 +65,24 @@ void bs_init_printer_config(DynamicPrintConfig& config) {
     const auto filamentCount=filaments ? std::max<size_t>(1,filaments->values.size()) : 1;
     config.set_num_extruders(extruderCount);
     config.set_num_filaments(filamentCount);
+    // Mobile profiles normally contain one column per slot. Duplicating the
+    // default index (1,1,...) would treat all slots as variants of filament 1.
+    // Preserve grouped variant columns when a project supplies a complete map.
+    auto& indices = config.option<ConfigOptionInts>("filament_self_index", true)->values;
+    size_t lastSlot = 0;
+    for (int slot : indices) {
+        if (slot < 1 || size_t(slot) < lastSlot || size_t(slot) > lastSlot + 1) {
+            lastSlot = 0;
+            break;
+        }
+        lastSlot = size_t(slot);
+    }
+    if (lastSlot != filamentCount) {
+        indices.resize(filamentCount);
+        std::iota(indices.begin(), indices.end(), 1);
+    }
+    ensure_filament_variant_columns(config, filamentCount);
+    normalize_filament_values_to_variants(config);
     config.normalize_fdm_1();
 }
 
@@ -84,11 +105,14 @@ static json config_values(const DynamicPrintConfig& config) {
 }
 static json schema(const json& request) {
     auto config = load_config(request.value("profile", ""));
+    const auto& printer_keys = Preset::printer_options();
+    static const std::unordered_set<std::string> printer_options(printer_keys.begin(), printer_keys.end());
     json fields = json::array();
     for (const auto& key : config.keys()) {
         auto* def = print_config_def.get(key);
         if (!def || def->label.empty()) continue;
         fields.push_back({{"key",key},{"label",def->full_label.empty() ? def->label : def->full_label},{"category",def->category},
+            {"printerOption",printer_options.count(key) != 0},
             {"tooltip",def->tooltip},{"unit",def->sidetext},{"type",int(def->type)},
             {"mode",int(def->mode)},{"readonly",def->readonly || key == "post_process"},
             {"multiline",def->multiline},{"enumValues",def->enum_values},{"enumLabels",def->enum_labels},
@@ -171,11 +195,40 @@ static json adaptive_layers(const json& r) {
 }
 // Keep the editable tablet scene inside the 3MF ZIP. The standard model remains
 // readable by desktop slicers; this extension preserves local meshes and plates.
+static constexpr size_t max_import_bytes = 100 * 1024 * 1024;
+static constexpr size_t max_archive_expanded_bytes = 256 * 1024 * 1024;
+static constexpr size_t max_archive_entries = 4096;
+static constexpr size_t max_import_volumes = 2048;
+static constexpr size_t max_import_triangles = 600000;
+
+static void check_input_file(const std::string& path, size_t max_bytes) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error) ||
+        std::filesystem::file_size(path, error) > max_bytes || error)
+        throw std::runtime_error("Input file is missing or exceeds the size limit.");
+}
+
 struct ProjectZip {
     mz_zip_archive archive{};
     bool open=false;
     explicit ProjectZip(const std::string& path) {open=mz_zip_reader_init_file(&archive,path.c_str(),0);}
     ~ProjectZip() {if(open) mz_zip_reader_end(&archive);}
+    void check_import_budget() {
+        if (!open) throw std::runtime_error("Could not read the model archive.");
+        const auto count = mz_zip_reader_get_num_files(&archive);
+        if (count > max_archive_entries)
+            throw std::runtime_error("The model archive contains too many entries.");
+        size_t expanded_bytes = 0;
+        for (mz_uint i = 0; i < count; ++i) {
+            mz_zip_archive_file_stat stat{};
+            if (!mz_zip_reader_file_stat(&archive, i, &stat) ||
+                stat.m_uncomp_size > max_import_bytes ||
+                stat.m_uncomp_size > max_archive_expanded_bytes - expanded_bytes)
+                throw std::runtime_error("The model archive exceeds the expanded size limit.");
+            expanded_bytes += stat.m_uncomp_size;
+        }
+    }
+
     std::string read(const std::string& name, size_t limit, bool optional=false) {
         int index=open ? mz_zip_reader_locate_file(&archive,name.c_str(),nullptr,0) : -1;
         if(index<0 && optional) return {};
@@ -188,21 +241,33 @@ struct ProjectZip {
         std::string result(static_cast<char*>(data),size);mz_free(data);return result;
     }
 };
-static json read_tablet_project(const std::string& source,const std::string& directory) {
-    ProjectZip zip(source);
+static json read_tablet_project(ProjectZip& zip,const std::string& directory) {
     auto text=zip.read("Metadata/ipad-studio.json",32*1024*1024,true);
     if(text.empty()) return nullptr;
     auto state=json::parse(text);
     if(state.value("version",0)!=1 && state.value("version",0)!=2) throw std::runtime_error("Unsupported tablet project version");
-    json objects=json::array();size_t total=0;
-    for(size_t i=0;i<state.at("objects").size();++i) {
+    const auto& entries = state.at("objects");
+    if (!entries.is_array() || entries.size() > max_import_volumes)
+        throw std::runtime_error("The tablet project contains too many volumes.");
+    json objects=json::array();size_t total=0, triangles=0;
+    for(size_t i=0;i<entries.size();++i) {
         auto bytes=zip.read("Metadata/ipad-object-"+std::to_string(i)+".stl",30000084);
         total+=bytes.size();
-        if(total>100*1024*1024) throw std::runtime_error("Tablet project exceeds 100 MB");
+        if(total>max_import_bytes) throw std::runtime_error("Tablet project exceeds 100 MB");
+        // Tablet v1 and v2 exports store binary STL local meshes.
+        if (bytes.size() < 84) throw std::runtime_error("Invalid tablet project mesh.");
+        const auto* header = reinterpret_cast<const unsigned char*>(bytes.data()) + 80;
+        const size_t count = size_t(header[0]) | (size_t(header[1]) << 8) |
+                             (size_t(header[2]) << 16) | (size_t(header[3]) << 24);
+        if ((bytes.size() - 84) % 50 || count != (bytes.size() - 84) / 50 || count == 0)
+            throw std::runtime_error("Invalid tablet project mesh.");
+        if (count > max_import_triangles - triangles)
+            throw std::runtime_error("The project exceeds 600,000 triangles; simplify it before importing.");
+        triangles += count;
         auto file=directory+"/object-"+std::to_string(i)+".stl";
         std::ofstream out(file,std::ios::binary);out.write(bytes.data(),bytes.size());
         if(!out) throw std::runtime_error("Could not unpack tablet project");
-        auto item=state["objects"][i];item["path"]=file;objects.push_back(item);
+        auto item=entries[i];item["path"]=file;objects.push_back(item);
     }
     return {{"tablet",state},{"objects",objects}};
 }
@@ -236,10 +301,21 @@ static int volume_extruder(const ModelObject* object, const ModelVolume* volume)
 
 static json import_model(const json& request) {
     std::string source=request.at("path"), directory=request.at("directory");
-    std::filesystem::create_directories(directory);
+    check_input_file(source, max_import_bytes);
     auto extension=std::filesystem::path(source).extension().string();std::transform(extension.begin(),extension.end(),extension.begin(),::tolower);
-    if(extension==".3mf" && !request.value("ignoreTablet",false)) {
-        auto tablet=read_tablet_project(source,directory);if(!tablet.is_null()) return tablet;
+    bool is_archive = extension == ".3mf";
+    if (extension == ".amf") {
+        std::ifstream input(source, std::ios::binary);
+        is_archive = input.get() == 'P' && input.get() == 'K';
+    }
+    std::filesystem::create_directories(directory);
+    if (is_archive) {
+        ProjectZip zip(source);
+        zip.check_import_budget();
+        if (extension == ".3mf" && !request.value("ignoreTablet",false)) {
+            auto tablet = read_tablet_project(zip, directory);
+            if (!tablet.is_null()) return tablet;
+        }
     }
     DynamicPrintConfig config;
     ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::EnableSilent);
@@ -285,8 +361,12 @@ static json import_model(const json& request) {
     }
 
     json objects=json::array(); size_t total=0; size_t outIndex=0;
+    if (model.objects.size() > max_import_volumes)
+        throw std::runtime_error("The model contains too many objects.");
     for (size_t i=0;i<model.objects.size();++i) {
         auto* object=model.objects[i];
+        if (object->volumes.size() > max_import_volumes || object->instances.size() > max_import_volumes)
+            throw std::runtime_error("The model contains too many volumes or instances.");
         json ranges=json::array();
         for(const auto& [range,cfg]:object->layer_config_ranges)
             if(auto* height=cfg.get().option<ConfigOptionFloat>("layer_height"))
@@ -306,13 +386,16 @@ static json import_model(const json& request) {
             std::string rootId;
             for (const auto* v : orderedVolumes) {
                 if (rootId.empty() && !v->is_model_part()) continue;
+                const auto count = v->mesh().its.indices.size();
+                if (count == 0) continue;
+                if (count > max_import_triangles - total)
+                    throw std::runtime_error("The project exceeds 600,000 triangles; simplify it before importing.");
+                if (outIndex >= max_import_volumes)
+                    throw std::runtime_error("The project contains too many volumes.");
+                total += count;
                 TriangleMesh mesh(v->mesh());
                 mesh.transform(v->get_matrix());
                 if (inst) inst->transform_mesh(&mesh);
-                if (mesh.its.indices.empty()) continue;
-                total += mesh.its.indices.size();
-                if (total > 600000)
-                    throw std::runtime_error("The project exceeds 600,000 triangles; simplify it before importing.");
                 auto box = mesh.bounding_box();
                 const std::string itemId = "imp-" + std::to_string(outIndex);
                 auto file = directory + "/object-" + std::to_string(outIndex++) + ".stl";
@@ -392,8 +475,18 @@ static json write_project(const json& request) {
     return {{"path",path}};
 }
 static json preview(const json& request) {
+    constexpr size_t max_segments = 3000000;
+    constexpr size_t max_layers = 100000;
+    const std::string path = request.at("path");
+    check_input_file(path, max_import_bytes);
     GCodeProcessor processor;
-    processor.process_file(request.at("path").get<std::string>());
+    const auto check_result_budget = [&] {
+        const auto& result = processor.get_result();
+        if (result.moves.size() > max_segments || result.lines_ends.size() > max_segments)
+            throw std::runtime_error("The toolpath exceeds the preview processing limit.");
+    };
+    processor.process_file(path, check_result_budget);
+    check_result_budget();
     const auto& result=processor.get_result();
     std::map<int,json> layers;
     Vec3f previous=Vec3f::Zero(); size_t segments=0;
@@ -402,11 +495,15 @@ static json preview(const json& request) {
         const bool travel=move.type==EMoveType::Travel;
         const float z=move.print_z > 0 ? move.print_z : move.position.z();
         if((extrusion||travel) && z>0) {
-            int layer=int(std::round(z*10000));
-            if (!layers.count(layer)) layers[layer]=json::array();
+            if (!std::isfinite(z) || z > double(std::numeric_limits<int>::max()) / 10000)
+                throw std::runtime_error("Invalid toolpath layer height.");
+            int layer=int(std::round(double(z)*10000));
+            auto [entry, added] = layers.try_emplace(layer, json::array());
+            if (added && layers.size() > max_layers)
+                throw std::runtime_error("The toolpath contains too many layers.");
             auto append=[&](const Vec3f& p) {
-                if(++segments>3000000) throw std::runtime_error("Toolpath preview exceeds three million segments.");
-                layers[layer].push_back({previous.x(),previous.y(),previous.z(),p.x(),p.y(),p.z(),move.width,
+                if(++segments>max_segments) throw std::runtime_error("Toolpath preview exceeds three million segments.");
+                entry->second.push_back({previous.x(),previous.y(),previous.z(),p.x(),p.y(),p.z(),move.width,
                     extrusion ? int(move.extrusion_role) : -1,int(move.extruder_id),move.feedrate});
                 previous=p;
             };
@@ -415,11 +512,14 @@ static json preview(const json& request) {
         }
         previous=move.position;
     }
-    json outputLayers=json::array();
-    for (const auto& pair:layers) outputLayers.push_back({{"z",pair.first/10000.},{"segments",pair.second}});
-    json output={{"layers",outputLayers},{"seconds",result.print_statistics.modes[0].time},{"segments",segments}};
+    json output={{"layers",json::array()},{"seconds",result.print_statistics.modes[0].time},{"segments",segments}};
+    for (auto& pair:layers) {
+        json layer = {{"z", pair.first / 10000.}};
+        layer["segments"] = std::move(pair.second);
+        output["layers"].push_back(std::move(layer));
+    }
     std::string out=request.at("output");
-    std::ofstream file(out); file<<output.dump();
+    std::ofstream file(out); file<<output;
     if(!file) throw std::runtime_error("Could not write toolpath preview");
     return {{"path",out},{"layers",layers.size()},{"seconds",result.print_statistics.modes[0].time},{"segments",segments}};
 }

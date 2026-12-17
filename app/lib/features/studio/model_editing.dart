@@ -20,7 +20,10 @@ extension _ModelEditing on _StudioScreenState {
                   'seam': 'Seam',
                   'fuzzy': 'Fuzzy Skin',
                 }.entries)
-                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  DropdownMenuItem(
+                    value: e.key,
+                    child: Text(context.tr(e.value)),
+                  ),
               ],
               onChanged: c.busy
                   ? null
@@ -29,7 +32,10 @@ extension _ModelEditing on _StudioScreenState {
             const SizedBox(width: 12),
             if (c.paintTool == 'material') ...[
               ChoiceChip(
-                label: const Text('Eraser', style: TextStyle(fontSize: 11)),
+                label: Text(
+                  context.tr('Eraser'),
+                  style: const TextStyle(fontSize: 11),
+                ),
                 selected: c.paintValue == 0,
                 visualDensity: VisualDensity.compact,
                 onSelected: c.busy ? null : (_) => c.configurePaint(value: 0),
@@ -41,9 +47,7 @@ extension _ModelEditing on _StudioScreenState {
                   child: InkWell(
                     key: Key('paint-filament-${i + 1}'),
                     borderRadius: BorderRadius.circular(4),
-                    onTap: c.busy
-                        ? null
-                        : () => c.configurePaint(value: i + 1),
+                    onTap: c.busy ? null : () => c.configurePaint(value: i + 1),
                     child: Container(
                       height: 28,
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -82,7 +86,7 @@ extension _ModelEditing on _StudioScreenState {
               ],
               if (c.isDynamicMultiMaterial && c.filamentNames.length < 16)
                 IconButton(
-                  tooltip: 'Add filament',
+                  tooltip: context.tr('Add filament'),
                   iconSize: 18,
                   visualDensity: VisualDensity.compact,
                   onPressed: c.busy ? null : () => c.addQuickFilament(),
@@ -91,10 +95,13 @@ extension _ModelEditing on _StudioScreenState {
             ] else
               DropdownButton<int>(
                 value: c.paintValue.clamp(0, 2),
-                items: const [
-                  DropdownMenuItem(value: 0, child: Text('Eraser')),
-                  DropdownMenuItem(value: 1, child: Text('Enforce')),
-                  DropdownMenuItem(value: 2, child: Text('Block')),
+                items: [
+                  DropdownMenuItem(value: 0, child: Text(context.tr('Eraser'))),
+                  DropdownMenuItem(
+                    value: 1,
+                    child: Text(context.tr('Enforce')),
+                  ),
+                  DropdownMenuItem(value: 2, child: Text(context.tr('Block'))),
                 ],
                 onChanged: c.busy ? null : (v) => c.configurePaint(value: v),
               ),
@@ -109,14 +116,14 @@ extension _ModelEditing on _StudioScreenState {
             ),
             Text('${c.brushRadius.toStringAsFixed(1)} mm'),
             const SizedBox(width: 16),
-            const Text('Facet brush · Two fingers: view'),
+            Text(context.tr('Facet brush · Two fingers: view')),
             const SizedBox(width: 12),
             TextButton(
               onPressed: c.selection == null || c.busy ? null : c.clearPaint,
-              child: const Text('Clear painting'),
+              child: Text(context.tr('Clear painting')),
             ),
             IconButton(
-              tooltip: 'Finish painting',
+              tooltip: context.tr('Finish painting'),
               onPressed: () => c.configurePaint(tool: 'none'),
               icon: const Icon(Icons.close),
             ),
@@ -147,7 +154,9 @@ extension _ModelEditing on _StudioScreenState {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           title: Text(
-            editing ? 'Edit additional volume' : 'Add additional volume',
+            editing
+                ? context.tr('Edit additional volume')
+                : context.tr('Add additional volume'),
           ),
           content: SizedBox(
             width: 430,
@@ -157,22 +166,30 @@ extension _ModelEditing on _StudioScreenState {
                 children: [
                   DropdownButtonFormField<String>(
                     initialValue: kind,
+                    isExpanded: true,
                     items: [
                       for (final e in StudioController.volumeLabels.entries)
-                        DropdownMenuItem(value: e.key, child: Text(e.value)),
+                        DropdownMenuItem(
+                          value: e.key,
+                          child: Text(context.tr(e.value)),
+                        ),
                     ],
                     onChanged: (v) => set(() => kind = v!),
                   ),
                   if (!editing) ...[
                     DropdownButtonFormField<String>(
                       initialValue: shape,
+                      isExpanded: true,
                       items: [
                         for (final e in {
                           'cube': 'Cube',
                           'sphere': 'Sphere',
                           'cylinder': 'Cylinder',
                         }.entries)
-                          DropdownMenuItem(value: e.key, child: Text(e.value)),
+                          DropdownMenuItem(
+                            value: e.key,
+                            child: Text(context.tr(e.value)),
+                          ),
                       ],
                       onChanged: (v) => set(() => shape = v!),
                     ),
@@ -181,8 +198,8 @@ extension _ModelEditing on _StudioScreenState {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(
-                        labelText: 'Width / diameter (mm)',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Width / diameter (mm)'),
                       ),
                     ),
                     TextField(
@@ -190,8 +207,8 @@ extension _ModelEditing on _StudioScreenState {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
-                      decoration: const InputDecoration(
-                        labelText: 'Height (mm)',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Height (mm)'),
                       ),
                     ),
                   ],
@@ -199,24 +216,29 @@ extension _ModelEditing on _StudioScreenState {
                     TextField(
                       controller: infill,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Infill density (%)',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Infill density (%)'),
                       ),
                     ),
                     TextField(
                       controller: walls,
                       keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Wall loops',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Wall loops'),
                       ),
                     ),
                   ],
                   const SizedBox(height: 12),
-                  const Text(
-                    'Use the model handles to adjust position, rotation, and size afterward. More local settings are available under “Object”.',
+                  Text(
+                    context.tr(
+                      'Use the model handles to adjust position, rotation, and size afterward. More local settings are available under “Object”.',
+                    ),
                   ),
                   if (error != null)
-                    Text(error!, style: const TextStyle(color: Colors.orange)),
+                    Text(
+                      context.tr(error!),
+                      style: const TextStyle(color: Colors.orange),
+                    ),
                 ],
               ),
             ),
@@ -224,7 +246,7 @@ extension _ModelEditing on _StudioScreenState {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () {
@@ -253,7 +275,7 @@ extension _ModelEditing on _StudioScreenState {
                 }
                 Navigator.pop(ctx, true);
               },
-              child: const Text('Apply'),
+              child: Text(context.tr('Apply')),
             ),
           ],
         ),
@@ -287,6 +309,7 @@ extension _ModelEditing on _StudioScreenState {
 
   Widget _cutBar() {
     final plane = c.cutPlane!;
+    final connectorIssue = plane.connectorIssue;
     return Material(
       color: const Color(0xff30363b),
       child: Padding(
@@ -296,31 +319,40 @@ extension _ModelEditing on _StudioScreenState {
           runSpacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            const Text(
-              'Cut plane',
+            Text(
+              context.tr('Cut plane'),
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
             ChoiceChip(
-              label: const Text('Move plane'),
+              label: Text(context.tr('Move plane')),
               selected: plane.tool == 'move',
               onSelected: c.busy ? null : (_) => c.setCutTool('move'),
             ),
             ChoiceChip(
-              label: const Text('Tilt plane'),
+              label: Text(context.tr('Tilt plane')),
               selected: plane.tool == 'rotate',
               onSelected: c.busy ? null : (_) => c.setCutTool('rotate'),
             ),
             DropdownButton<String>(
               value: plane.connectorType,
-              items: const [
-                DropdownMenuItem(value: 'none', child: Text('No connectors')),
-                DropdownMenuItem(value: 'dowel', child: Text('Dowels')),
-                DropdownMenuItem(value: 'dovetail', child: Text('Dovetail')),
+              items: [
+                DropdownMenuItem(
+                  value: 'none',
+                  child: Text(context.tr('No connectors')),
+                ),
+                DropdownMenuItem(
+                  value: 'dowel',
+                  child: Text(context.tr('Dowels')),
+                ),
+                DropdownMenuItem(
+                  value: 'dovetail',
+                  child: Text(context.tr('Dovetail')),
+                ),
               ],
               onChanged: c.busy ? null : (v) => c.setCutConnectorType(v!),
             ),
             ChoiceChip(
-              label: const Text('Position connectors'),
+              label: Text(context.tr('Position connectors')),
               selected: plane.tool == 'connector',
               onSelected: c.busy || plane.connectorType == 'none'
                   ? null
@@ -331,19 +363,22 @@ extension _ModelEditing on _StudioScreenState {
                 value: plane.activeConnector,
                 items: [
                   for (var i = 0; i < plane.connectorPositions.length; i++)
-                    DropdownMenuItem(value: i, child: Text('Dowel ${i + 1}')),
+                    DropdownMenuItem(
+                      value: i,
+                      child: Text(context.tr('Dowel {0}', [i + 1])),
+                    ),
                 ],
                 onChanged: c.busy ? null : (i) => c.selectCutConnector(i!),
               ),
               IconButton(
-                tooltip: 'Add dowel',
+                tooltip: context.tr('Add dowel'),
                 icon: const Icon(Icons.add_circle_outline),
                 onPressed: c.busy || plane.connectorPositions.length >= 16
                     ? null
                     : c.addCutConnector,
               ),
               IconButton(
-                tooltip: 'Remove selected dowel',
+                tooltip: context.tr('Remove selected dowel'),
                 icon: const Icon(Icons.remove_circle_outline),
                 onPressed: c.busy || plane.connectorPositions.length < 2
                     ? null
@@ -353,35 +388,44 @@ extension _ModelEditing on _StudioScreenState {
             TextButton.icon(
               onPressed: c.busy ? null : _advancedCutDialog,
               icon: const Icon(Icons.tune, size: 18),
-              label: const Text('Cut options'),
+              label: Text(context.tr('Cut options')),
             ),
             IconButton(
-              tooltip: 'Reset cut plane',
+              tooltip: context.tr('Reset cut plane'),
               onPressed: c.busy ? null : c.resetCutPlane,
               icon: const Icon(Icons.restart_alt),
             ),
             TextButton(
               onPressed: c.busy ? null : c.cancelCut,
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton.icon(
-              onPressed:
-                  c.busy || !plane.intersects || plane.connectorIssue != null
+              onPressed: c.busy || !plane.intersects || connectorIssue != null
                   ? null
                   : c.applyCut,
               icon: const Icon(Icons.content_cut, size: 18),
-              label: const Text('Cut'),
+              label: Text(context.tr('Cut')),
             ),
             Text(
-              plane.connectorIssue ??
-                  (!plane.intersects
-                      ? 'Cut plane outside the model'
-                      : plane.tool == 'connector'
-                      ? 'Drag markers · U/V: axis handles · ${plane.connectorType == 'dovetail' ? 'Orange: rotate direction' : 'Tap a dowel to select'}'
-                      : 'Drag handles · Blue: upper half · Orange: lower half · Z ${plane.origin[2].toStringAsFixed(2)} mm'),
+              connectorIssue != null
+                  ? context.tr(connectorIssue)
+                  : (!plane.intersects
+                        ? context.tr('Cut plane outside the model')
+                        : plane.tool == 'connector'
+                        ? context.tr('Drag markers · U/V: axis handles · {0}', [
+                            context.tr(
+                              plane.connectorType == 'dovetail'
+                                  ? 'Orange: rotate direction'
+                                  : 'Tap a dowel to select',
+                            ),
+                          ])
+                        : context.tr(
+                            'Drag handles · Blue: upper half · Orange: lower half · Z {0} mm',
+                            [plane.origin[2].toStringAsFixed(2)],
+                          )),
               style: TextStyle(
                 fontSize: 12,
-                color: plane.intersects && plane.connectorIssue == null
+                color: plane.intersects && connectorIssue == null
                     ? Colors.white70
                     : Colors.orangeAccent,
               ),
@@ -432,14 +476,16 @@ extension _ModelEditing on _StudioScreenState {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: const Text('Cut options'),
+          title: Text(context.tr('Cut options')),
           content: SizedBox(
             width: 470,
             height: 520,
             child: ListView(
               children: [
-                const Text(
-                  'Preview position and tilt. The handles move only the plane; the cut is applied on the build plate afterward.',
+                Text(
+                  context.tr(
+                    'Preview position and tilt. The handles move only the plane; the cut is applied on the build plate afterward.',
+                  ),
                 ),
                 for (final i in [11, 12, 0, 1, 2])
                   TextField(
@@ -450,58 +496,66 @@ extension _ModelEditing on _StudioScreenState {
                     ),
                     decoration: InputDecoration(
                       labelText: {
-                        0: 'Plane height (mm)',
-                        1: 'Tilt X (°)',
-                        2: 'Tilt Y (°)',
-                        11: 'Position X (mm)',
-                        12: 'Position Y (mm)',
+                        0: context.tr('Plane height (mm)'),
+                        1: context.tr('Tilt X (°)'),
+                        2: context.tr('Tilt Y (°)'),
+                        11: context.tr('Position X (mm)'),
+                        12: context.tr('Position Y (mm)'),
                       }[i],
                     ),
                   ),
                 CheckboxListTile(
                   value: lower,
                   onChanged: (v) => set(() => lower = v!),
-                  title: const Text('Keep lower half'),
+                  title: Text(context.tr('Keep lower half')),
                 ),
                 CheckboxListTile(
                   value: upper,
                   onChanged: (v) => set(() => upper = v!),
-                  title: const Text('Keep upper half'),
+                  title: Text(context.tr('Keep upper half')),
                 ),
                 CheckboxListTile(
                   value: flat,
                   onChanged: (v) => set(() => flat = v!),
-                  title: const Text('Lay on cut faces'),
+                  title: Text(context.tr('Lay on cut faces')),
                 ),
                 DropdownButtonFormField<String>(
                   initialValue: connection,
-                  decoration: const InputDecoration(labelText: 'Connector'),
-                  items: const [
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: context.tr('Connector'),
+                  ),
+                  items: [
                     DropdownMenuItem(
                       value: 'none',
-                      child: Text('No connectors'),
+                      child: Text(context.tr('No connectors')),
                     ),
                     DropdownMenuItem(
                       value: 'dowel',
-                      child: Text('Dowel with sockets'),
+                      child: Text(context.tr('Dowel with sockets')),
                     ),
                     DropdownMenuItem(
                       value: 'dovetail',
-                      child: Text('Dovetail'),
+                      child: Text(context.tr('Dovetail')),
                     ),
                   ],
                   onChanged: (v) => set(() => connection = v!),
                 ),
                 if (connection == 'dovetail')
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
-                      'Through dovetail joint: slide the halves together from the side. Width refers to the narrow side; height covers the entire joint.',
+                      context.tr(
+                        'Through dovetail joint: slide the halves together from the side. Width refers to the narrow side; height covers the entire joint.',
+                      ),
                     ),
                   ),
                 if (connection == 'dowel')
                   Text(
-                    'Position of dowel ${draft.activeConnector + 1}; other dowels are preserved.',
+                    context.tr(
+                      'Position of dowel {0}; other dowels are preserved.',
+                      [draft.activeConnector + 1],
+                    ),
                   ),
                 if (connection != 'none')
                   for (final i in [
@@ -521,34 +575,39 @@ extension _ModelEditing on _StudioScreenState {
                       decoration: InputDecoration(
                         labelText: {
                           3: connection == 'dovetail'
-                              ? 'Narrow width (mm)'
-                              : 'Dowel diameter (mm)',
+                              ? context.tr('Narrow width (mm)')
+                              : context.tr('Dowel diameter (mm)'),
                           4: connection == 'dovetail'
-                              ? 'Connector height (mm)'
-                              : 'Insertion depth per half (mm)',
+                              ? context.tr('Connector height (mm)')
+                              : context.tr('Insertion depth per half (mm)'),
                           5: connection == 'dovetail'
-                              ? 'Width clearance (mm)'
-                              : 'Diameter clearance (mm)',
-                          6: 'Connector X on plane (mm)',
-                          7: 'Connector Y on plane (mm)',
-                          8: 'Flank angle (30–80°)',
-                          9: 'Orientation on plane (°)',
-                          10: 'Depth clearance (mm)',
+                              ? context.tr('Width clearance (mm)')
+                              : context.tr('Diameter clearance (mm)'),
+                          6: context.tr('Connector X on plane (mm)'),
+                          7: context.tr('Connector Y on plane (mm)'),
+                          8: context.tr('Flank angle (30–80°)'),
+                          9: context.tr('Orientation on plane (°)'),
+                          10: context.tr('Depth clearance (mm)'),
                         }[i],
                       ),
                     ),
-                const Text(
-                  'Arrange the parts after cutting. Painting and layer height profiles are reset for the new geometry; Undo restores the original.',
+                Text(
+                  context.tr(
+                    'Arrange the parts after cutting. Painting and layer height profiles are reset for the new geometry; Undo restores the original.',
+                  ),
                 ),
                 if (error != null)
-                  Text(error!, style: const TextStyle(color: Colors.orange)),
+                  Text(
+                    context.tr(error!),
+                    style: const TextStyle(color: Colors.orange),
+                  ),
               ],
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () {
@@ -566,7 +625,7 @@ extension _ModelEditing on _StudioScreenState {
                 }
                 Navigator.pop(ctx, true);
               },
-              child: const Text('Apply'),
+              child: Text(context.tr('Apply')),
             ),
           ],
         ),

@@ -27,6 +27,7 @@ class PrintHostSnapshot {
   final String? klippyState;
   final double? nozzleTemp;
   final double? nozzleTarget;
+
   /// Per-toolhead temperatures keyed by 0-based toolhead index (`0` = T0, `1` = T1, …).
   final Map<int, ({double temp, double? target})> extruderTemps;
   final double? bedTemp;
@@ -113,7 +114,9 @@ class PrintHostClient {
         hostType: config.hostType,
         reachable: false,
         statusLabel: 'Not configured',
-        statusDetail: 'Enter a valid host address in Wi-Fi settings.',
+        statusDetail:
+            config.validate() ??
+            'Enter a valid host address in Wi-Fi settings.',
       );
     }
     return switch (config.hostType) {
@@ -137,7 +140,10 @@ class PrintHostClient {
   }) async {
     final base = config.normalizedBaseUri();
     if (base == null) {
-      return const PrintHostActionResult(false, 'Invalid printer host URL.');
+      return PrintHostActionResult(
+        false,
+        config.validate() ?? 'Invalid printer host URL.',
+      );
     }
     try {
       return switch (config.hostType) {
@@ -187,7 +193,10 @@ class PrintHostClient {
   }) async {
     final base = config.normalizedBaseUri();
     if (base == null) {
-      return const PrintHostActionResult(false, 'Invalid printer host URL.');
+      return PrintHostActionResult(
+        false,
+        config.validate() ?? 'Invalid printer host URL.',
+      );
     }
     final file = File(filePath);
     if (!await file.exists()) {
@@ -514,7 +523,10 @@ class PrintHostClient {
       final tMap = _asMap(temp['tool$i']);
       final actual = _asDouble(tMap['actual']);
       if (actual != null) {
-        octoExtruderTemps[i] = (temp: actual, target: _asDouble(tMap['target']));
+        octoExtruderTemps[i] = (
+          temp: actual,
+          target: _asDouble(tMap['target']),
+        );
       }
     }
     final bed = _asMap(temp['bed']);
@@ -717,25 +729,22 @@ class PrintHostClient {
         'No active PrusaLink job ID is available.',
       );
     }
-    final client = _createClient(config);
+    final client = PrinterHttpTransport(config, timeout);
     try {
       late final HttpClientRequest req;
       late final String label;
       switch (action) {
         case 'pause':
-          req = await client
-              .putUrl(base.resolve('/api/v1/job/$id/pause'))
-              .timeout(timeout);
+          req = await client.open('PUT', base.resolve('/api/v1/job/$id/pause'));
           label = 'Paused PrusaLink job #$id.';
         case 'resume':
-          req = await client
-              .putUrl(base.resolve('/api/v1/job/$id/resume'))
-              .timeout(timeout);
+          req = await client.open(
+            'PUT',
+            base.resolve('/api/v1/job/$id/resume'),
+          );
           label = 'Resumed PrusaLink job #$id.';
         case 'cancel':
-          req = await client
-              .deleteUrl(base.resolve('/api/v1/job/$id'))
-              .timeout(timeout);
+          req = await client.open('DELETE', base.resolve('/api/v1/job/$id'));
           label = 'Cancelled PrusaLink job #$id.';
         default:
           return PrintHostActionResult(
@@ -743,9 +752,8 @@ class PrintHostClient {
             'Action "$action" is not supported by PrusaLink API.',
           );
       }
-      _applyAuthHeaders(config, req);
       final res = await req.close().timeout(timeout);
-      await res.drain<void>();
+      await readPrinterHttpBody(res, timeout);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return PrintHostActionResult(true, label);
       }
@@ -754,7 +762,7 @@ class PrintHostClient {
         'PrusaLink returned HTTP ${res.statusCode}.',
       );
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 
@@ -765,15 +773,27 @@ class PrintHostClient {
     String safeName, {
     required bool startPrint,
   }) async {
-    final client = _createClient(config);
+    final client = PrinterHttpTransport(config, timeout);
     try {
       final bytes = await file.readAsBytes();
-      final req = await client
-          .putUrl(
-            base.resolve('/api/v1/files/usb/${Uri.encodeComponent(safeName)}'),
-          )
-          .timeout(timeout);
-      _applyAuthHeaders(config, req);
+      if (config.usesDigest) {
+        final challenge = await client.open(
+          'GET',
+          base.resolve(config.hostType.testPath),
+        );
+        final probe = await challenge.close().timeout(timeout);
+        await readPrinterHttpBody(probe, timeout);
+        if (probe.statusCode < 200 || probe.statusCode >= 300) {
+          return PrintHostActionResult(
+            false,
+            'PrusaLink authentication failed (HTTP ${probe.statusCode}).',
+          );
+        }
+      }
+      final req = await client.open(
+        'PUT',
+        base.resolve('/api/v1/files/usb/${Uri.encodeComponent(safeName)}'),
+      );
       req.headers.contentType = ContentType.binary;
       req.headers.contentLength = bytes.length;
       req.headers.set('Overwrite', '?1');
@@ -782,7 +802,7 @@ class PrintHostClient {
       }
       req.add(bytes);
       final res = await req.close().timeout(const Duration(seconds: 30));
-      await res.drain<void>();
+      await readPrinterHttpBody(res, timeout);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return PrintHostActionResult(
           true,
@@ -796,7 +816,7 @@ class PrintHostClient {
         'PrusaLink upload returned HTTP ${res.statusCode}.',
       );
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 
@@ -914,22 +934,20 @@ class PrintHostClient {
     String safeName, {
     required bool startPrint,
   }) async {
-    final client = _createClient(config);
+    final client = PrinterHttpTransport(config, timeout);
     try {
       final bytes = await file.readAsBytes();
-      final req = await client
-          .postUrl(
-            base.resolve(
-              '/rr_upload?name=${Uri.encodeQueryComponent('0:/gcodes/$safeName')}',
-            ),
-          )
-          .timeout(timeout);
-      _applyAuthHeaders(config, req);
+      final req = await client.open(
+        'POST',
+        base.resolve(
+          '/rr_upload?name=${Uri.encodeQueryComponent('0:/gcodes/$safeName')}',
+        ),
+      );
       req.headers.contentType = ContentType.binary;
       req.headers.contentLength = bytes.length;
       req.add(bytes);
       final res = await req.close().timeout(const Duration(seconds: 30));
-      await res.drain<void>();
+      await readPrinterHttpBody(res, timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return PrintHostActionResult(
           false,
@@ -946,7 +964,7 @@ class PrintHostClient {
       }
       return PrintHostActionResult(true, 'Uploaded $safeName to Duet.');
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 
@@ -1023,63 +1041,16 @@ class PrintHostClient {
   // Shared HTTP helpers
   // ---------------------------------------------------------------------------
 
-  HttpClient _createClient(PrinterConnectionConfig config) {
-    final client = HttpClient()..connectionTimeout = timeout;
-    if (config.username.trim().isNotEmpty) {
-      client.authenticate = (url, scheme, realm) async {
-        final user = config.username.trim();
-        if (scheme.toLowerCase() == 'digest') {
-          client.addCredentials(
-            url,
-            realm ?? '',
-            HttpClientDigestCredentials(user, config.password),
-          );
-        } else {
-          client.addCredentials(
-            url,
-            realm ?? '',
-            HttpClientBasicCredentials(user, config.password),
-          );
-        }
-        return true;
-      };
-    }
-    return client;
-  }
-
-  void _applyAuthHeaders(
-    PrinterConnectionConfig config,
-    HttpClientRequest req,
-  ) {
-    req.headers.set(HttpHeaders.userAgentHeader, 'MobileSlicer/0.4');
-    req.headers.set(HttpHeaders.acceptHeader, 'application/json, */*;q=0.5');
-    final useApiKey =
-        config.hostType.supportsApiKey &&
-        (!config.hostType.supportsAuthorizationType ||
-            config.authType == PrintHostAuthType.apiKey) &&
-        config.apiKey.trim().isNotEmpty;
-    if (useApiKey) {
-      req.headers.set('X-Api-Key', config.apiKey.trim());
-    } else if (config.username.trim().isNotEmpty &&
-        config.authType != PrintHostAuthType.httpDigest) {
-      final basic = base64Encode(
-        utf8.encode('${config.username.trim()}:${config.password}'),
-      );
-      req.headers.set(HttpHeaders.authorizationHeader, 'Basic $basic');
-    }
-  }
-
   Future<_JsonResponse> _getJson(
     PrinterConnectionConfig config,
     Uri uri, {
     bool allowNonJson = false,
   }) async {
-    final client = _createClient(config);
+    final client = PrinterHttpTransport(config, timeout);
     try {
-      final req = await client.getUrl(uri).timeout(timeout);
-      _applyAuthHeaders(config, req);
+      final req = await client.open('GET', uri);
       final res = await req.close().timeout(timeout);
-      final body = await res.transform(utf8.decoder).join().timeout(timeout);
+      final body = await readPrinterHttpBody(res, timeout, retain: true);
       if (res.statusCode == 401 || res.statusCode == 403) {
         return _JsonResponse(
           statusCode: res.statusCode,
@@ -1087,7 +1058,7 @@ class PrintHostClient {
               'Authentication failed (HTTP ${res.statusCode}). Check API key or credentials.',
         );
       }
-      if (res.statusCode < 200 || res.statusCode >= 400) {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
         return _JsonResponse(
           statusCode: res.statusCode,
           error: 'Host returned HTTP ${res.statusCode} for ${uri.path}.',
@@ -1128,7 +1099,7 @@ class PrintHostClient {
     } catch (e) {
       return _JsonResponse(error: 'Request failed: $e');
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 
@@ -1137,10 +1108,9 @@ class PrintHostClient {
     Uri uri, {
     Map<String, Object?>? body,
   }) async {
-    final client = _createClient(config);
+    final client = PrinterHttpTransport(config, timeout);
     try {
-      final req = await client.postUrl(uri).timeout(timeout);
-      _applyAuthHeaders(config, req);
+      final req = await client.open('POST', uri);
       if (body != null) {
         final bytes = utf8.encode(jsonEncode(body));
         req.headers.contentType = ContentType.json;
@@ -1148,7 +1118,7 @@ class PrintHostClient {
         req.add(bytes);
       }
       final res = await req.close().timeout(timeout);
-      final text = await res.transform(utf8.decoder).join().timeout(timeout);
+      final text = await readPrinterHttpBody(res, timeout, retain: true);
       if (res.statusCode == 401 || res.statusCode == 403) {
         return _JsonResponse(
           statusCode: res.statusCode,
@@ -1169,7 +1139,7 @@ class PrintHostClient {
     } on TimeoutException {
       return _JsonResponse(error: 'Timed out waiting for ${uri.host}.');
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 
@@ -1181,7 +1151,7 @@ class PrintHostClient {
     required Map<String, String> fields,
     required String successLabel,
   }) async {
-    final client = _createClient(config);
+    final client = PrinterHttpTransport(config, timeout);
     try {
       final boundary =
           '----MobileSlicer${DateTime.now().microsecondsSinceEpoch}';
@@ -1206,8 +1176,7 @@ class PrintHostClient {
       builder.add(utf8.encode('\r\n--$boundary--\r\n'));
       final payload = builder.takeBytes();
 
-      final req = await client.postUrl(endpoint).timeout(timeout);
-      _applyAuthHeaders(config, req);
+      final req = await client.open('POST', endpoint);
       req.headers.set(
         HttpHeaders.contentTypeHeader,
         'multipart/form-data; boundary=$boundary',
@@ -1216,10 +1185,11 @@ class PrintHostClient {
       req.add(payload);
 
       final res = await req.close().timeout(const Duration(seconds: 30));
-      final body = await res
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 10));
+      final body = await readPrinterHttpBody(
+        res,
+        const Duration(seconds: 10),
+        retain: res.statusCode < 200 || res.statusCode >= 300,
+      );
       if (res.statusCode >= 200 && res.statusCode < 300) {
         return PrintHostActionResult(true, successLabel);
       }
@@ -1228,7 +1198,7 @@ class PrintHostClient {
         'Upload failed (HTTP ${res.statusCode}): ${_truncate(body)}',
       );
     } finally {
-      client.close(force: true);
+      client.close();
     }
   }
 

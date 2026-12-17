@@ -60,7 +60,7 @@ Model editing, slicing and preview work without a cloud account. Optional Bambu 
 
 This initial release does not provide complete desktop feature parity. Printer presets are not a guarantee of compatibility with every hardware and firmware combination. Always review the selected printer and material settings and inspect the toolpath before printing.
 
-Requires iPadOS 18 or later. The app interface is in English. Source code, documentation and known limitations are available through the support link.
+Requires iPadOS 18 or later. The 0.4.2 interface supports English, German, French and Spanish. Source code, documentation and known limitations are available through the support link.
 
 ### Keywords
 

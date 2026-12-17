@@ -20,11 +20,16 @@ void main() {
       await request.response.close();
     });
     final host = '127.0.0.1:${server.port}';
+    final field = find.byKey(const Key('device-webview-url-field'));
     Future<void> waitFor(String path, int count) async {
       final timer = Stopwatch()..start();
       while (timer.elapsed < const Duration(seconds: 10)) {
         await tester.pump(const Duration(milliseconds: 50));
+        // The loopback server can respond before Android posts the native
+        // navigation callbacks. Require the browser's URL as well as the request.
         if (paths.where((p) => p == path).length >= count &&
+            tester.widget<TextField>(field).controller!.text ==
+                'http://$host$path' &&
             find.byType(LinearProgressIndicator).evaluate().isEmpty) {
           return;
         }
@@ -43,7 +48,6 @@ void main() {
       ),
     );
     await waitFor('/start', 1);
-    final field = find.byKey(const Key('device-webview-url-field'));
     await tester.enterText(field, '$host/status');
     await tester.tap(find.byTooltip('Open URL'));
     await waitFor('/status', 1);

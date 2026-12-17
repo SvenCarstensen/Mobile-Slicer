@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'portable_settings.dart';
 
 /// Local user library, separate from projects and account credentials.
 class UserPresets {
@@ -44,19 +45,23 @@ class UserPresets {
         throw const FormatException('Invalid preset settings.');
       }
       return <String, dynamic>{
-        ...Map<String, dynamic>.from(raw),
-        'config': config,
+        'name': raw['name'],
+        'id': raw['id'],
+        'kind': raw['kind'],
+        'compatible': raw['compatible'],
+        'config': portableSettings(config),
         'user': true,
       };
     }).toList();
   }
 
-  static String encode(List<Map<String, dynamic>> entries) =>
-      jsonEncode({'version': 1, 'presets': entries});
+  static String encode(List<Map<String, dynamic>> entries) => jsonEncode({
+    'version': 1,
+    'presets': decode(jsonEncode({'version': 1, 'presets': entries})),
+  });
 
   Future<void> write(List<Map<String, dynamic>> entries) async {
     final text = encode(entries);
-    decode(text);
     await file.parent.create(recursive: true);
     final temporary = File('${file.path}.partial');
     await temporary.writeAsString(text, flush: true);

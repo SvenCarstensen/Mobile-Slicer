@@ -1,3 +1,4 @@
+import 'package:plate_studio/l10n/strings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -122,6 +123,17 @@ class _ModelViewportState extends State<ModelViewport>
     with WidgetsBindingObserver {
   MethodChannel? _channel;
   String? _error;
+  String _language = 'en';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final language = Localizations.maybeLocaleOf(context)?.languageCode ?? 'en';
+    if (_language != language) {
+      _language = language;
+      if (_channel != null) _send('setLanguage', language);
+    }
+  }
 
   @override
   void initState() {
@@ -146,7 +158,9 @@ class _ModelViewportState extends State<ModelViewport>
       // Best-effort lifecycle redraw; ignore if platform view is disposing.
     }
   }
+
   Map<String, Object?> get _parameters => {
+    'language': _language,
     'cutPlane': widget.cutPlane,
     'vertices': widget.mesh?.vertices,
     'objects': widget.objects,
@@ -488,7 +502,10 @@ class _ModelViewportState extends State<ModelViewport>
   Widget build(BuildContext context) {
     if (_error != null) {
       return Center(
-        child: Text(_error!, style: const TextStyle(color: Colors.white)),
+        child: Text(
+          context.tr(_error!),
+          style: const TextStyle(color: Colors.white),
+        ),
       );
     }
     final recognizers = {

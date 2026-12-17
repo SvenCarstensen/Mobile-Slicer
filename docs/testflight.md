@@ -2,6 +2,10 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## 0.4.2 (14) — local release candidate
+
+[Release notes and test plan](releases/0.4.2.md) cover the updated OrcaSlicer engine, language settings, Advanced settings, secure migration and print review. The 11-inch iPad Pro simulator passed 1,268 integration tests and 33 native tests. Live sign-in was skipped. The 13-inch simulator showed the German first-run setup on a German system. The earlier local archive predates the printer and filament editor changes and the per-filament temperature fix. Rebuild and verify the archive before distributing this update.
+
 ## 0.4.1 (13) — 3MF import and editing dialogs
 
 This build fixes the lifetime of volume settings during 3MF import and the handling of text fields when an editing dialog closes.

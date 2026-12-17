@@ -1,10 +1,21 @@
 # User guide and workflows
 
-This is an early development snapshot. See the [README](../README.md) and [desktop parity report](desktop-parity.md) for current capabilities and limitations. The app and documentation use English.
+This is an early development snapshot. See the [README](../README.md) and [desktop parity report](desktop-parity.md) for current capabilities and limitations. Project documentation is in English.
+
+## Language, credits and print settings
+
+Starting with 0.4.2, Mobile Slicer uses the primary device language on first launch. English, German, French and Spanish include regional variants. Other languages fall back to English. Use the gear in the title bar or **File → Settings → Language**. Select **Device language** to follow future system changes. A manual selection takes effect immediately, stays on this device and leaves the current project open. Names from imported files, vendor presets, printer responses and external websites can use their original language.
+
+**Settings → Info** shows the app build, the OrcaSlicer engine version, community credits and open-source licenses.
+
+In **Prepare**, the **Process** section has five tabs for **Quality**, **Strength**, **Speed**, **Supports** and **Other**. The **Advanced settings** switch above the process preset starts off. Enable it to see more settings in each section. Hidden changes still affect slicing. Each search covers its own section and accepts both English and translated setting names.
+
+- Tap the pencil next to the printer to edit **Printer settings**. The Wi-Fi button opens the connection controls.
+- Tap the pencil next to a filament and select **Filament settings** to adjust its temperature, flow or cooling. Check the slot number shown at the top. Editing or resetting a slot leaves the other slots unchanged. Settings that apply to every slot are marked **Shared by all filaments**.
 
 ## Printer and material profiles
 
-Choose the printer button in Prepare to search by manufacturer, model or nozzle. The catalog contains all 1,201 registered OrcaSlicer 2.5.3 printer/nozzle presets plus eight Bambu H3C/P3C additions. Processes and materials load for the selected manufacturer. Round beds and printers with a centered origin are shown using their actual outline; the exported G-code uses the printer's physical coordinates.
+Choose the printer button in Prepare to search by manufacturer, model or nozzle. The catalog contains all 1,201 registered OrcaSlicer 2.5.4 printer/nozzle presets plus eight Bambu H3C/P3C additions. Processes and materials load for the selected manufacturer. Round beds and printers with a centered origin are shown using their actual outline; the exported G-code uses the printer's physical coordinates.
 
 Select the intended nozzle, process, material and plate type before slicing. Profile presence does not imply a physical printer has been tested. Bambu profiles can create a printer package for the optional Open Bamboo Networking connection. Other printers currently export standard G-code for transfer using their usual workflow.
 
@@ -34,7 +45,7 @@ Touch and hold an empty plate area to open its menu: select/delete all, arrange,
 
 Under **Model tools**, **Adaptive layer heights** uses the original Bambu algorithm with quality/speed and smoothing controls. The saved curve is displayed and preserved in 3MF. Printer changes, rotation, scaling, and geometry changes remove affected curves; recalculate them for the new geometry. **Simplify model** uses the original quadric method and supports undo.
 
-The save icon beside Process or Filament creates a user preset from the effective settings. Preset selection marks user presets and allows deletion. **Project** imports/exports the local library. Imports create independent copies. The library uses an app-specific JSON format and does not synchronize with the Bambu account.
+To save a process preset, tap the save icon beside the process name. To save one filament’s effective settings, tap its pencil, then **Save custom preset**. Preset selection marks user presets and allows deletion. **Project** imports/exports the local library. Imports create independent copies. The library uses an app-specific JSON format and does not synchronize with the Bambu account.
 
 **Slice all plates**, beside **Slice plate** and in Project, skips empty plates and creates separate G-code/3MF packages and previews. Preview includes a plate selector. Cancellation preserves completed plates; later scene/settings edits invalidate result mappings. **Export completed plates** opens the share sheet with individual packages and does not start a print.
 
@@ -59,6 +70,10 @@ Preview opens in 3D after slicing or G-code import. Drag with a finger/Pencil to
 The vertical slider has two handles. The lower handle selects the first visible layer, the upper handle the last; both are included. The full range shows the complete model. Moving the handles together shows one layer; they can be separated again. A one-layer result remains visible with the slider disabled. Layers outside the range are hidden, and selected layers retain full color. The layer and Z ranges are shown. Camera changes do not alter the range, and preview changes do not alter the model or print file.
 
 ## Direct printer communication
+
+Start with HTTPS. If a local host supports only unencrypted HTTP, enter its full local URL and explicitly approve that address. This approval covers one scheme, host and port. Recheck older configurations after updating. Use a numeric local IP address for the embedded HTTP web view. Credentials sent over plain HTTP can be read on the network. The Android sign-in window requires an up-to-date WebView with isolated profiles and support for origin-aware messages.
+
+Check the destination, file, printer, material and settings before approving a job. Imported G-code and profiles need a separate compatibility check. If the file or destination changes, review the job again. The app cannot verify the contents of files already stored on a remote printer from their names alone.
 
 The app statically links [Open Bamboo Networking](https://github.com/ClusterM/open-bamboo-networking), v2.4.1, commit `7292dc23c492fabc2874ce614690595ef430d779`. MQTT, FTPS, TLS verification, cloud authentication/session, MJPEG/RTSPS, SSDP parsing, and print-command generation come from OBN. HTTPS uses an Apple transport for OBN's original HTTP contract.
 

@@ -288,7 +288,7 @@ class AmsTrayMatcher {
 }
 
 /// Experimental per-extruder mixed nozzle diameter helpers for multi-extruder /
-/// multi-toolhead printers (OrcaSlicer 2.5.3).
+/// multi-toolhead printers (OrcaSlicer 2.5.4).
 ///
 /// OrcaSlicer validates extrusion widths against both `min_nozzle_diameter` and
 /// `max_nozzle_diameter` and enforces `layer_height <= min_nozzle_diameter` and

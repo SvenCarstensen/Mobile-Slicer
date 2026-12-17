@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
-/// Every network print-host type supported by OrcaSlicer 2.5.3 plus native
+/// Every network print-host type supported by OrcaSlicer 2.5.4 plus native
 /// Bambu Lab LAN (Open Bamboo Networking).
 enum PrintHostType {
   bambuLan(
@@ -156,12 +157,6 @@ enum PrintHostType {
 
   bool get supportsSimplyPrintWebUiToggle => this == PrintHostType.simplyPrint;
 
-  bool get supportsCaFile =>
-      this != PrintHostType.bambuLan &&
-      this != PrintHostType.ultimaker &&
-      this != PrintHostType.simplyPrint &&
-      this != PrintHostType.printer3dOs;
-
   /// Label used for the embedded Web UI tab/button in the Device view.
   String get webUiLabel => switch (this) {
     PrintHostType.bambuLan => 'LAN Web UI',
@@ -196,7 +191,10 @@ enum PrintHostType {
   }
 
   /// Picks the sensible default host type for a printer preset based on vendor.
-  static PrintHostType defaultForVendor(String vendor, {required bool isBambu}) {
+  static PrintHostType defaultForVendor(
+    String vendor, {
+    required bool isBambu,
+  }) {
     if (isBambu) return PrintHostType.bambuLan;
     final v = vendor.toLowerCase();
     if (v.contains('prusa')) return PrintHostType.prusaLink;
@@ -233,7 +231,8 @@ class PrinterConnectionConfig {
   final String portOrPrinter;
   final String serialNumber;
   final String accessCode;
-  final String caFile;
+  final String? approvedHttpOrigin;
+  final String? approvedWebUiHttpOrigin;
   final bool useWebUiInDeviceTab;
 
   const PrinterConnectionConfig({
@@ -247,7 +246,8 @@ class PrinterConnectionConfig {
     this.portOrPrinter = '',
     this.serialNumber = '',
     this.accessCode = '',
-    this.caFile = '',
+    this.approvedHttpOrigin,
+    this.approvedWebUiHttpOrigin,
     this.useWebUiInDeviceTab = false,
   });
 
@@ -262,7 +262,8 @@ class PrinterConnectionConfig {
     String? portOrPrinter,
     String? serialNumber,
     String? accessCode,
-    String? caFile,
+    String? approvedHttpOrigin,
+    String? approvedWebUiHttpOrigin,
     bool? useWebUiInDeviceTab,
   }) => PrinterConnectionConfig(
     hostType: hostType ?? this.hostType,
@@ -275,7 +276,9 @@ class PrinterConnectionConfig {
     portOrPrinter: portOrPrinter ?? this.portOrPrinter,
     serialNumber: serialNumber ?? this.serialNumber,
     accessCode: accessCode ?? this.accessCode,
-    caFile: caFile ?? this.caFile,
+    approvedHttpOrigin: approvedHttpOrigin ?? this.approvedHttpOrigin,
+    approvedWebUiHttpOrigin:
+        approvedWebUiHttpOrigin ?? this.approvedWebUiHttpOrigin,
     useWebUiInDeviceTab: useWebUiInDeviceTab ?? this.useWebUiInDeviceTab,
   );
 
@@ -294,9 +297,25 @@ class PrinterConnectionConfig {
       }
       return null;
     }
-    final uri = normalizedBaseUri();
-    if (uri == null || uri.host.isEmpty) {
-      return 'Enter a valid hostname, IP address, or HTTP(S) URL.';
+    final uri = parsePrintHostUri(host);
+    if (uri == null) {
+      return 'Enter a valid hostname, IP address, or HTTP(S) URL without credentials.';
+    }
+    if (uri.scheme == 'http' && normalizedBaseUri() == null) {
+      return isLanHttpUri(uri)
+          ? 'Approve HTTP for this local printer in Wi-Fi settings.'
+          : 'HTTP is available only for local printers. Use HTTPS for this host.';
+    }
+    if (webUiUrl.trim().isNotEmpty) {
+      final web = parsePrintHostUri(webUiUrl);
+      if (web == null) {
+        return 'Enter a valid Device UI URL without credentials.';
+      }
+      if (web.scheme == 'http' && resolvedWebUiUri() == null) {
+        return isLanHttpUri(web, requireIp: true)
+            ? 'Approve HTTP for this local Device UI in Wi-Fi settings.'
+            : 'Use a local IP address for an HTTP Device UI, or use HTTPS.';
+      }
     }
     if (hostType == PrintHostType.prusaLink &&
         authType == PrintHostAuthType.httpDigest &&
@@ -306,20 +325,20 @@ class PrinterConnectionConfig {
     return null;
   }
 
-  /// Normalizes user-entered IP/host/URL into an HTTP(S) base URI.
+  /// The configured destination, once its transport has been approved.
   Uri? normalizedBaseUri() {
-    var raw = host.trim();
-    if (raw.isEmpty) return null;
-    if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
-      raw = 'http://$raw';
-    }
-    final uri = Uri.tryParse(raw);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
-      return null;
-    }
-    if (uri.host.isEmpty) return null;
-    return uri;
+    final uri = parsePrintHostUri(host);
+    if (uri == null || uri.scheme == 'https') return uri;
+    return approvedHttpOrigin == uri.origin && isLanHttpUri(uri) ? uri : null;
   }
+
+  bool get usesDigest =>
+      hostType.supportsAuthorizationType &&
+      authType == PrintHostAuthType.httpDigest;
+
+  bool get usesApiKey => hostType.supportsApiKey && !usesDigest;
+
+  bool get usesUserPassword => hostType.usesUserPasswordOnly || usesDigest;
 
   /// Builds the host-specific endpoint URI used by the Test button.
   Uri? testUri() {
@@ -335,20 +354,20 @@ class PrinterConnectionConfig {
   /// otherwise falls back to the normalized host URI.
   Uri? resolvedWebUiUri() {
     if (!hostType.hasWebInterface) return null;
-    final custom = webUiUrl.trim();
-    if (custom.isNotEmpty) {
-      final raw =
-          custom.startsWith('http://') || custom.startsWith('https://')
-          ? custom
-          : 'http://$custom';
-      final uri = Uri.tryParse(raw);
-      if (uri != null &&
-          (uri.scheme == 'http' || uri.scheme == 'https') &&
-          uri.host.isNotEmpty) {
-        return uri;
+    if (webUiUrl.trim().isEmpty) {
+      final base = normalizedBaseUri();
+      if (base?.scheme == 'http' && !isLanHttpUri(base!, requireIp: true)) {
+        return null;
       }
+      return base;
     }
-    return normalizedBaseUri();
+    final uri = parsePrintHostUri(webUiUrl);
+    if (uri == null || uri.scheme == 'https') return uri;
+    final api = normalizedBaseUri();
+    final approved =
+        approvedWebUiHttpOrigin == uri.origin ||
+        (api?.scheme == 'http' && api!.origin == uri.origin);
+    return approved && isLanHttpUri(uri, requireIp: true) ? uri : null;
   }
 
   Map<String, Object?> toJson() => {
@@ -356,13 +375,21 @@ class PrinterConnectionConfig {
     'host': host.trim(),
     if (webUiUrl.trim().isNotEmpty) 'webUiUrl': webUiUrl.trim(),
     if (hostType.supportsAuthorizationType) 'authType': authType.id,
-    if (apiKey.trim().isNotEmpty) 'apiKey': apiKey.trim(),
-    if (username.trim().isNotEmpty) 'username': username.trim(),
-    if (password.isNotEmpty) 'password': password,
-    if (portOrPrinter.trim().isNotEmpty) 'portOrPrinter': portOrPrinter.trim(),
-    if (serialNumber.trim().isNotEmpty) 'serialNumber': serialNumber.trim(),
-    if (accessCode.trim().isNotEmpty) 'accessCode': accessCode.trim(),
-    if (caFile.trim().isNotEmpty) 'caFile': caFile.trim(),
+    if (usesApiKey && apiKey.trim().isNotEmpty) 'apiKey': apiKey.trim(),
+    if (usesUserPassword && username.trim().isNotEmpty)
+      'username': username.trim(),
+    if (usesUserPassword && password.isNotEmpty) 'password': password,
+    if (hostType.supportsMultiplePrinters && portOrPrinter.trim().isNotEmpty)
+      'portOrPrinter': portOrPrinter.trim(),
+    if ((hostType == PrintHostType.bambuLan ||
+            hostType.supportsFlashforgeSerial) &&
+        serialNumber.trim().isNotEmpty)
+      'serialNumber': serialNumber.trim(),
+    if (hostType == PrintHostType.bambuLan && accessCode.trim().isNotEmpty)
+      'accessCode': accessCode.trim(),
+    if (approvedHttpOrigin != null) 'approvedHttpOrigin': approvedHttpOrigin,
+    if (approvedWebUiHttpOrigin != null)
+      'approvedWebUiHttpOrigin': approvedWebUiHttpOrigin,
     if (useWebUiInDeviceTab) 'useWebUiInDeviceTab': true,
   };
 
@@ -386,8 +413,15 @@ class PrinterConnectionConfig {
       serialNumber: raw['serialNumber'] is String
           ? raw['serialNumber'] as String
           : '',
-      accessCode: raw['accessCode'] is String ? raw['accessCode'] as String : '',
-      caFile: raw['caFile'] is String ? raw['caFile'] as String : '',
+      accessCode: raw['accessCode'] is String
+          ? raw['accessCode'] as String
+          : '',
+      approvedHttpOrigin: raw['approvedHttpOrigin'] is String
+          ? raw['approvedHttpOrigin'] as String
+          : null,
+      approvedWebUiHttpOrigin: raw['approvedWebUiHttpOrigin'] is String
+          ? raw['approvedWebUiHttpOrigin'] as String
+          : null,
       useWebUiInDeviceTab: raw['useWebUiInDeviceTab'] == true,
     );
   }
@@ -437,24 +471,13 @@ Future<ConnectionTestResult> testPrinterConnection(
   if (uri == null) {
     return const ConnectionTestResult(false, 'Invalid host URL.');
   }
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+  const timeout = Duration(seconds: 5);
+  final client = PrinterHttpTransport(config, timeout);
   try {
-    final req = await client.getUrl(uri).timeout(const Duration(seconds: 5));
-    req.headers.set(HttpHeaders.userAgentHeader, 'MobileSlicer/0.4');
-    if (config.hostType.supportsApiKey &&
-        (!config.hostType.supportsAuthorizationType ||
-            config.authType == PrintHostAuthType.apiKey) &&
-        config.apiKey.trim().isNotEmpty) {
-      req.headers.set('X-Api-Key', config.apiKey.trim());
-    } else if (config.username.trim().isNotEmpty) {
-      final basic = base64Encode(
-        utf8.encode('${config.username.trim()}:${config.password}'),
-      );
-      req.headers.set(HttpHeaders.authorizationHeader, 'Basic $basic');
-    }
-    final res = await req.close().timeout(const Duration(seconds: 5));
-    await res.drain<void>();
-    if (res.statusCode >= 200 && res.statusCode < 400) {
+    final req = await client.open('GET', uri);
+    final res = await req.close().timeout(timeout);
+    await readPrinterHttpBody(res, timeout);
+    if (res.statusCode >= 200 && res.statusCode < 300) {
       return ConnectionTestResult(
         true,
         'Connected to ${config.hostType.label} (HTTP ${res.statusCode}).',
@@ -483,6 +506,147 @@ Future<ConnectionTestResult> testPrinterConnection(
   } catch (e) {
     return ConnectionTestResult(false, 'Connection test failed: $e');
   } finally {
-    client.close(force: true);
+    client.close();
   }
+}
+
+/// Printer addresses default to HTTPS and never carry credentials in userinfo.
+Uri? parsePrintHostUri(String input) {
+  final raw = input.trim();
+  if (raw.isEmpty || raw.contains('\\') || raw.contains(RegExp(r'\s'))) {
+    return null;
+  }
+  final hasScheme = RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*://').hasMatch(raw);
+  final host = InternetAddress.tryParse(raw)?.type == InternetAddressType.IPv6
+      ? '[$raw]'
+      : raw;
+  final uri = Uri.tryParse(hasScheme ? raw : 'https://$host');
+  if (uri == null ||
+      (uri.scheme != 'http' && uri.scheme != 'https') ||
+      uri.host.isEmpty ||
+      uri.authority.contains('@') ||
+      uri.host.contains('%') ||
+      uri.port < 1 ||
+      uri.port > 65535) {
+    return null;
+  }
+  return uri;
+}
+
+/// HTTP DNS names are limited to local domains. The API transport also checks
+/// resolved addresses and connects directly to the selected local address.
+bool isLanHttpUri(Uri uri, {bool requireIp = false}) {
+  if (uri.scheme != 'http') return false;
+  final address = InternetAddress.tryParse(uri.host);
+  if (address != null) return _isLanAddress(address);
+  return !requireIp &&
+      (uri.host.endsWith('.local') || uri.host.endsWith('.home.arpa'));
+}
+
+bool _isLanAddress(InternetAddress address) {
+  if (address.isLoopback || address.isLinkLocal) return true;
+  final bytes = address.rawAddress;
+  if (address.type == InternetAddressType.IPv6) {
+    return (bytes[0] & 0xfe) == 0xfc;
+  }
+  return bytes[0] == 10 ||
+      (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+      (bytes[0] == 192 && bytes[1] == 168);
+}
+
+/// Shared scheme, origin and authentication policy for printer requests.
+class PrinterHttpTransport {
+  final PrinterConnectionConfig config;
+  final Duration timeout;
+  final HttpClient _client;
+
+  PrinterHttpTransport(this.config, this.timeout)
+    : _client = HttpClient()..connectionTimeout = timeout {
+    final base = config.normalizedBaseUri();
+    if (base?.scheme == 'http') {
+      _client.findProxy = (_) => 'DIRECT';
+      _client.connectionFactory = (uri, _, _) async {
+        if (uri.origin != base!.origin) {
+          throw const HttpException(
+            'Printer connection left its approved origin.',
+          );
+        }
+        final literal = InternetAddress.tryParse(uri.host);
+        final addresses = literal == null
+            ? await InternetAddress.lookup(uri.host).timeout(timeout)
+            : [literal];
+        if (addresses.isEmpty ||
+            addresses.any((address) => !_isLanAddress(address))) {
+          throw const HttpException(
+            'Printer HTTP address is outside the local network.',
+          );
+        }
+        return Socket.startConnect(addresses.first, uri.port);
+      };
+    }
+    if (base != null &&
+        config.usesDigest &&
+        config.username.trim().isNotEmpty) {
+      _client.authenticate = (uri, scheme, realm) async {
+        if (uri.origin != base.origin ||
+            scheme.toLowerCase() != 'digest' ||
+            realm == null) {
+          return false;
+        }
+        _client.addCredentials(
+          base,
+          realm,
+          HttpClientDigestCredentials(config.username.trim(), config.password),
+        );
+        return true;
+      };
+    }
+  }
+
+  Future<HttpClientRequest> open(String method, Uri uri) async {
+    if (config.normalizedBaseUri()?.origin != uri.origin ||
+        uri.authority.contains('@')) {
+      throw const HttpException('Printer request left its approved origin.');
+    }
+    final request = await _client.openUrl(method, uri).timeout(timeout);
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.userAgentHeader, 'MobileSlicer/0.4');
+    request.headers.set(
+      HttpHeaders.acceptHeader,
+      'application/json, */*;q=0.5',
+    );
+    if (config.usesApiKey && config.apiKey.trim().isNotEmpty) {
+      request.headers.set('X-Api-Key', config.apiKey.trim());
+    } else if (config.hostType.usesUserPasswordOnly &&
+        config.username.trim().isNotEmpty) {
+      final basic = base64Encode(
+        utf8.encode('${config.username.trim()}:${config.password}'),
+      );
+      request.headers.set(HttpHeaders.authorizationHeader, 'Basic $basic');
+    }
+    return request;
+  }
+
+  void close() => _client.close(force: true);
+}
+
+/// Count bytes after automatic HTTP decompression and stop reading at the limit.
+Future<String> readPrinterHttpBody(
+  HttpClientResponse response,
+  Duration timeout, {
+  bool retain = false,
+}) async {
+  const maxBytes = 4 * 1024 * 1024;
+  final body = BytesBuilder(copy: false);
+  var size = 0;
+  await (() async {
+    await for (final chunk in response) {
+      size += chunk.length;
+      if (size > maxBytes) {
+        throw const HttpException('Printer response exceeds 4 MB.');
+      }
+      if (retain) body.add(chunk);
+    }
+  })().timeout(timeout);
+  return retain ? utf8.decode(body.takeBytes()) : '';
 }

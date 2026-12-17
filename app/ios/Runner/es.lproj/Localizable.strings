@@ -1,0 +1,14 @@
+"camera_connecting" = "Conectando con la cámara…";
+"camera_decode_failed" = "No se pudo decodificar la imagen de la cámara. Vuelve a conectarte.";
+"camera_format_unavailable" = "No se pudo leer el formato de la cámara.";
+"camera_interrupted" = "Se interrumpió la conexión con la cámara. Vuelve a conectarte.";
+"camera_open_failed" = "No se pudo abrir la cámara. Comprueba la vista en directo por LAN, el código de acceso y el modo de la cámara.";
+"cloud_login_busy" = "La ventana de inicio de sesión ya está abierta";
+"cloud_login_cancel" = "Cancelar";
+"cloud_login_check_connection" = "Comprueba tu conexión a Internet e inténtalo de nuevo.";
+"cloud_login_title" = "Iniciar sesión en la cuenta de Bambu";
+"cloud_login_try_again" = "Reintentar";
+"cloud_login_unreachable" = "No se puede acceder a la página de inicio de sesión";
+"cloud_login_window" = "La ventana de inicio de sesión no está disponible";
+"viewport_accessibility" = "Placa de impresión 3D. Mantén pulsado un objeto con el dedo o el Apple Pencil para moverlo. Mantén pulsada una zona vacía para abrir el menú de la placa. Arrastra brevemente para girar y pellizca para hacer zoom.";
+"viewport_unavailable" = "No se pudo inicializar la vista 3D.";

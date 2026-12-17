@@ -2,7 +2,7 @@ part of 'studio_screen.dart';
 
 extension _DesktopActions on _StudioScreenState {
   Widget _selectionTools() => PopupMenuButton<String>(
-    tooltip: 'Selection tools',
+    tooltip: context.tr('Selection tools'),
     enabled: !c.busy,
     padding: EdgeInsets.zero,
     constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -56,7 +56,7 @@ extension _DesktopActions on _StudioScreenState {
             'plate' => c.hasSelection && c.plates.length > 1,
             _ => c.hasSelection,
           },
-          child: Text(entry.value),
+          child: Text(context.tr(entry.value)),
         ),
     ],
   );
@@ -67,56 +67,63 @@ extension _DesktopActions on _StudioScreenState {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: Text('Align ${c.selectedIds.length} objects'),
+          title: Text(context.tr('Align {0} objects', [c.selectedIds.length])),
           content: SizedBox(
             width: 350,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<int>(
-                  initialValue: axis,
-                  decoration: const InputDecoration(labelText: 'Printer axis'),
-                  items: [
-                    for (var i = 0; i < 3; i++)
-                      DropdownMenuItem(
-                        value: i,
-                        child: Text(['X', 'Y', 'Z'][i]),
-                      ),
-                  ],
-                  onChanged: (v) => set(() => axis = v!),
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<int>(
-                  initialValue: mode,
-                  decoration: const InputDecoration(labelText: 'Alignment'),
-                  items: [
-                    for (var i = 0; i < 4; i++)
-                      DropdownMenuItem(
-                        value: i,
-                        enabled: i != 3 || c.selectedIds.length >= 3,
-                        child: Text(
-                          [
-                            'Minimum edge',
-                            'Shared center',
-                            'Maximum edge',
-                            'Equal spacing',
-                          ][i],
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<int>(
+                    initialValue: axis,
+                    decoration: InputDecoration(
+                      labelText: context.tr('Printer axis'),
+                    ),
+                    items: [
+                      for (var i = 0; i < 3; i++)
+                        DropdownMenuItem(
+                          value: i,
+                          child: Text(['X', 'Y', 'Z'][i]),
                         ),
-                      ),
-                  ],
-                  onChanged: (v) => set(() => mode = v!),
-                ),
-              ],
+                    ],
+                    onChanged: (v) => set(() => axis = v!),
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<int>(
+                    initialValue: mode,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: context.tr('Alignment'),
+                    ),
+                    items: [
+                      for (var i = 0; i < 4; i++)
+                        DropdownMenuItem(
+                          value: i,
+                          enabled: i != 3 || c.selectedIds.length >= 3,
+                          child: Text(
+                            [
+                              context.tr('Minimum edge'),
+                              context.tr('Shared center'),
+                              context.tr('Maximum edge'),
+                              context.tr('Equal spacing'),
+                            ][i],
+                          ),
+                        ),
+                    ],
+                    onChanged: (v) => set(() => mode = v!),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Apply'),
+              child: Text(context.tr('Apply')),
             ),
           ],
         ),
@@ -135,7 +142,7 @@ extension _DesktopActions on _StudioScreenState {
     final target = await showDialog<int>(
       context: context,
       builder: (ctx) => SimpleDialog(
-        title: const Text('Target plate'),
+        title: Text(context.tr('Target plate')),
         children: [
           for (var i = 0; i < c.plates.length; i++)
             if (i != c.activePlate)
@@ -143,7 +150,7 @@ extension _DesktopActions on _StudioScreenState {
                 onPressed: () => Navigator.pop(ctx, i),
                 child: Padding(
                   padding: const EdgeInsets.all(12),
-                  child: Text(c.plates[i]),
+                  child: Text(ctx.plateName(c.plates[i])),
                 ),
               ),
         ],
@@ -160,29 +167,45 @@ extension _DesktopActions on _StudioScreenState {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: const Text('Adaptive layer heights'),
+          title: Text(context.tr('Adaptive layer heights')),
           content: SizedBox(
             width: 420,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'Model geometry determines layer heights within the printer preset limits. Existing height ranges will be replaced.',
+                  Text(
+                    context.tr(
+                      'Model geometry determines layer heights within the printer preset limits. Existing height ranges will be replaced.',
+                    ),
                   ),
                   const SizedBox(height: 16),
-                  Text('Quality / speed: ${(quality * 100).round()} %'),
+                  Text(
+                    context.tr('Quality / speed: {0} %', [
+                      (quality * 100).round(),
+                    ]),
+                  ),
                   Slider(
                     value: quality,
                     divisions: 20,
                     onChanged: (v) => set(() => quality = v),
                   ),
-                  const Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [Text('Finer'), Text('Faster')],
+                    children: [
+                      Flexible(child: Text(context.tr('Finer'))),
+                      Flexible(
+                        child: Text(
+                          context.tr('Faster'),
+                          textAlign: TextAlign.end,
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 16),
-                  Text('Smoothing radius: ${smoothing.round()}'),
+                  Text(
+                    context.tr('Smoothing radius: {0}', [smoothing.round()]),
+                  ),
                   Slider(
                     value: smoothing,
                     min: 0,
@@ -191,7 +214,9 @@ extension _DesktopActions on _StudioScreenState {
                     onChanged: (v) => set(() => smoothing = v),
                   ),
                   if (profile.isNotEmpty) ...[
-                    const Text('Saved profile · Height → Layer thickness'),
+                    Text(
+                      context.tr('Saved profile · Height → Layer thickness'),
+                    ),
                     const SizedBox(height: 8),
                     SizedBox(
                       height: 110,
@@ -208,16 +233,16 @@ extension _DesktopActions on _StudioScreenState {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             if (profile.isNotEmpty || c.selection!.layerRanges.isNotEmpty)
               TextButton(
                 onPressed: () => Navigator.pop(ctx, 'reset'),
-                child: const Text('Reset'),
+                child: Text(context.tr('Reset')),
               ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, 'apply'),
-              child: const Text('Calculate'),
+              child: Text(context.tr('Calculate')),
             ),
           ],
         ),
@@ -240,36 +265,43 @@ extension _DesktopActions on _StudioScreenState {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: const Text('Simplify model'),
+          title: Text(context.tr('Simplify model')),
           content: SizedBox(
             width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '$total triangles → ${(total * percent / 100).round().clamp(4, total - 1)} triangles (target)',
-                ),
-                Slider(
-                  value: percent,
-                  min: 1,
-                  max: 99,
-                  divisions: 98,
-                  onChanged: (v) => set(() => percent = v),
-                ),
-                const Text(
-                  'The surface may change. Undo restores the original geometry.',
-                ),
-              ],
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    context.tr('{0} triangles → {1} triangles (target)', [
+                      total,
+                      (total * percent / 100).round().clamp(4, total - 1),
+                    ]),
+                  ),
+                  Slider(
+                    value: percent,
+                    min: 1,
+                    max: 99,
+                    divisions: 98,
+                    onChanged: (v) => set(() => percent = v),
+                  ),
+                  Text(
+                    context.tr(
+                      'The surface may change. Undo restores the original geometry.',
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Simplify'),
+              child: Text(context.tr('Simplify')),
             ),
           ],
         ),
@@ -300,9 +332,9 @@ extension _DesktopActions on _StudioScreenState {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Export failed: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.tr('Export failed: {0}', [e]))),
+        );
       }
     }
   }

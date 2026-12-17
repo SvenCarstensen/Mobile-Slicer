@@ -23,6 +23,17 @@ if not marker.exists() or marker.read_text() != commit:
         shutil.copytree(upstream / folder, destination / folder)
     marker.write_text(commit)
 
+# Keep the mobile bridge and slicer headers tied to the prepared engine.
+release = (upstream / 'version.inc').read_text()
+versions = []
+for name in ('SoftFever_VERSION', 'SLIC3R_VERSION'):
+    entry = re.search(rf'^set\({name} "([0-9.]+)"\)', release, re.M)
+    if not entry:
+        raise RuntimeError(f'Missing {name} in OrcaSlicer version.inc')
+    versions.append(f'set({name} "{entry[1]}")')
+versions.append(f'set(SLIC3R_COMPILE_VERSION "{commit}")')
+write_if_changed(destination / 'version.cmake', '\n'.join(versions) + '\n')
+
 original = (upstream / 'src/libslic3r/CMakeLists.txt').read_text()
 source_list = re.search(r'set\(lisbslic3r_sources\n(.*?)\n\)', original, re.S).group(1)
 paths = [p.strip() for p in source_list.splitlines() if p.strip() and not p.lstrip().startswith('#')]

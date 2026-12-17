@@ -1,3 +1,5 @@
+import '../../l10n/strings.dart';
+import '../device/device_message.dart';
 import 'package:flutter/material.dart';
 import '../../domain/print_settings.dart';
 import '../../domain/printer_connection.dart';
@@ -7,9 +9,7 @@ class PrinterConnectionDialogResult {
   final PrinterConnectionConfig? config;
   final bool cleared;
   const PrinterConnectionDialogResult.saved(this.config) : cleared = false;
-  const PrinterConnectionDialogResult.cleared()
-    : config = null,
-      cleared = true;
+  const PrinterConnectionDialogResult.cleared() : config = null, cleared = true;
 }
 
 Future<PrinterConnectionDialogResult?> showPrinterConnectionDialog(
@@ -29,7 +29,7 @@ Future<PrinterConnectionDialogResult?> showPrinterConnectionDialog(
 );
 
 /// Desktop-OrcaSlicer-style Physical Printer Wi-Fi / Network connection dialog
-/// supporting all 17 OrcaSlicer 2.5.3 print host types plus Bambu Lab LAN.
+/// supporting all 17 OrcaSlicer 2.5.4 print host types plus Bambu Lab LAN.
 class PrinterConnectionDialog extends StatefulWidget {
   final PrinterProfile printer;
   final PrinterConnectionConfig? initial;
@@ -70,7 +70,9 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
   late final TextEditingController _portOrPrinter;
   late final TextEditingController _serial;
   late final TextEditingController _accessCode;
-  late final TextEditingController _caFile;
+  String? _hostOrigin;
+  String? _approvedHttpOrigin;
+  String? _approvedWebUiHttpOrigin;
 
   bool _hideSecret = true;
   bool _testing = false;
@@ -101,7 +103,9 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
     _portOrPrinter = TextEditingController(text: initial?.portOrPrinter ?? '');
     _serial = TextEditingController(text: initial?.serialNumber ?? '');
     _accessCode = TextEditingController(text: initial?.accessCode ?? '');
-    _caFile = TextEditingController(text: initial?.caFile ?? '');
+    _hostOrigin = _originForInput(initialHost);
+    _approvedHttpOrigin = initial?.approvedHttpOrigin;
+    _approvedWebUiHttpOrigin = initial?.approvedWebUiHttpOrigin;
   }
 
   @override
@@ -114,7 +118,6 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
     _portOrPrinter.dispose();
     _serial.dispose();
     _accessCode.dispose();
-    _caFile.dispose();
     super.dispose();
   }
 
@@ -123,6 +126,15 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
     setState(() {
       _hostType = next;
       _testResult = null;
+      _authType = PrintHostAuthType.apiKey;
+      _clearHttpCredentials();
+      _webUi.clear();
+      _portOrPrinter.clear();
+      _serial.clear();
+      _accessCode.clear();
+      _approvedHttpOrigin = null;
+      _approvedWebUiHttpOrigin = null;
+      _useWebUiInDeviceTab = false;
       final current = _host.text.trim();
       if (_cloudDefaults.contains(current)) {
         _host.text = '';
@@ -131,23 +143,71 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
           (_host.text.trim().isEmpty || next.hostReadOnly)) {
         _host.text = next.defaultHost!;
       }
+      _hostOrigin = _originForInput(_host.text);
     });
   }
+
+  void _clearHttpCredentials() {
+    _apiKey.clear();
+    _user.clear();
+    _password.clear();
+  }
+
+  String? _originForInput(String input) => _hostType == PrintHostType.bambuLan
+      ? input.trim().toLowerCase()
+      : parsePrintHostUri(input)?.origin;
+
+  void _onHostChanged(String input) {
+    final origin = _originForInput(input);
+    setState(() {
+      if (_hostOrigin != origin) {
+        _clearHttpCredentials();
+        if (_hostType == PrintHostType.bambuLan) {
+          _serial.clear();
+          _accessCode.clear();
+        }
+        _approvedHttpOrigin = null;
+        _hostOrigin = origin;
+      }
+      _testResult = null;
+    });
+  }
+
+  bool get _showApiKey =>
+      _hostType.supportsApiKey &&
+      (!_hostType.supportsAuthorizationType ||
+          _authType == PrintHostAuthType.apiKey);
+
+  bool get _showUserPassword =>
+      _hostType.usesUserPasswordOnly ||
+      (_hostType.supportsAuthorizationType &&
+          _authType == PrintHostAuthType.httpDigest);
 
   PrinterConnectionConfig _currentConfig() => PrinterConnectionConfig(
     hostType: _hostType,
     host: _host.text.trim(),
     webUiUrl: _hostType.supportsSimplyPrintWebUiToggle
         ? (_useWebUiInDeviceTab ? 'https://simplyprint.io/panel' : '')
-        : _webUi.text.trim(),
+        : _hostType.supportsWebUi
+        ? _webUi.text.trim()
+        : '',
     authType: _authType,
-    apiKey: _apiKey.text.trim(),
-    username: _user.text.trim(),
-    password: _password.text,
-    portOrPrinter: _portOrPrinter.text.trim(),
-    serialNumber: _serial.text.trim(),
-    accessCode: _accessCode.text.trim(),
-    caFile: _caFile.text.trim(),
+    apiKey: _showApiKey ? _apiKey.text.trim() : '',
+    username: _showUserPassword ? _user.text.trim() : '',
+    password: _showUserPassword ? _password.text : '',
+    portOrPrinter: _hostType.supportsMultiplePrinters
+        ? _portOrPrinter.text.trim()
+        : '',
+    serialNumber:
+        _hostType == PrintHostType.bambuLan ||
+            _hostType.supportsFlashforgeSerial
+        ? _serial.text.trim()
+        : '',
+    accessCode: _hostType == PrintHostType.bambuLan
+        ? _accessCode.text.trim()
+        : '',
+    approvedHttpOrigin: _approvedHttpOrigin,
+    approvedWebUiHttpOrigin: _approvedWebUiHttpOrigin,
     useWebUiInDeviceTab: _useWebUiInDeviceTab,
   );
 
@@ -183,20 +243,15 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final showApiKey =
-        _hostType.supportsApiKey &&
-        (!_hostType.supportsAuthorizationType ||
-            _authType == PrintHostAuthType.apiKey);
-    final showUserPassword =
-        _hostType.usesUserPasswordOnly ||
-        (_hostType.supportsAuthorizationType &&
-            _authType == PrintHostAuthType.httpDigest);
+    final hostUri = parsePrintHostUri(_host.text);
+    final webUiUri = parsePrintHostUri(_webUi.text);
 
     final apiKeyLabel = switch (_hostType) {
-      PrintHostType.flashforge => 'API Key / Check Code',
-      PrintHostType.duet || PrintHostType.flashAir => 'Password / API Key',
-      PrintHostType.obico => 'Auth Token / API Key',
-      _ => 'API Key / Password',
+      PrintHostType.flashforge => context.tr('API Key / Check Code'),
+      PrintHostType.duet ||
+      PrintHostType.flashAir => context.tr('Password / API Key'),
+      PrintHostType.obico => context.tr('Auth Token / API Key'),
+      _ => context.tr('API Key / Password'),
     };
 
     return Dialog(
@@ -222,8 +277,8 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Printer Wi-Fi connection',
+                        Text(
+                          context.tr('Printer Wi-Fi connection'),
                           style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w600,
@@ -243,7 +298,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: context.tr('Close'),
                     onPressed: () => Navigator.pop(context),
                     icon: const Icon(Icons.close),
                   ),
@@ -262,8 +317,8 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                       initialValue: _hostType,
                       isExpanded: true,
                       menuMaxHeight: 420,
-                      decoration: const InputDecoration(
-                        labelText: 'Host Type',
+                      decoration: InputDecoration(
+                        labelText: context.tr('Host Type'),
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.router_outlined),
                       ),
@@ -272,7 +327,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                           DropdownMenuItem(
                             value: type,
                             child: Text(
-                              type.label,
+                              context.tr(type.label),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -281,7 +336,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      _hostType.description,
+                      context.tr(_hostType.description),
                       style: const TextStyle(
                         fontSize: 12,
                         color: Colors.white60,
@@ -295,16 +350,19 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                           child: TextField(
                             key: const Key('wifi-host-field'),
                             controller: _host,
-                            readOnly: _hostType.hostReadOnly,
+                            readOnly: _hostType.hostReadOnly || _testing,
+                            onChanged: _onHostChanged,
                             keyboardType: TextInputType.url,
                             autocorrect: false,
                             decoration: InputDecoration(
                               labelText: _hostType == PrintHostType.bambuLan
-                                  ? 'Printer IP or hostname'
-                                  : 'Hostname, IP or URL',
+                                  ? context.tr('Printer IP or hostname')
+                                  : context.tr('Hostname, IP or URL'),
                               hintText: _hostType == PrintHostType.bambuLan
                                   ? '192.168.1.42'
-                                  : 'http://192.168.1.50 or mainsail.local',
+                                  : context.tr(
+                                      'https://mainsail.local or 192.168.1.50',
+                                    ),
                               border: const OutlineInputBorder(),
                             ),
                           ),
@@ -324,19 +382,43 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                                     ),
                                   )
                                 : const Icon(Icons.network_check, size: 18),
-                            label: const Text('Test'),
+                            label: Text(context.tr('Test')),
                           ),
                         ),
                       ],
                     ),
+                    if (_hostType != PrintHostType.bambuLan &&
+                        hostUri != null &&
+                        isLanHttpUri(hostUri))
+                      CheckboxListTile(
+                        key: const Key('wifi-allow-http'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Allow HTTP for this local printer'),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'HTTP sends requests and credentials without encryption.',
+                          ),
+                        ),
+                        value: _approvedHttpOrigin == hostUri.origin,
+                        onChanged: _testing
+                            ? null
+                            : (allow) => setState(() {
+                                _approvedHttpOrigin = allow == true
+                                    ? hostUri.origin
+                                    : null;
+                                _testResult = null;
+                              }),
+                      ),
                     if (_hostType == PrintHostType.bambuLan) ...[
                       const SizedBox(height: 14),
                       TextField(
                         key: const Key('wifi-serial-field'),
                         controller: _serial,
                         autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Serial number',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Serial number'),
                           hintText: '01P00A000000000',
                           border: OutlineInputBorder(),
                         ),
@@ -348,11 +430,15 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         obscureText: _hideSecret,
                         autocorrect: false,
                         decoration: InputDecoration(
-                          labelText: 'LAN access code',
-                          hintText: '8-character code from printer screen',
+                          labelText: context.tr('LAN access code'),
+                          hintText: context.tr(
+                            '8-character code from printer screen',
+                          ),
                           border: const OutlineInputBorder(),
                           suffixIcon: IconButton(
-                            tooltip: _hideSecret ? 'Show' : 'Hide',
+                            tooltip: _hideSecret
+                                ? context.tr('Show')
+                                : context.tr('Hide'),
                             onPressed: () =>
                                 setState(() => _hideSecret = !_hideSecret),
                             icon: Icon(
@@ -364,8 +450,10 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'Enable LAN Mode (and Developer Mode on current firmware) on your Bambu Lab printer. Saved credentials also pre-fill the Device tab.',
+                      Text(
+                        context.tr(
+                          'Enable LAN Mode (and Developer Mode on current firmware) on your Bambu Lab printer. Saved credentials also pre-fill the Device tab.',
+                        ),
                         style: TextStyle(fontSize: 12, color: Colors.white60),
                       ),
                     ],
@@ -374,23 +462,59 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                       TextField(
                         key: const Key('wifi-webui-field'),
                         controller: _webUi,
+                        readOnly: _testing,
+                        onChanged: (input) => setState(() {
+                          if (parsePrintHostUri(input)?.origin !=
+                              _approvedWebUiHttpOrigin) {
+                            _approvedWebUiHttpOrigin = null;
+                          }
+                          _testResult = null;
+                        }),
                         keyboardType: TextInputType.url,
                         autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Device UI URL (optional)',
-                          hintText: 'http://192.168.1.50',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Device UI URL (optional)'),
+                          hintText: 'https://mainsail.local',
                           border: OutlineInputBorder(),
                         ),
                       ),
+                      if (webUiUri != null &&
+                          isLanHttpUri(webUiUri, requireIp: true) &&
+                          _approvedHttpOrigin != webUiUri.origin)
+                        CheckboxListTile(
+                          key: const Key('wifi-allow-web-http'),
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            context.tr('Allow HTTP for this local Device UI'),
+                          ),
+                          subtitle: Text(
+                            context.tr(
+                              'HTTP sends page data and sign-in information without encryption.',
+                            ),
+                          ),
+                          value: _approvedWebUiHttpOrigin == webUiUri.origin,
+                          onChanged: _testing
+                              ? null
+                              : (allow) => setState(() {
+                                  _approvedWebUiHttpOrigin = allow == true
+                                      ? webUiUri.origin
+                                      : null;
+                                  _testResult = null;
+                                }),
+                        ),
                     ],
                     if (_hostType.supportsSimplyPrintWebUiToggle) ...[
                       const SizedBox(height: 10),
                       SwitchListTile(
                         key: const Key('wifi-simplyprint-webui'),
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('View print host webui in Device tab'),
-                        subtitle: const Text(
-                          'Show https://simplyprint.io/panel in the Device tab',
+                        title: Text(
+                          context.tr('View print host webui in Device tab'),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'Show https://simplyprint.io/panel in the Device tab',
+                          ),
                           style: TextStyle(fontSize: 12, color: Colors.white60),
                         ),
                         value: _useWebUiInDeviceTab,
@@ -404,23 +528,30 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         key: const Key('wifi-auth-type'),
                         initialValue: _authType,
                         isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Authorization Type',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Authorization Type'),
                           border: OutlineInputBorder(),
                         ),
                         items: [
                           for (final auth in PrintHostAuthType.values)
                             DropdownMenuItem(
                               value: auth,
-                              child: Text(auth.label),
+                              child: Text(context.tr(auth.label)),
                             ),
                         ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _authType = v);
-                        },
+                        onChanged: _testing
+                            ? null
+                            : (value) {
+                                if (value == null || value == _authType) return;
+                                setState(() {
+                                  _clearHttpCredentials();
+                                  _authType = value;
+                                  _testResult = null;
+                                });
+                              },
                       ),
                     ],
-                    if (showApiKey) ...[
+                    if (_showApiKey) ...[
                       const SizedBox(height: 14),
                       TextField(
                         key: const Key('wifi-apikey-field'),
@@ -431,7 +562,9 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                           labelText: apiKeyLabel,
                           border: const OutlineInputBorder(),
                           suffixIcon: IconButton(
-                            tooltip: _hideSecret ? 'Show' : 'Hide',
+                            tooltip: _hideSecret
+                                ? context.tr('Show')
+                                : context.tr('Hide'),
                             onPressed: () =>
                                 setState(() => _hideSecret = !_hideSecret),
                             icon: Icon(
@@ -443,7 +576,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         ),
                       ),
                     ],
-                    if (showUserPassword) ...[
+                    if (_showUserPassword) ...[
                       const SizedBox(height: 14),
                       TextField(
                         key: const Key('wifi-user-field'),
@@ -451,8 +584,8 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         autocorrect: false,
                         decoration: InputDecoration(
                           labelText: _hostType == PrintHostType.ultimaker
-                              ? 'Username / API ID'
-                              : 'Username',
+                              ? context.tr('Username / API ID')
+                              : context.tr('Username'),
                           border: const OutlineInputBorder(),
                         ),
                       ),
@@ -464,11 +597,13 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         autocorrect: false,
                         decoration: InputDecoration(
                           labelText: _hostType == PrintHostType.ultimaker
-                              ? 'Password / API Key'
-                              : 'Password',
+                              ? context.tr('Password / API Key')
+                              : context.tr('Password'),
                           border: const OutlineInputBorder(),
                           suffixIcon: IconButton(
-                            tooltip: _hideSecret ? 'Show' : 'Hide',
+                            tooltip: _hideSecret
+                                ? context.tr('Show')
+                                : context.tr('Hide'),
                             onPressed: () =>
                                 setState(() => _hideSecret = !_hideSecret),
                             icon: Icon(
@@ -486,8 +621,8 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         key: const Key('wifi-ff-serial-field'),
                         controller: _serial,
                         autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Flashforge serial number',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Flashforge serial number'),
                           border: OutlineInputBorder(),
                         ),
                       ),
@@ -500,25 +635,12 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         autocorrect: false,
                         decoration: InputDecoration(
                           labelText: _hostType == PrintHostType.repetier
-                              ? 'Printer slug / Port'
-                              : 'Printer / Port',
+                              ? context.tr('Printer slug / Port')
+                              : context.tr('Printer / Port'),
                           hintText: _hostType == PrintHostType.repetier
                               ? 'MyPrinter'
-                              : 'Printer name or [ID]',
+                              : context.tr('Printer name or [ID]'),
                           border: const OutlineInputBorder(),
-                        ),
-                      ),
-                    ],
-                    if (_hostType.supportsCaFile) ...[
-                      const SizedBox(height: 14),
-                      TextField(
-                        key: const Key('wifi-cafile-field'),
-                        controller: _caFile,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'HTTPS CA file (optional)',
-                          hintText: 'Leave empty to use system certificates',
-                          border: OutlineInputBorder(),
                         ),
                       ),
                     ],
@@ -553,7 +675,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                _testResult!.message,
+                                context.trDeviceMessage(_testResult!.message),
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
@@ -583,17 +705,17 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                               const PrinterConnectionDialogResult.cleared(),
                             ),
                       icon: const Icon(Icons.link_off, size: 16),
-                      label: const Text('Remove'),
+                      label: Text(context.tr('Remove')),
                     ),
                   OutlinedButton(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('Cancel'),
+                    child: Text(context.tr('Cancel')),
                   ),
                   FilledButton.icon(
                     key: const Key('wifi-save-button'),
                     onPressed: _testing ? null : _save,
                     icon: const Icon(Icons.check, size: 16),
-                    label: const Text('Save'),
+                    label: Text(context.tr('Save')),
                   ),
                 ],
               ),

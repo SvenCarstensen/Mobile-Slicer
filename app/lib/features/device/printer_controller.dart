@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../services/workspace_engine.dart';
 
+typedef LanPrintDestination = ({String host, String serial, int session});
+
 class PrinterController extends ChangeNotifier {
   final api = const WorkspaceEngine(entry: 'bs_network');
   Map<String, dynamic> state = {};
@@ -15,7 +17,13 @@ class PrinterController extends ChangeNotifier {
   bool busy = false, _disposed = false, _polling = false, _used = false;
   Timer? _timer;
   DateTime? _connectingSince;
+  int _session = 0;
   bool get connected => state['connection'] == 'connected';
+  LanPrintDestination? get printDestination {
+    final lan = _lan;
+    if (!connected || lan == null) return null;
+    return (host: lan['host']!, serial: lan['serial']!, session: _session);
+  }
   String get connection => state['connection'] as String? ?? 'disconnected';
   Map<String, dynamic> get telemetry => Map<String, dynamic>.from(
     (state['telemetry'] as Map?)?['print'] as Map? ?? {},
@@ -57,6 +65,7 @@ class PrinterController extends ChangeNotifier {
     required String printer,
   }) async {
     await _run('Establishing connection …', () async {
+      _session++;
       final dir = await getApplicationSupportDirectory();
       final ca = File('${dir.path}/printer.cer');
       await ca.writeAsBytes(
@@ -113,6 +122,7 @@ class PrinterController extends ChangeNotifier {
     _timer?.cancel();
     if (!_used) return;
     await _run('Disconnected', () async {
+      _session++;
       await api.call({'operation': 'disconnect'});
       state = {};
       _lan = null;
@@ -138,9 +148,18 @@ class PrinterController extends ChangeNotifier {
     required bool start,
     required List<int> amsMapping,
     required bool leveling,
+    LanPrintDestination? expectedDestination,
   }) => _run(
     start ? 'Print job sent — Check the printer response' : 'Upload print file',
     () async {
+      void checkDestination() {
+        if (expectedDestination != null &&
+            expectedDestination != printDestination) {
+          throw StateError('The printer connection changed. Review the job again.');
+        }
+      }
+
+      checkDestination();
       final options = {
         'name': name,
         'useAms': amsMapping.isNotEmpty && amsMapping.every((s) => s >= 0),
@@ -153,6 +172,7 @@ class PrinterController extends ChangeNotifier {
         ...options,
       });
       if (start) {
+        checkDestination();
         await api.call({
           'operation': 'print',
           'remote': uploaded['remote'],

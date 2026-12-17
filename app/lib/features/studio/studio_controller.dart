@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data' show BytesBuilder;
+import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../../domain/mesh.dart';
+import '../../domain/filament_setting.dart';
 import '../../domain/model_file_format.dart';
 import '../../domain/plate_layout.dart';
 import '../../domain/cut_plane.dart';
@@ -20,6 +24,9 @@ import '../../domain/toolpath.dart';
 import '../../services/slicer_engine.dart';
 import '../../services/workspace_engine.dart';
 import '../../services/user_presets.dart';
+import '../../services/portable_settings.dart';
+import '../../services/portable_fields.g.dart';
+import '../../services/work_files.dart';
 import '../../services/printer_selection.dart';
 import '../../services/printer_connection_store.dart';
 import '../../services/print_host_client.dart';
@@ -34,6 +41,10 @@ class StudioController extends ChangeNotifier {
     WorkspaceEngine? workspaceEngine,
   }) : _native = workspaceEngine ?? const WorkspaceEngine();
   final PrintHostClient hostClient;
+  final _work = WorkFiles();
+  bool _settingsUnavailable = false;
+  Future<void> _connectionWrites = Future<void>.value();
+
   List<SceneObject> objects = [];
   List<String> plates = ['Plate 1'];
   Set<int> lockedPlates = {};
@@ -487,130 +498,241 @@ class StudioController extends ChangeNotifier {
     };
   }
 
-  /// Whether the top-bar Print button can immediately send and start a print.
-  bool get canPrintToNetwork {
-    if (busy || network.busy || !hasNetworkPrinter) return false;
-    if (network.connected) return printPackage != null;
-    final conn = activePrinterConnection;
-    if (conn == null) return false;
-    if (conn.hostType == PrintHostType.bambuLan) {
-      return printPackage != null && conn.validate() == null;
+  String? _importedGcodePath;
+  String? _importedGcodeName;
+  bool _importedProjectProfile = false;
+  bool get hasImportedGcode => output != null && output == _importedGcodePath;
+
+  bool get canPrintToNetwork =>
+      !busy &&
+      !network.busy &&
+      (_printSelection() != null ||
+          (!supportsDirectPrintUpload && hasNetworkPrinter && output != null));
+
+  _PrintSelection? _printSelection({
+    bool hostOnly = false,
+    bool connectedLanOnly = false,
+  }) {
+    final connection = activePrinterConnection;
+    final lan = hostOnly ? null : network.printDestination;
+    final useLan =
+        !hostOnly &&
+        (lan != null || connection?.hostType == PrintHostType.bambuLan);
+    if (connectedLanOnly && lan == null) return null;
+    if (!hostOnly && network.connected && lan == null) return null;
+    if (useLan && lan == null && connection?.validate() != null) {
+      return null;
     }
-    return output != null;
+    if (!useLan &&
+        (connection?.normalizedBaseUri() == null ||
+            !const {
+              PrintHostType.moonraker,
+              PrintHostType.octoprint,
+              PrintHostType.prusaLink,
+              PrintHostType.duet,
+            }.contains(connection?.hostType))) {
+      return null;
+    }
+    final path = useLan ? printPackage : output;
+    if (path == null) return null;
+    return (
+      path: path,
+      project: projectName,
+      imported: !useLan && hasImportedGcode,
+      importedName: !useLan && hasImportedGcode ? _importedGcodeName : null,
+      importedProjectProfile: _importedProjectProfile,
+      process: processName,
+      materials: filamentNames.join(', '),
+      layerHeight: setting('layer_height'),
+      profile: printer,
+      revision: revision,
+      plate: activePlate,
+      connection: connection,
+      lan: lan,
+      useLan: useLan,
+    );
   }
 
-  /// Uploads the sliced G-code (or Bambu `.gcode.3mf`) to the active network
-  /// printer and immediately starts printing.
-  Future<PrintHostActionResult> printToNetwork({
+  Future<PrintJob?> preparePrintJob({
+    bool hostOnly = false,
+    bool connectedLanOnly = false,
+  }) async {
+    if (busy || network.busy) return null;
+    final selection = _printSelection(
+      hostOnly: hostOnly,
+      connectedLanOnly: connectedLanOnly,
+    );
+    if (selection == null) return null;
+    try {
+      final digest = await _printDigest(selection.path);
+      if (_disposed ||
+          busy ||
+          network.busy ||
+          selection !=
+              _printSelection(
+                hostOnly: hostOnly,
+                connectedLanOnly: connectedLanOnly,
+              )) {
+        return null;
+      }
+      return PrintJob._(this, selection, digest, hostOnly, connectedLanOnly);
+    } catch (e) {
+      error = e is FormatException
+          ? e.message
+          : 'The print file is unavailable.';
+      notifyListeners();
+      return null;
+    }
+  }
+
+  Future<PrintHostActionResult> printToNetwork(
+    PrintJob job, {
+    bool start = true,
+    bool acceptImported = false,
     bool leveling = true,
     List<int> amsMapping = const [],
   }) async {
-    if (busy || network.busy) {
+    const changed = PrintHostActionResult(
+      false,
+      'The print file or printer connection changed. Review the job again.',
+    );
+    final selection = job._selection;
+    bool matchesSelection() =>
+        !_disposed &&
+        selection ==
+            _printSelection(
+              hostOnly: job._hostOnly,
+              connectedLanOnly: job._connectedLanOnly,
+            );
+    if (busy ||
+        network.busy ||
+        job._owner != this ||
+        job._used ||
+        !matchesSelection()) {
+      return changed;
+    }
+    if (start && job.requiresCompatibilityApproval && !acceptImported) {
       return const PrintHostActionResult(
         false,
-        'Another operation is currently in progress.',
+        'Confirm printer compatibility for this job first.',
       );
-    }
-    final conn = activePrinterConnection;
-    final useBambuLan =
-        network.connected || conn?.hostType == PrintHostType.bambuLan;
-    if (useBambuLan) {
-      if (printPackage == null) {
-        return const PrintHostActionResult(
-          false,
-          'Slice a build plate first before printing.',
-        );
-      }
-      if (!network.connected) {
-        if (conn == null || conn.validate() != null) {
-          return const PrintHostActionResult(
-            false,
-            'Connect your Bambu Lab printer in the Device tab first.',
-          );
-        }
-        status = 'Connecting to ${conn.host} …';
-        notifyListeners();
-        await network.connect(
-          host: conn.host,
-          serial: conn.serialNumber,
-          code: conn.accessCode,
-          printer: printer.label,
-        );
-        if (!network.connected) {
-          final msg =
-              network.error ?? 'Could not connect to Bambu Lab printer.';
-          error = msg;
-          status = 'Connection failed';
-          notifyListeners();
-          return PrintHostActionResult(false, msg);
-        }
-      }
-      if (network.model != null && network.model != printer.label) {
-        const msg =
-            'The active printer profile does not match the connected Bambu printer model.';
-        error = msg;
-        notifyListeners();
-        return const PrintHostActionResult(false, msg);
-      }
-      error = null;
-      status = 'Uploading and starting print on ${printer.label} …';
-      notifyListeners();
-      await network.sendPrint(
-        printPackage!,
-        projectName,
-        start: true,
-        amsMapping: amsMapping,
-        leveling: leveling,
-      );
-      if (network.error != null) {
-        final msg = network.error!;
-        error = msg;
-        status = 'Print upload failed';
-        notifyListeners();
-        return PrintHostActionResult(false, msg);
-      }
-      final okMsg = 'Sent $projectName to ${printer.label} and started print.';
-      status = okMsg;
-      notifyListeners();
-      return PrintHostActionResult(true, okMsg);
     }
 
-    if (conn == null) {
-      return const PrintHostActionResult(
-        false,
-        'No network printer connection is configured.',
-      );
-    }
-    if (output == null) {
-      return const PrintHostActionResult(
-        false,
-        'Slice a build plate first before printing.',
-      );
-    }
+    job._used = true;
     busy = true;
     error = null;
-    status = 'Uploading G-code and starting print on ${conn.hostType.label} …';
+    status = start
+        ? 'Preparing confirmed print job …'
+        : 'Preparing print file …';
     notifyListeners();
+    Directory? staging;
     try {
-      final res = await hostClient.uploadGcode(
-        conn,
-        output!,
-        '$projectName.gcode',
-        startPrint: true,
+      final source = File(selection.path);
+      staging = await source.parent.createTemp('print-job-');
+      final artifact = File(
+        '${staging.path}/job.${selection.useLan ? 'gcode.3mf' : 'gcode'}',
       );
-      if (res.ok) {
-        status = res.message;
-        error = null;
-      } else {
-        error = res.message;
-        status = 'Print upload failed';
+      final copy = await artifact.open(mode: FileMode.writeOnly);
+      final Digest digest;
+      try {
+        digest = await _printDigest(source.path, copy: copy);
+      } finally {
+        await copy.close();
       }
-      return res;
+      if (job._digest != digest || !matchesSelection()) return changed;
+
+      final connection = selection.connection;
+      if (!selection.useLan) {
+        final result = await hostClient.uploadGcode(
+          connection!,
+          artifact.path,
+          job.fileName,
+          startPrint: start,
+        );
+        status = result.ok ? result.message : 'Print upload failed';
+        error = result.ok ? null : result.message;
+        return result;
+      }
+
+      var destination = selection.lan;
+      if (destination == null) {
+        await network.connect(
+          host: connection!.host,
+          serial: connection.serialNumber,
+          code: connection.accessCode,
+          printer: selection.profile.label,
+        );
+        destination = network.printDestination;
+        if (destination == null ||
+            destination.host != connection.host.trim() ||
+            destination.serial != connection.serialNumber.trim()) {
+          return PrintHostActionResult(
+            false,
+            network.error ?? 'Could not connect to the confirmed printer.',
+          );
+        }
+        if (selection != _printSelection()?.withLanRemoved()) return changed;
+      }
+      if (destination != network.printDestination ||
+          network.model != selection.profile.label ||
+          (start &&
+              const {
+                'RUNNING',
+                'PAUSE',
+                'PREPARE',
+              }.contains(network.telemetry['gcode_state']))) {
+        return const PrintHostActionResult(
+          false,
+          'Check the connected printer, its profile, and any active print job.',
+        );
+      }
+      await network.sendPrint(
+        artifact.path,
+        selection.project,
+        start: start,
+        amsMapping: List.unmodifiable(amsMapping),
+        leveling: leveling,
+        expectedDestination: destination,
+      );
+      error = network.error;
+      status =
+          error ??
+          (start ? 'Confirmed print job sent.' : 'Print file uploaded.');
+      return PrintHostActionResult(error == null, status);
+    } on FileSystemException {
+      return changed;
+    } on FormatException catch (e) {
+      return PrintHostActionResult(false, e.message);
     } finally {
+      if (staging != null) {
+        await staging.delete(recursive: true).catchError((_) => staging!);
+      }
+      if (status.startsWith('Preparing ')) status = 'Print job was not sent';
       busy = false;
       notifyListeners();
     }
   }
+
+  static Future<Digest> _printDigest(String path, {RandomAccessFile? copy}) =>
+      sha256.bind(_printBytes(path, copy: copy)).single;
+
+  static Stream<List<int>> _printBytes(
+    String path, {
+    RandomAccessFile? copy,
+  }) async* {
+    const maxBytes = 512 * 1024 * 1024;
+    var size = 0;
+    await for (final chunk in File(path).openRead()) {
+      size += chunk.length;
+      if (size > maxBytes) {
+        throw const FormatException('Print files must not exceed 512 MB.');
+      }
+      if (copy != null) await copy.writeFrom(chunk);
+      yield chunk;
+    }
+    if (size == 0) throw const FormatException('The print file is empty.');
+  }
+
   List<String> configuredPrinterIds = [];
   bool needsPrinterSetup = false;
   List<PrinterProfile> get configuredPrinters {
@@ -621,6 +743,7 @@ class StudioController extends ChangeNotifier {
         if (byId.containsKey(id)) byId[id]!,
     ];
   }
+
   List<SceneObject> _clipboard = [];
   bool get canPaste => _clipboard.isNotEmpty && !busy;
   List<SceneObject> get selectedObjects =>
@@ -710,7 +833,7 @@ class StudioController extends ChangeNotifier {
         .toList();
   }
 
-  /// Adds an OrcaSlicer 2.5.3 virtual mixed-color filament composed of 2–3
+  /// Adds an OrcaSlicer 2.5.4 virtual mixed-color filament composed of 2–3
   /// physical filaments (`oneBasedComponents`) with [ratios] summing to 1.0.
   Future<void> addMixedFilament({
     required List<int> oneBasedComponents,
@@ -749,8 +872,7 @@ class StudioController extends ChangeNotifier {
       blue: bSum.clamp(0.0, 1.0),
     );
     final mixedHex = FilamentPalette.toHex(blended);
-    final label =
-        customName?.trim().isNotEmpty == true
+    final label = customName?.trim().isNotEmpty == true
         ? customName!.trim()
         : 'Mix ${cleanComponents.join('+')}';
 
@@ -822,7 +944,7 @@ class StudioController extends ChangeNotifier {
       matrix,
       targetCount,
     );
-    baseProfile = next;
+    _updateFilamentProfile(next, cloneSlot: seedIndex);
     _filamentColorVersion++;
     _changed();
     status = 'Added mixed filament ($label)';
@@ -840,7 +962,9 @@ class StudioController extends ChangeNotifier {
   /// Parsed per-extruder nozzle diameters (e.g. `[0.4, 0.4, 0.4, 0.4]` on
   /// Snapmaker U1 or `[0.4, 0.6, 0.4, 0.6]` on mixed-nozzle setups).
   List<double> get nozzleDiameters {
-    final raw = baseProfile['nozzle_diameter'];
+    final raw =
+        overrides['nozzle_diameter']?.split(',') ??
+        baseProfile['nozzle_diameter'];
     final count = math.max(1, printer.extruders);
     if (raw is List && raw.isNotEmpty) {
       return List<double>.generate(count, (i) {
@@ -852,7 +976,7 @@ class StudioController extends ChangeNotifier {
   }
 
   /// True when a multi-extruder printer has at least two different nozzle sizes
-  /// configured in this project (experimental OrcaSlicer 2.5.3 mode).
+  /// configured in this project (experimental OrcaSlicer 2.5.4 mode).
   bool get hasMixedNozzleSizes =>
       printer.extruders > 1 && MixedNozzleHelper.hasMixedSizes(nozzleDiameters);
 
@@ -991,6 +1115,7 @@ class StudioController extends ChangeNotifier {
       compact: compact,
     );
   }
+
   List<Map<String, dynamic>> fields = [];
   Map<String, String> values = {};
   PresetCatalog? catalog;
@@ -1033,6 +1158,7 @@ class StudioController extends ChangeNotifier {
     _disposed = true;
     _cancel = true;
     _slicer.cancel();
+    unawaited(_work.close());
     network.dispose();
     cloud.dispose();
     super.dispose();
@@ -1046,7 +1172,10 @@ class StudioController extends ChangeNotifier {
       if ((setupStore == null || connectionStore == null) &&
           (Platform.isIOS || Platform.isAndroid)) {
         final docs = await getApplicationDocumentsDirectory();
-        setupStore ??= PrinterSetupStore(File('${docs.path}/printer-setup.json'));
+        await WorkFiles.cleanLegacy(docs);
+        setupStore ??= PrinterSetupStore(
+          File('${docs.path}/printer-setup.json'),
+        );
         connectionStore ??= PrinterConnectionStore(
           File('${docs.path}/printer-connections.json'),
         );
@@ -1061,7 +1190,14 @@ class StudioController extends ChangeNotifier {
         }
       }
       if (connectionStore != null) {
-        printerConnections = await connectionStore!.read();
+        try {
+          printerConnections = await connectionStore!.read();
+          _settingsUnavailable = false;
+        } catch (_) {
+          _settingsUnavailable = true;
+          error =
+              'Unlock your device to load saved printer connections and retry.';
+        }
       }
       await _loadProfile();
       if (Platform.isIOS || Platform.isAndroid) {
@@ -1118,37 +1254,45 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> savePrinterConnection(PrinterConnectionConfig config) async {
-    final next = Map<String, PrinterConnectionConfig>.of(printerConnections)
-      ..[printer.id] = config;
-    printerConnections = Map.unmodifiable(next);
-    status = '${config.hostType.label} Wi-Fi settings saved';
-    error = null;
-    if (connectionStore != null) {
-      try {
-        await connectionStore!.write(printerConnections);
-      } catch (e) {
-        error = e.toString();
-      }
-    }
-    notifyListeners();
-  }
+  Future<void> savePrinterConnection(PrinterConnectionConfig config) =>
+      _changeConnection(printer.id, config);
 
-  Future<void> clearPrinterConnection() async {
-    if (!printerConnections.containsKey(printer.id)) return;
-    final next = Map<String, PrinterConnectionConfig>.of(printerConnections)
-      ..remove(printer.id);
-    printerConnections = Map.unmodifiable(next);
-    status = 'Wi-Fi settings removed';
-    error = null;
-    if (connectionStore != null) {
+  Future<void> clearPrinterConnection() => _changeConnection(printer.id, null);
+
+  Future<void> _changeConnection(String id, PrinterConnectionConfig? config) {
+    // Capture the selected printer now, but compute each update from the last
+    // successfully committed map. Never overwrite an unreadable vault.
+    return _connectionWrites = _connectionWrites.then((_) async {
+      if (_disposed) return;
       try {
-        await connectionStore!.write(printerConnections);
-      } catch (e) {
-        error = e.toString();
+        if (connectionStore == null && (Platform.isIOS || Platform.isAndroid)) {
+          throw StateError('Secure storage unavailable');
+        }
+        if (_settingsUnavailable) {
+          printerConnections = await connectionStore!.read();
+          _settingsUnavailable = false;
+        }
+        final next = Map<String, PrinterConnectionConfig>.of(
+          printerConnections,
+        );
+        if (config != null) {
+          next[id] = config;
+        } else {
+          if (next.remove(id) == null) return;
+        }
+        await connectionStore?.write(next);
+        printerConnections = Map.unmodifiable(next);
+        status = config == null
+            ? 'Wi-Fi settings removed'
+            : '${config.hostType.label} Wi-Fi settings saved';
+        error = null;
+      } catch (_) {
+        status = 'Wi-Fi settings unchanged';
+        error =
+            'Could not securely update printer settings. Unlock your device and retry.';
       }
-    }
-    notifyListeners();
+      notifyListeners();
+    });
   }
 
   Future<void> _loadProfile() async {
@@ -1168,9 +1312,14 @@ class StudioController extends ChangeNotifier {
       filamentKeys = (data['filamentKeys'] as List? ?? [])
           .cast<String>()
           .toSet();
-      fields = (data['fields'] as List).cast<Map<String, dynamic>>();
+      fields = (data['fields'] as List)
+          .cast<Map<String, dynamic>>()
+          .where((f) => portableFields.contains(f['key']))
+          .toList();
       processKeys = (data['processKeys'] as List? ?? []).cast<String>().toSet();
-      values = Map<String, String>.from(data['values'] as Map);
+      values = portableSettings(
+        Map<String, String>.from(data['values'] as Map),
+      );
       if (catalog != null) {
         final compatible = await _native.call({
           'operation': 'compatible_presets',
@@ -1186,9 +1335,12 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<String> _profileFile() async {
-    final directory = await getApplicationDocumentsDirectory();
+    final directory = await _work.directory;
     final file = File('${directory.path}/studio-profile.json');
-    await file.writeAsString(jsonEncode(baseProfile), flush: true);
+    await file.writeAsString(
+      jsonEncode(portableSettings(baseProfile)),
+      flush: true,
+    );
     return file.path;
   }
 
@@ -1238,15 +1390,22 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _checkpoint() {
-    _undo.add(_Snapshot(this));
+  void _checkpoint([_Snapshot? snapshot]) {
+    _undo.add(snapshot ?? _Snapshot(this));
     if (_undo.length > 20) _undo.removeAt(0);
     _redo.clear();
   }
 
   void _changed({bool clearSlices = true}) {
     revision++;
-    if (clearSlices) plateSlices.clear();
+    if (clearSlices) {
+      for (final slice in plateSlices.values) {
+        _discardSlice(slice);
+      }
+      plateSlices.clear();
+      unawaited(_work.discard(output));
+      unawaited(_work.discard(printPackage));
+    }
     output = null;
     printPackage = null;
     toolpath = null;
@@ -1297,15 +1456,16 @@ class StudioController extends ChangeNotifier {
         'start': cursor ~/ 3,
         'count': o.printable ? o.mesh.triangleCount * 3 : 0,
         'filament': o.filament,
-        'pivot': [
-          pivot[0] + shiftX,
-          pivot[1] + shiftY,
-          pivot[2],
-        ],
+        'pivot': [pivot[0] + shiftX, pivot[1] + shiftY, pivot[2]],
         'rotation': o.rotation,
         'bounds': [
           for (var k = 0; k < 6; k++)
-            bounds[k] + (k % 3 == 0 ? shiftX : k % 3 == 1 ? shiftY : 0),
+            bounds[k] +
+                (k % 3 == 0
+                    ? shiftX
+                    : k % 3 == 1
+                    ? shiftY
+                    : 0),
         ],
       });
       if (!o.printable) continue;
@@ -1351,6 +1511,7 @@ class StudioController extends ChangeNotifier {
     _changed();
     try {
       await _loadProfile();
+      _importedProjectProfile = false;
       if (setupStore != null && !needsPrinterSetup) {
         await setupStore!.write(
           PrinterSetupData(
@@ -1603,7 +1764,7 @@ class StudioController extends ChangeNotifier {
       matrix,
       targetCount,
     );
-    baseProfile = next;
+    _updateFilamentProfile(next, cloneSlot: 0);
     _filamentColorVersion++;
     _changed();
     await _run('Adding filament …', _refreshSchema);
@@ -1611,7 +1772,7 @@ class StudioController extends ChangeNotifier {
 
   /// Sets per-extruder nozzle diameters for multi-extruder printers.
   ///
-  /// When mixed nozzle sizes are selected (experimental OrcaSlicer 2.5.3 mode),
+  /// When mixed nozzle sizes are selected (experimental OrcaSlicer 2.5.4 mode),
   /// fixed-mm line widths are converted to nozzle-relative percentages (`%`)
   /// and layer heights exceeding the smallest nozzle's limit are clamped so
   /// OrcaSlicer can slice every extruder at its physical nozzle width.
@@ -1642,6 +1803,12 @@ class StudioController extends ChangeNotifier {
         MixedNozzleHelper.maxLayerHeightFor(d).toStringAsFixed(2),
     ];
     baseProfile = next;
+    // The dedicated nozzle editor just set these three coupled values. Older
+    // printer overrides must not shadow them in the summary or the slicer.
+    overrides = {...overrides}
+      ..remove('nozzle_diameter')
+      ..remove('min_layer_height')
+      ..remove('max_layer_height');
 
     if (nowMixed && convertLineWidthsToPercent) {
       final adjusted = MixedNozzleHelper.buildNozzleAgnosticOverrides(
@@ -1794,7 +1961,9 @@ class StudioController extends ChangeNotifier {
   /// Assigns 1-based [filament] slot to [objectId] or all currently selected
   /// printable objects on the active plate.
   void setSelectionFilament(int filament, {String? objectId}) {
-    final clamped = filament.clamp(1, math.max(1, filamentNames.length)).toInt();
+    final clamped = filament
+        .clamp(1, math.max(1, filamentNames.length))
+        .toInt();
     final targets = objectId != null ? {objectId} : selectedIds;
     if (busy || targets.isEmpty) return;
     var anyChanged = false;
@@ -1871,6 +2040,45 @@ class StudioController extends ChangeNotifier {
     return activeTrays.length;
   }
 
+  // Preset replacement, adding a slot and removing the last slot must
+  // preserve sibling overrides as overrides, so Reset still has a baseline.
+  void _updateFilamentProfile(
+    Map<String, dynamic> profile, {
+    int? replacedSlot,
+    int? cloneSlot,
+  }) {
+    final oldCount = filamentNames.length;
+    final count = (profile['filament_settings_id'] as List).length;
+    final editedKeys = overrides.keys.where(filamentKeys.contains).toList();
+    if (editedKeys.isNotEmpty) {
+      overrides = {...overrides};
+      values = {...values};
+      for (final key in editedKeys) {
+        final previous = _filamentSetting(key);
+        if (previous == null) continue;
+        final next = FilamentSetting(
+          count: count,
+          strings: previous.strings,
+          preset: profile[key] ?? previous.initial.take(count).toList(),
+          override: null,
+        );
+        for (var i = 0; i < math.min(oldCount, count); i++) {
+          if (i != replacedSlot && previous.modified(i)) {
+            next.values[i] = previous.values[i];
+          }
+        }
+        if (cloneSlot != null &&
+            count > oldCount &&
+            previous.modified(cloneSlot)) {
+          next.values[oldCount] = previous.values[cloneSlot];
+        }
+        values[key] = next.serializedPreset;
+        _storeVector(key, next);
+      }
+    }
+    baseProfile = profile;
+  }
+
   Future<void> setFilament(
     Map<String, dynamic> preset,
     int index, {
@@ -1879,25 +2087,8 @@ class StudioController extends ChangeNotifier {
   }) async {
     if (busy || index < 0 || index > 15) return;
     await _run('Loading filament …', () async {
-      var current = baseProfile;
-      if ((Platform.isIOS || Platform.isAndroid) &&
-          overrides.keys.any(filamentKeys.contains)) {
-        final effective = await _native.call({
-          'operation': 'capture_preset',
-          'profile': await _profileFile(),
-          'settings': overrides,
-          'all': true,
-        });
-        final settings = Map<String, dynamic>.from(effective['config'] as Map);
-        current = {
-          ...baseProfile,
-          for (final key in filamentKeys)
-            if (settings.containsKey(key)) key: settings[key],
-        };
-      }
+      final current = baseProfile;
       _checkpoint();
-      overrides = {...overrides}
-        ..removeWhere((key, _) => filamentKeys.contains(key));
       final config = Map<String, dynamic>.from(preset['config'] as Map);
       final names = [...filamentNames];
       while (names.length <= index) {
@@ -1982,7 +2173,7 @@ class StudioController extends ChangeNotifier {
         names.length,
       );
       next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
-      baseProfile = next;
+      _updateFilamentProfile(next, replacedSlot: index);
       filamentName = names.first;
       _filamentColorVersion++;
       _changed();
@@ -2011,9 +2202,7 @@ class StudioController extends ChangeNotifier {
         next[key] = value.take(count).toList();
       }
     }
-    final trimmedColors = [
-      for (var i = 0; i < count; i++) filamentColors[i],
-    ];
+    final trimmedColors = [for (var i = 0; i < count; i++) filamentColors[i]];
     final trimmedMap = filamentExtruderMap.take(count).toList();
     final matrix = FlushVolumeCalculator.computeMatrix(
       colors: trimmedColors,
@@ -2024,7 +2213,7 @@ class StudioController extends ChangeNotifier {
       count,
     );
     next['flush_volumes_matrix'] = [for (final v in matrix) '$v'];
-    baseProfile = next;
+    _updateFilamentProfile(next);
     _filamentColorVersion++;
     objects = objects
         .map(
@@ -2055,9 +2244,14 @@ class StudioController extends ChangeNotifier {
       filamentKeys = (data['filamentKeys'] as List? ?? [])
           .cast<String>()
           .toSet();
-      fields = (data['fields'] as List).cast();
+      fields = (data['fields'] as List)
+          .cast<Map<String, dynamic>>()
+          .where((f) => portableFields.contains(f['key']))
+          .toList();
       processKeys = (data['processKeys'] as List? ?? []).cast<String>().toSet();
-      values = Map<String, String>.from(data['values'] as Map);
+      values = portableSettings(
+        Map<String, String>.from(data['values'] as Map),
+      );
       notifyListeners();
     } catch (e) {
       error = e.toString();
@@ -2081,7 +2275,7 @@ class StudioController extends ChangeNotifier {
       final result = await _native.call({
         'operation': 'capture_preset',
         'profile': await _profileFile(),
-        'settings': overrides,
+        'settings': portableSettings(overrides),
         'filament': filament,
         'slot': slot,
       });
@@ -2124,18 +2318,18 @@ class StudioController extends ChangeNotifier {
 
   Future<String?> exportUserPresets() async {
     const filename = 'Mobile-Slicer-Presets.json';
-    final file = File('${(await getTemporaryDirectory()).path}/$filename');
+    final file = File('${(await _work.directory).path}/$filename');
     await file.writeAsString(UserPresets.encode(userPresets));
     return file.path;
   }
 
-  Future<void> importUserPresets() async {
+  Future<void> importUserPresets({String? label}) async {
     if (busy || _userLibrary == null) return;
     final isAndroid = defaultTargetPlatform == TargetPlatform.android;
     final file = await openFile(
       acceptedTypeGroups: [
         XTypeGroup(
-          label: isAndroid ? 'User presets' : 'iPad user presets',
+          label: label ?? (isAndroid ? 'User presets' : 'iPad user presets'),
           extensions: const ['json'],
           mimeTypes: isAndroid ? const ['application/json', '*/*'] : null,
           uniformTypeIdentifiers: const ['public.json'],
@@ -2173,7 +2367,7 @@ class StudioController extends ChangeNotifier {
           'operation': 'adaptive_layers',
           'path': file.path,
           'profile': await _profileFile(),
-          'settings': overrides,
+          'settings': portableSettings(overrides),
           'objectSettings': object.overrides,
           'filament': object.filament,
           'quality': quality,
@@ -2206,8 +2400,51 @@ class StudioController extends ChangeNotifier {
     _changed();
   }
 
-  void setSetting(String key, String value, {bool perObject = false}) {
+  // The native schema exposes scalar and vector options together. Only
+  // vector options use the filament index, never the active model selection.
+  FilamentSetting? _filamentSetting(String key) {
+    final field = fields.where((f) => f['key'] == key).firstOrNull;
+    final type = field?['type'] as int? ?? 0;
+    final preset = baseProfile[key];
+    if ((type & 0x4000) == 0 && preset is! List) return null;
+    return FilamentSetting(
+      count: filamentNames.length,
+      strings: (type & ~0x4000) == 3,
+      preset: values[key] ?? preset ?? field?['value'],
+      override: overrides[key],
+    );
+  }
+
+  bool _validSlot(int index) => index >= 0 && index < filamentNames.length;
+
+  void _storeVector(String key, FilamentSetting vector) {
+    final encoded = vector.serialize();
+    if (encoded == null) {
+      overrides.remove(key);
+    } else {
+      overrides[key] = encoded;
+    }
+  }
+
+  void setSetting(
+    String key,
+    String value, {
+    bool perObject = false,
+    int? filamentSlot,
+  }) {
     if (busy) return;
+    if (filamentSlot != null) {
+      if (!_validSlot(filamentSlot)) return;
+      final vector = _filamentSetting(key);
+      if (vector == null || (!vector.strings && value.contains(','))) return;
+      if (vector.values[filamentSlot] == value) return;
+      _checkpoint();
+      vector.values[filamentSlot] = value;
+      overrides = {...overrides};
+      _storeVector(key, vector);
+      _changed();
+      return;
+    }
     _checkpoint();
     if (perObject && selection != null) {
       _replace(
@@ -2219,8 +2456,15 @@ class StudioController extends ChangeNotifier {
     _changed();
   }
 
-  void resetSetting(String key, {bool perObject = false}) {
+  void resetSetting(String key, {bool perObject = false, int? filamentSlot}) {
     if (busy) return;
+    if (filamentSlot != null) {
+      if (!_validSlot(filamentSlot)) return;
+      final vector = _filamentSetting(key);
+      if (vector == null) return;
+      setSetting(key, vector.initial[filamentSlot], filamentSlot: filamentSlot);
+      return;
+    }
     _checkpoint();
     if (perObject && selection != null) {
       final v = {...selection!.overrides}..remove(key);
@@ -2231,12 +2475,37 @@ class StudioController extends ChangeNotifier {
     _changed();
   }
 
-  String setting(String key, {bool perObject = false}) =>
-      (perObject ? selection?.overrides[key] : null) ??
-      overrides[key] ??
-      values[key] ??
-      baseProfile[key]?.toString() ??
-      '';
+  bool isSettingModified(
+    String key, {
+    bool perObject = false,
+    int? filamentSlot,
+  }) {
+    if (filamentSlot != null) {
+      if (!_validSlot(filamentSlot) || !overrides.containsKey(key)) {
+        return false;
+      }
+      return _filamentSetting(key)?.modified(filamentSlot) ?? false;
+    }
+    return perObject
+        ? selection?.overrides.containsKey(key) ?? false
+        : overrides.containsKey(key);
+  }
+
+  String setting(String key, {bool perObject = false, int? filamentSlot}) {
+    if (filamentSlot != null) {
+      if (!_validSlot(filamentSlot)) return '';
+      final vector = _filamentSetting(key);
+      if (vector != null) return vector.values[filamentSlot];
+    }
+    return (filamentSlot == null && perObject
+            ? selection?.overrides[key]
+            : null) ??
+        overrides[key] ??
+        values[key] ??
+        baseProfile[key]?.toString() ??
+        '';
+  }
+
   void _replace(SceneObject item) {
     final old = objects.where((o) => o.id == item.id).firstOrNull;
     if (old != null &&
@@ -2641,13 +2910,32 @@ class StudioController extends ChangeNotifier {
     addMesh(MeshData.demo());
   }
 
+  static const _maxProjectTriangles = 600000;
+  static const _maxImportVolumes = 2048;
+  static const _maxImportBytes = 100 * 1024 * 1024;
+  static const _maxImportBatchBytes = 256 * 1024 * 1024;
+  static const _maxImportFiles = 32;
+
+  int get _sceneTriangles =>
+      objects.fold(0, (n, o) => n + o.mesh.triangleCount);
+
   void addMesh(MeshData mesh) {
-    if (objects.fold(0, (n, o) => n + o.mesh.triangleCount) +
-            mesh.triangleCount >
-        600000) {
+    _validateMeshAddition(mesh);
+    _checkpoint();
+    _appendMesh(mesh);
+    _changed();
+  }
+
+  void _validateMeshAddition(MeshData mesh) {
+    if (_sceneTriangles + mesh.triangleCount > _maxProjectTriangles) {
       throw const FormatException('The project exceeds 600,000 triangles.');
     }
-    _checkpoint();
+    if (objects.length >= _maxImportVolumes) {
+      throw const FormatException('The project contains too many volumes.');
+    }
+  }
+
+  void _appendMesh(MeshData mesh) {
     final o = SceneObject(
       id: _id(),
       name: mesh.name,
@@ -2657,7 +2945,6 @@ class StudioController extends ChangeNotifier {
     );
     objects = [...objects, o];
     selectedId = o.id;
-    _changed();
   }
 
   void moveObjectToPlate(String id, int plate) {
@@ -2967,7 +3254,7 @@ class StudioController extends ChangeNotifier {
             'operation': 'orient',
             'path': file.path,
             'profile': profile,
-            'settings': overrides,
+            'settings': portableSettings(overrides),
             'rotation': object.rotation,
             if (object.overrides.containsKey('support_threshold_angle'))
               'overhangAngle': double.parse(
@@ -3132,7 +3419,8 @@ class StudioController extends ChangeNotifier {
 
   Map<String, List<double>>? _assemblyOrigins;
   bool get assemblyViewActive => _assemblyOrigins != null;
-  bool get canAssemblyView => !busy && (assemblyViewActive || plateObjects.length >= 2);
+  bool get canAssemblyView =>
+      !busy && (assemblyViewActive || plateObjects.length >= 2);
 
   void toggleAssemblyView() {
     if (busy) return;
@@ -3424,13 +3712,13 @@ class StudioController extends ChangeNotifier {
     });
   }
 
-  Future<void> importModels() async {
+  Future<void> importModels({String label = '3D models and projects'}) async {
     if (busy) return;
     final isAndroid = defaultTargetPlatform == TargetPlatform.android;
     final files = await openFiles(
       acceptedTypeGroups: [
         XTypeGroup(
-          label: '3D models and projects',
+          label: label,
           extensions: isAndroid
               ? null
               : const ['stl', '3mf', 'step', 'stp', 'obj', 'amf', 'svg'],
@@ -3575,276 +3863,339 @@ class StudioController extends ChangeNotifier {
     ];
   }
 
-  Future<void> importFiles(List<XFile> files) async {
-    if (busy) return;
-    await _run('Import models', () async {
-      final temp = await getTemporaryDirectory();
-      for (final file in files) {
-        if (await file.length() > 100 * 1024 * 1024) {
-          throw const FormatException('Files must not exceed 100 MB.');
-        }
-        final bytes = await file.readAsBytes();
-        if (bytes.length > 100 * 1024 * 1024) {
-          throw const FormatException('Files must not exceed 100 MB.');
-        }
-        final detected = ModelFileFormat.detect(
-          bytes: bytes,
-          name: file.name,
-          path: file.path,
-          mimeType: file.mimeType,
-        );
-        if (detected == null) {
-          throw const FormatException(
-            'Unsupported file format. Supported formats: 3MF, STL, STEP, OBJ, AMF, SVG.',
-          );
-        }
-        if (detected.isStl) {
-          final mesh = await compute(_parseStl, (bytes, detected.displayName));
-          addMesh(mesh);
-        } else {
-          final source = File(
-            '${temp.path}/${_id()}-import.${detected.extension}',
-          );
-          final extractDir = Directory('${temp.path}/${_id()}');
-          try {
-            await source.writeAsBytes(bytes);
-            final result = await _native.call({
-              'operation': 'import',
-              'path': source.path,
-              'directory': extractDir.path,
-            });
-            final rawObjects = result['objects'] as List;
-            if (rawObjects.isEmpty) {
-              throw const FormatException(
-                'The selected file contains no printable geometry.',
-              );
-            }
-            var loaded = <SceneObject>[];
-            final tablet = result['tablet'] as Map<String, dynamic>?;
-            final names = tablet == null
-                ? plates
-                : List<String>.from(tablet['plates'] as List);
-            if (names.isEmpty || names.length > 100) {
-              throw const FormatException('Invalid build plates.');
-            }
-            final importedIds = {
-              for (final raw in rawObjects)
-                if (raw['id'] is String) raw['id'] as String: _id(),
-            };
-            var hasUnimportedDesktopFeatures = false;
-            var maxImportedFilament = 1;
-            for (var i = 0; i < rawObjects.length; i++) {
-              final raw = rawObjects[i] as Map;
-              if (raw['parentId'] != null &&
-                  !importedIds.containsKey(raw['parentId'])) {
-                throw const FormatException(
-                  'The parent object of a volume is missing.',
-                );
-              }
-              final rawName = (raw['name'] as String? ?? '').trim();
-              final objectName = rawName.isNotEmpty
-                  ? rawName
-                  : rawObjects.length == 1
-                  ? detected.baseName
-                  : '${detected.baseName} ${i + 1}';
-              final f = File(raw['path'] as String);
-              final mesh = await compute(_parseStl, (
-                await f.readAsBytes(),
-                objectName,
-              ));
-              List<double> vector(String key, List<double> fallback) {
-                final v = raw[key] == null
-                    ? fallback
-                    : (raw[key] as List)
-                          .map((v) => (v as num).toDouble())
-                          .toList();
-                if (v.length != 3 || v.any((v) => !v.isFinite)) {
-                  throw const FormatException('Invalid object coordinates.');
-                }
-                return v;
-              }
+  static Stream<Uint8List> _boundedImport(
+    XFile file,
+    int maximum,
+    String message,
+  ) async* {
+    if (await file.length() > maximum) throw FormatException(message);
+    var size = 0;
+    await for (final chunk in file.openRead()) {
+      size += chunk.length;
+      if (size > maximum) throw FormatException(message);
+      yield chunk;
+    }
+  }
 
-              final index = tablet == null ? activePlate : raw['plate'] as int;
-              if (index < 0 || index >= names.length) {
-                throw const FormatException('Invalid object plate.');
-              }
-              final position = tablet != null
-                  ? vector('position', [0, 0, 0])
-                  : vector('center', [printer.bed / 2, printer.depth / 2, 0]);
-              final rawOverrides = Map<String, String>.from(
-                raw['settings'] as Map? ?? {},
-              );
-              var objectFilament = raw['filament'] as int? ?? 1;
-              if (tablet == null) {
-                final extStr = rawOverrides.remove('extruder');
-                final parsedExt = extStr == null ? null : int.tryParse(extStr);
-                if (raw['filament'] == null &&
-                    parsedExt != null &&
-                    parsedExt >= 1) {
-                  objectFilament = parsedExt;
-                }
-                if (objectFilament > maxImportedFilament) {
-                  maxImportedFilament = objectFilament;
-                }
-                final details = raw['volumeDetails'] as List? ?? const [];
-                for (final d in details) {
-                  if (d is Map &&
-                      (d['materialPaint'] == true ||
-                          d['supportPaint'] == true ||
-                          d['seamPaint'] == true ||
-                          d['fuzzyPaint'] == true)) {
-                    hasUnimportedDesktopFeatures = true;
-                  }
-                }
-              }
-              loaded.add(
-                SceneObject(
-                  id: importedIds[raw['id']] ?? _id(),
-                  parentId: raw['parentId'] == null
-                      ? null
-                      : importedIds[raw['parentId']],
-                  volumeType: raw['volumeType'] as String? ?? 'part',
-                  paint: SceneObject.readPaint(
-                    raw['paint'],
-                    mesh.triangleCount,
-                  ),
-                  name: mesh.name,
-                  mesh: mesh,
-                  plate: index,
-                  position: position,
-                  rotation: vector('rotation', [0, 0, 0]),
-                  scale: vector('scale', [1, 1, 1]),
-                  printable: raw['printable'] as bool? ?? true,
-                  filament: objectFilament,
-                  layerRanges: (raw['layerRanges'] as List? ?? [])
-                      .map(
-                        (r) => (r as List)
-                            .map((v) => (v as num).toDouble())
-                            .toList(),
-                      )
-                      .toList(),
-                  layerProfile: (raw['layerProfile'] as List? ?? [])
-                      .map((v) => (v as num).toDouble())
-                      .toList(),
-                  overrides: rawOverrides,
-                ),
-              );
-            }
-            if (loaded.fold(0, (n, o) => n + o.mesh.triangleCount) > 600000) {
+  Future<void> importFiles(List<XFile> files) async {
+    if (busy || files.isEmpty) return;
+    await _run('Import models', () async {
+      if (files.length > _maxImportFiles) {
+        throw const FormatException('Select up to 32 files at a time.');
+      }
+      final previous = _Snapshot(this);
+      final colorVersion = _filamentColorVersion;
+      try {
+        final (message, notice) = await _importModelFiles(files);
+        _checkpoint(previous);
+        _changed();
+        status = message;
+        error = notice;
+      } catch (_) {
+        previous.restore(this);
+        _filamentColorVersion = colorVersion;
+        rethrow;
+      }
+    });
+  }
+
+  Future<(String, String?)> _importModelFiles(List<XFile> files) async {
+    final temp = await getTemporaryDirectory();
+    var totalBytes = 0;
+    var message = 'Geometry imported';
+    String? notice;
+    for (final file in files) {
+      final buffer = BytesBuilder(copy: false);
+      await for (final chunk in _boundedImport(
+        file,
+        _maxImportBytes,
+        'Files must not exceed 100 MB.',
+      )) {
+        totalBytes += chunk.length;
+        if (totalBytes > _maxImportBatchBytes) {
+          throw const FormatException(
+            'The selected files exceed 256 MB in total.',
+          );
+        }
+        buffer.add(chunk);
+      }
+      final bytes = buffer.takeBytes();
+      final detected = ModelFileFormat.detect(
+        bytes: bytes,
+        name: file.name,
+        path: file.path,
+        mimeType: file.mimeType,
+      );
+      if (detected == null) {
+        throw const FormatException(
+          'Unsupported file format. Supported formats: 3MF, STL, STEP, OBJ, AMF, SVG.',
+        );
+      }
+      if (detected.isStl) {
+        final mesh = await compute(_parseStl, (bytes, detected.displayName));
+        _validateMeshAddition(mesh);
+        _appendMesh(mesh);
+        message = 'Geometry imported';
+        notice = null;
+      } else {
+        final source = File(
+          '${temp.path}/${_id()}-import.${detected.extension}',
+        );
+        final extractDir = Directory('${temp.path}/${_id()}');
+        try {
+          await source.writeAsBytes(bytes);
+          final result = await _native.call({
+            'operation': 'import',
+            'path': source.path,
+            'directory': extractDir.path,
+          });
+          final rawObjects = result['objects'] as List;
+          if (rawObjects.isEmpty) {
+            throw const FormatException(
+              'The selected file contains no printable geometry.',
+            );
+          }
+          var loaded = <SceneObject>[];
+          final tablet = result['tablet'] as Map<String, dynamic>?;
+          if (rawObjects.length + (tablet == null ? objects.length : 0) >
+              _maxImportVolumes) {
+            throw const FormatException(
+              'The project contains too many volumes.',
+            );
+          }
+          var remainingTriangles =
+              _maxProjectTriangles - (tablet == null ? _sceneTriangles : 0);
+          final names = tablet == null
+              ? plates
+              : List<String>.from(tablet['plates'] as List);
+          if (names.isEmpty || names.length > 100) {
+            throw const FormatException('Invalid build plates.');
+          }
+          final importedIds = {
+            for (final raw in rawObjects)
+              if (raw['id'] is String) raw['id'] as String: _id(),
+          };
+          var hasUnimportedDesktopFeatures = false;
+          var maxImportedFilament = 1;
+          for (var i = 0; i < rawObjects.length; i++) {
+            final raw = rawObjects[i] as Map;
+            if (raw['parentId'] != null &&
+                !importedIds.containsKey(raw['parentId'])) {
               throw const FormatException(
-                'The project exceeds 600,000 triangles.',
+                'The parent object of a volume is missing.',
               );
             }
-            for (final object in loaded) {
-              if (![
-                    'part',
-                    'negative',
-                    'modifier',
-                    'supportEnforcer',
-                    'supportBlocker',
-                  ].contains(object.volumeType) ||
-                  (object.parentId == null && object.volumeType != 'part') ||
-                  (object.parentId != null &&
-                      !loaded.any(
-                        (p) =>
-                            p.id == object.parentId &&
-                            p.parentId == null &&
-                            p.plate == object.plate,
-                      ))) {
-                throw const FormatException('Invalid volume assignment.');
+            final rawName = (raw['name'] as String? ?? '').trim();
+            final objectName = rawName.isNotEmpty
+                ? rawName
+                : rawObjects.length == 1
+                ? detected.baseName
+                : '${detected.baseName} ${i + 1}';
+            final f = XFile(raw['path'] as String);
+            const tooManyTriangles = 'The project exceeds 600,000 triangles.';
+            final stl = BytesBuilder(copy: false);
+            await for (final chunk in _boundedImport(
+              f,
+              84 + remainingTriangles * 50,
+              tooManyTriangles,
+            )) {
+              stl.add(chunk);
+            }
+            final mesh = await compute(_parseStl, (
+              stl.takeBytes(),
+              objectName,
+            ));
+            remainingTriangles -= mesh.triangleCount;
+            if (remainingTriangles < 0) {
+              throw const FormatException(tooManyTriangles);
+            }
+            List<double> vector(String key, List<double> fallback) {
+              final v = raw[key] == null
+                  ? fallback
+                  : (raw[key] as List)
+                        .map((v) => (v as num).toDouble())
+                        .toList();
+              if (v.length != 3 || v.any((v) => !v.isFinite)) {
+                throw const FormatException('Invalid object coordinates.');
+              }
+              return v;
+            }
+
+            final index = tablet == null ? activePlate : raw['plate'] as int;
+            if (index < 0 || index >= names.length) {
+              throw const FormatException('Invalid object plate.');
+            }
+            final position = tablet != null
+                ? vector('position', [0, 0, 0])
+                : vector('center', [printer.bed / 2, printer.depth / 2, 0]);
+            final rawOverrides = portableSettings(
+              Map<String, String>.from(raw['settings'] as Map? ?? {}),
+            );
+            var objectFilament = raw['filament'] as int? ?? 1;
+            if (tablet == null) {
+              final extStr = rawOverrides.remove('extruder');
+              final parsedExt = extStr == null ? null : int.tryParse(extStr);
+              if (raw['filament'] == null &&
+                  parsedExt != null &&
+                  parsedExt >= 1) {
+                objectFilament = parsedExt;
+              }
+              if (objectFilament > maxImportedFilament) {
+                maxImportedFilament = objectFilament;
+              }
+              final details = raw['volumeDetails'] as List? ?? const [];
+              for (final d in details) {
+                if (d is Map &&
+                    (d['materialPaint'] == true ||
+                        d['supportPaint'] == true ||
+                        d['seamPaint'] == true ||
+                        d['fuzzyPaint'] == true)) {
+                  hasUnimportedDesktopFeatures = true;
+                }
               }
             }
-            _checkpoint();
-            if (tablet != null) {
-              final profile = PrinterProfile.values
-                  .where((p) => p.id == tablet['printer'])
-                  .firstOrNull;
-              if (profile == null) {
-                throw const FormatException(
-                  'Unknown printer preset in the project.',
-                );
-              }
-              printer = profile;
-              plates = names;
-              final locks = tablet['lockedPlates'];
-              lockedPlates = (locks is List ? locks : const [])
-                  .whereType<int>()
-                  .where((i) => i >= 0 && i < names.length)
-                  .toSet();
-              activePlate = (tablet['activePlate'] as int).clamp(
-                0,
-                plates.length - 1,
+            loaded.add(
+              SceneObject(
+                id: importedIds[raw['id']] ?? _id(),
+                parentId: raw['parentId'] == null
+                    ? null
+                    : importedIds[raw['parentId']],
+                volumeType: raw['volumeType'] as String? ?? 'part',
+                paint: SceneObject.readPaint(raw['paint'], mesh.triangleCount),
+                name: mesh.name,
+                mesh: mesh,
+                plate: index,
+                position: position,
+                rotation: vector('rotation', [0, 0, 0]),
+                scale: vector('scale', [1, 1, 1]),
+                printable: raw['printable'] as bool? ?? true,
+                filament: objectFilament,
+                layerRanges: (raw['layerRanges'] as List? ?? [])
+                    .map(
+                      (r) => (r as List)
+                          .map((v) => (v as num).toDouble())
+                          .toList(),
+                    )
+                    .toList(),
+                layerProfile: (raw['layerProfile'] as List? ?? [])
+                    .map((v) => (v as num).toDouble())
+                    .toList(),
+                overrides: rawOverrides,
+              ),
+            );
+          }
+          for (final object in loaded) {
+            if (![
+                  'part',
+                  'negative',
+                  'modifier',
+                  'supportEnforcer',
+                  'supportBlocker',
+                ].contains(object.volumeType) ||
+                (object.parentId == null && object.volumeType != 'part') ||
+                (object.parentId != null &&
+                    !loaded.any(
+                      (p) =>
+                          p.id == object.parentId &&
+                          p.parentId == null &&
+                          p.plate == object.plate,
+                    ))) {
+              throw const FormatException('Invalid volume assignment.');
+            }
+          }
+          if (tablet != null) {
+            final profile = PrinterProfile.values
+                .where((p) => p.id == tablet['printer'])
+                .firstOrNull;
+            if (profile == null) {
+              throw const FormatException(
+                'Unknown printer preset in the project.',
               );
-              objects = loaded;
-              projectName = tablet['name'] as String;
-              baseProfile = Map<String, dynamic>.from(tablet['profile'] as Map);
-              overrides = Map<String, String>.from(tablet['settings'] as Map);
-              processName = baseProfile['print_settings_id'] as String;
-              filamentName =
-                  (baseProfile['filament_settings_id'] as List).first as String;
-              _filamentColorVersion++;
-              await _refreshSchema();
+            }
+            printer = profile;
+            plates = names;
+            final locks = tablet['lockedPlates'];
+            lockedPlates = (locks is List ? locks : const [])
+                .whereType<int>()
+                .where((i) => i >= 0 && i < names.length)
+                .toSet();
+            activePlate = (tablet['activePlate'] as int).clamp(
+              0,
+              plates.length - 1,
+            );
+            objects = loaded;
+            projectName = tablet['name'] as String;
+            baseProfile = portableSettings(
+              Map<String, dynamic>.from(tablet['profile'] as Map),
+            );
+            _importedProjectProfile = true;
+            overrides = portableSettings(
+              Map<String, String>.from(tablet['settings'] as Map),
+            );
+            processName = baseProfile['print_settings_id'] as String;
+            filamentName =
+                (baseProfile['filament_settings_id'] as List).first as String;
+            _filamentColorVersion++;
+            await _refreshSchema();
+          } else {
+            if (detected.is3mf) {
+              final hadObjects = objects.isNotEmpty;
+              final importedColors = ModelFileFormat.parseFilamentColors(
+                (result['settings'] as Map?)?['filament_colour'] as String?,
+              );
+              _applyImportedFilaments(
+                maxImportedFilament,
+                importedColors: importedColors,
+                applyExistingColors: !hadObjects,
+              );
+              final maxSlot = math.max(1, filamentNames.length);
+              loaded = [
+                for (final o in loaded)
+                  o.copyWith(
+                    filament: supportsMultiColor
+                        ? o.filament.clamp(1, maxSlot)
+                        : 1,
+                  ),
+              ];
+              loaded = _normalizeImportedPlacement(
+                loaded,
+                preserveInBoundsPosition: true,
+              );
             } else {
-              if (detected.is3mf) {
-                final hadObjects = objects.isNotEmpty;
-                final importedColors = ModelFileFormat.parseFilamentColors(
-                  (result['settings'] as Map?)?['filament_colour'] as String?,
-                );
-                _applyImportedFilaments(
-                  maxImportedFilament,
-                  importedColors: importedColors,
-                  applyExistingColors: !hadObjects,
-                );
-                final maxSlot = math.max(1, filamentNames.length);
-                loaded = [
-                  for (final o in loaded)
-                    o.copyWith(
-                      filament: supportsMultiColor
-                          ? o.filament.clamp(1, maxSlot)
-                          : 1,
-                    ),
-                ];
-                loaded = _normalizeImportedPlacement(
-                  loaded,
-                  preserveInBoundsPosition: true,
-                );
-              } else {
-                loaded = _normalizeImportedPlacement(
-                  loaded,
-                  preserveInBoundsPosition: false,
-                );
-              }
-              objects = [...objects, ...loaded];
+              loaded = _normalizeImportedPlacement(
+                loaded,
+                preserveInBoundsPosition: false,
+              );
             }
-            selectedId =
-                loaded.where((o) => o.plate == activePlate).firstOrNull?.id ??
-                plateObjects.firstOrNull?.id;
-            _changed();
-            status = tablet != null
-                ? 'Project opened'
-                : detected.is3mf
-                ? (loaded.length == 1
-                      ? '3MF imported'
-                      : '3MF imported (${loaded.length} objects)')
-                : 'Geometry imported';
-            if (tablet == null &&
-                detected.is3mf &&
-                hasUnimportedDesktopFeatures) {
-              error = result['notice'] as String?;
-            }
-          } finally {
-            if (await source.exists()) {
-              await source.delete().catchError((_) => source);
-            }
-            if (await extractDir.exists()) {
-              await extractDir
-                  .delete(recursive: true)
-                  .catchError((_) => extractDir);
-            }
+            objects = [...objects, ...loaded];
+          }
+          selectedId =
+              loaded.where((o) => o.plate == activePlate).firstOrNull?.id ??
+              plateObjects.firstOrNull?.id;
+          message = tablet != null
+              ? 'Project opened'
+              : detected.is3mf
+              ? (loaded.length == 1
+                    ? '3MF imported'
+                    : '3MF imported (${loaded.length} objects)')
+              : 'Geometry imported';
+          notice =
+              tablet == null && detected.is3mf && hasUnimportedDesktopFeatures
+              ? result['notice'] as String?
+              : null;
+        } finally {
+          if (await source.exists()) {
+            await source.delete().catchError((_) => source);
+          }
+          if (await extractDir.exists()) {
+            await extractDir
+                .delete(recursive: true)
+                .catchError((_) => extractDir);
           }
         }
       }
-    });
+    }
+    return (message, notice);
   }
 
   Future<void> slice() => _slicePlates([
@@ -3872,7 +4223,8 @@ class StudioController extends ChangeNotifier {
     _cancel = false;
     progress = 0;
     for (final i in indices) {
-      plateSlices.remove(i);
+      final previous = plateSlices.remove(i);
+      if (previous != null) _discardSlice(previous);
     }
     if (indices.contains(activePlate)) {
       output = null;
@@ -3883,7 +4235,7 @@ class StudioController extends ChangeNotifier {
     try {
       await _run('Slicing build plates …', () async {
         final profile = await _profileFile();
-        final dir = await getApplicationDocumentsDirectory();
+        final dir = await _work.directory;
         for (final index in indices) {
           if (_cancel || _disposed) throw SlicingCancelled();
           status =
@@ -3937,23 +4289,29 @@ class StudioController extends ChangeNotifier {
             'supports': setting('enable_support') == '1',
             'overrides': sliceOverrides,
           };
-          await _slicer.slice(vertices, profile, jsonEncode(data), path, (p) {
-            progress = (completed + p) / indices.length;
-            notifyListeners();
-          });
-          if (_cancel || _disposed) throw SlicingCancelled();
-          final target = await _previewFile(path);
-          final preview = await compute(
-            _parsePreview,
-            await File(target).readAsString(),
-          );
-          if (_cancel || _disposed) throw SlicingCancelled();
-          plateSlices[index] = PlateSlice(
-            path,
-            printer.isBambu ? '$path.3mf' : null,
-            target,
-            preview.seconds,
-          );
+          String? target;
+          late final Toolpath preview;
+          try {
+            await _slicer.slice(vertices, profile, jsonEncode(data), path, (p) {
+              progress = (completed + p) / indices.length;
+              notifyListeners();
+            });
+            if (_cancel || _disposed) throw SlicingCancelled();
+            target = await _previewFile(path);
+            preview = await compute(_parsePreviewFile, target);
+            if (_cancel || _disposed) throw SlicingCancelled();
+            plateSlices[index] = PlateSlice(
+              path,
+              printer.isBambu ? '$path.3mf' : null,
+              target,
+              preview.seconds,
+            );
+          } catch (_) {
+            await _work.discard(target);
+            await _work.discard(path);
+            await _work.discard('$path.3mf');
+            rethrow;
+          }
           if (index == activePlate) {
             output = path;
             printPackage = printer.isBambu ? '$path.3mf' : null;
@@ -3987,20 +4345,46 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  void _discardSlice(PlateSlice slice) {
+    for (final path in [slice.gcode, slice.package, slice.preview]) {
+      unawaited(_work.discard(path));
+    }
+  }
+
+  Future<void> finishShare(String path) async {
+    // Active slices stay available for preview and printing.
+    if (path == output ||
+        path == printPackage ||
+        plateSlices.values.any((s) => path == s.gcode || path == s.package)) {
+      return;
+    }
+    await _work.discard(path);
+    if (projectPath == path) projectPath = null;
+  }
+
   Future<String> _previewFile(String path) async {
-    final directory = await getTemporaryDirectory();
+    final directory = await _work.directory;
     final target = '${directory.path}/preview-${_id()}.json';
-    await _native.call({
-      'operation': 'preview',
-      'path': path,
-      'output': target,
-    });
+    try {
+      await _native.call({
+        'operation': 'preview',
+        'path': path,
+        'output': target,
+      });
+    } catch (_) {
+      await _work.discard(target);
+      rethrow;
+    }
     return target;
   }
 
   Future<void> _loadPreview(String path) async {
     final target = await _previewFile(path);
-    toolpath = await compute(_parsePreview, await File(target).readAsString());
+    try {
+      toolpath = await compute(_parsePreviewFile, target);
+    } finally {
+      await _work.discard(target);
+    }
     previewFirstLayer = 0;
     previewLayer = math.max(0, toolpath!.layers.length - 1);
   }
@@ -4008,10 +4392,7 @@ class StudioController extends ChangeNotifier {
   Future<void> _restorePreview(int plate, PlateSlice result) async {
     final version = revision;
     try {
-      final data = await compute(
-        _parsePreview,
-        await File(result.preview).readAsString(),
-      );
+      final data = await compute(_parsePreviewFile, result.preview);
       if (_disposed ||
           revision != version ||
           activePlate != plate ||
@@ -4047,17 +4428,37 @@ class StudioController extends ChangeNotifier {
         ),
       ],
     );
-    if (file == null) return;
+    if (file != null) await importGcodeFile(file);
+  }
+
+  Future<void> importGcodeFile(XFile file) async {
+    if (busy) return;
     await _run('Open G-code …', () async {
-      if (await file.length() > 100 * 1024 * 1024) {
-        throw const FormatException('G-code must not exceed 100 MB.');
-      }
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await _work.directory;
       final local = File('${dir.path}/import-${_id()}.gcode');
-      await local.writeAsBytes(await file.readAsBytes());
+      try {
+        final sink = local.openWrite();
+        try {
+          await sink.addStream(
+            _boundedImport(
+              file,
+              _maxImportBytes,
+              'G-code must not exceed 100 MB.',
+            ),
+          );
+        } finally {
+          await sink.close();
+        }
+        await _loadPreview(local.path);
+      } catch (_) {
+        await _work.discard(local.path);
+        rethrow;
+      }
+      await _work.discard(_importedGcodePath);
       printPackage = null;
-      await _loadPreview(local.path);
       output = local.path;
+      _importedGcodePath = local.path;
+      _importedGcodeName = file.name.split(RegExp(r'[/\\]')).last;
       selectedTab = 1;
       status = 'G-code opened';
     });
@@ -4067,10 +4468,10 @@ class StudioController extends ChangeNotifier {
     if (busy || objects.isEmpty) return null;
     String? saved;
     await _run('Saving project …', () async {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await _work.directory;
       final temp = await (await getTemporaryDirectory()).createTemp('project-');
+      final path = '${dir.path}/project-${_id()}.3mf';
       try {
-        final path = '${dir.path}/project-${_id()}.3mf';
         final entries = <Map<String, Object?>>[];
         for (final o in objects) {
           final file = File('${temp.path}/world-${o.id}.stl');
@@ -4086,7 +4487,7 @@ class StudioController extends ChangeNotifier {
             'paint': o.paintJson,
             'name': o.name,
             'filament': o.filament,
-            'settings': o.overrides,
+            'settings': portableSettings(o.overrides),
             'layerRanges': o.layerRanges,
             'layerProfile': o.layerProfile,
           });
@@ -4095,7 +4496,7 @@ class StudioController extends ChangeNotifier {
           'operation': 'project',
           'path': path,
           'profile': await _profileFile(),
-          'settings': overrides,
+          'settings': portableSettings(overrides),
           'objects': entries,
           'tablet': {
             'version': 2,
@@ -4104,8 +4505,8 @@ class StudioController extends ChangeNotifier {
             'lockedPlates': lockedPlates.toList()..sort(),
             'activePlate': activePlate,
             'printer': printer.id,
-            'profile': baseProfile,
-            'settings': overrides,
+            'profile': portableSettings(baseProfile),
+            'settings': portableSettings(overrides),
             'objects': [
               for (final o in objects)
                 {
@@ -4120,7 +4521,7 @@ class StudioController extends ChangeNotifier {
                   'position': o.position,
                   'rotation': o.rotation,
                   'scale': o.scale,
-                  'settings': o.overrides,
+                  'settings': portableSettings(o.overrides),
                   'layerRanges': o.layerRanges,
                   'layerProfile': o.layerProfile,
                 },
@@ -4128,8 +4529,10 @@ class StudioController extends ChangeNotifier {
           },
         });
         projectPath = saved = path;
-        status = '3MF saved';
+        status = '3MF ready to share';
       } finally {
+        if (saved == null) await _work.discard(path);
+        await _work.discard('$path.partial.3mf');
         await temp.delete(recursive: true);
       }
     });
@@ -4145,7 +4548,7 @@ class StudioController extends ChangeNotifier {
       return null;
     }
     if (items.isEmpty) return null;
-    final directory = await getTemporaryDirectory();
+    final directory = await _work.directory;
     final file = File('${directory.path}/plate.stl');
     await file.writeAsBytes(binaryStl(await compute(_merge, items)));
     return file.path;
@@ -4207,6 +4610,82 @@ class StudioController extends ChangeNotifier {
       '${DateTime.now().microsecondsSinceEpoch}-${_nextId++}';
 }
 
+typedef _PrintSelection = ({
+  String path,
+  String project,
+  bool imported,
+  String? importedName,
+  bool importedProjectProfile,
+  String process,
+  String materials,
+  String layerHeight,
+  PrinterProfile profile,
+  int revision,
+  int plate,
+  PrinterConnectionConfig? connection,
+  LanPrintDestination? lan,
+  bool useLan,
+});
+
+extension on _PrintSelection {
+  _PrintSelection withLanRemoved() => (
+    path: path,
+    project: project,
+    imported: imported,
+    importedName: importedName,
+    importedProjectProfile: importedProjectProfile,
+    process: process,
+    materials: materials,
+    layerHeight: layerHeight,
+    profile: profile,
+    revision: revision,
+    plate: plate,
+    connection: connection,
+    lan: null,
+    useLan: useLan,
+  );
+}
+
+class PrintJob {
+  final StudioController _owner;
+  final _PrintSelection _selection;
+  final Digest _digest;
+  final bool _hostOnly;
+  final bool _connectedLanOnly;
+  bool _used = false;
+
+  PrintJob._(
+    this._owner,
+    this._selection,
+    this._digest,
+    this._hostOnly,
+    this._connectedLanOnly,
+  );
+
+  bool get isBambuLan => _selection.useLan;
+  bool get imported => _selection.imported;
+  bool get importedProjectProfile => _selection.importedProjectProfile;
+  bool get requiresCompatibilityApproval => imported || importedProjectProfile;
+  String get printerPreset => _selection.profile.presetName;
+  String get process => _selection.process;
+  String get materials => _selection.materials;
+  String get layerHeight => _selection.layerHeight;
+  String get fileName => imported
+      ? _selection.importedName ?? 'Imported.gcode'
+      : '${_selection.project}.gcode${isBambuLan ? '.3mf' : ''}';
+  String get destination {
+    final connection = _selection.connection;
+    if (isBambuLan) {
+      final host = _selection.lan?.host ?? connection!.host.trim();
+      final serial = _selection.lan?.serial ?? connection!.serialNumber.trim();
+      return 'Bambu Lab LAN · $host · $serial';
+    }
+    final uri = connection?.normalizedBaseUri();
+    final label = connection!.hostType.label;
+    return uri == null ? label : '$label · ${uri.origin}${uri.path}';
+  }
+}
+
 class PlateSlice {
   final String gcode, preview;
   final String? package;
@@ -4222,6 +4701,7 @@ class _Snapshot {
   final int activePlate;
   final String? selection;
   final PrinterProfile printer;
+  final bool importedProjectProfile;
   final Map<String, String> overrides;
   final Map<String, dynamic> profile;
   final String process, filament, name;
@@ -4237,6 +4717,7 @@ class _Snapshot {
       activePlate = c.activePlate,
       selection = c.selectedId,
       printer = c.printer,
+      importedProjectProfile = c._importedProjectProfile,
       overrides = Map.of(c.overrides),
       profile = Map.of(c.baseProfile),
       process = c.processName,
@@ -4255,6 +4736,7 @@ class _Snapshot {
     c.selectedId = selection;
     c._selectedIds = Set.of(selections);
     c.printer = printer;
+    c._importedProjectProfile = importedProjectProfile;
     c.overrides = Map.of(overrides);
     c.baseProfile = Map.of(profile);
     c.processName = process;
@@ -4286,5 +4768,12 @@ Float32List _merge(List<SceneObject> objects) {
   return out;
 }
 
-Toolpath _parsePreview(String text) =>
-    Toolpath.fromJson(jsonDecode(text) as Map<String, dynamic>);
+Future<Toolpath> _parsePreviewFile(String path) async {
+  final file = File(path);
+  if (await file.length() > 96 * 1024 * 1024) {
+    throw const FormatException('The toolpath preview exceeds 96 MB.');
+  }
+  return Toolpath.fromJson(
+    jsonDecode(await file.readAsString()) as Map<String, dynamic>,
+  );
+}

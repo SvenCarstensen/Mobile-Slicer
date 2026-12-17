@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/print_settings.dart';
 import 'package:plate_studio/domain/printer_connection.dart';
@@ -10,6 +12,7 @@ import 'package:plate_studio/main.dart';
 import 'package:plate_studio/platform/device_web_view.dart';
 import 'package:plate_studio/services/print_host_client.dart';
 import 'package:plate_studio/services/printer_connection_store.dart';
+import 'package:plate_studio/services/workspace_engine.dart';
 
 class _MemoryConnectionStore extends PrinterConnectionStore {
   Map<String, PrinterConnectionConfig> stored = const {};
@@ -71,33 +74,71 @@ class _FakePrintHostClient extends PrintHostClient {
 
 class _PassthroughHttpOverrides extends HttpOverrides {}
 
+class _PreviewEngine extends WorkspaceEngine {
+  @override
+  Future<Map<String, dynamic>> call(Map<String, Object?> request) async {
+    expect(request['operation'], 'preview');
+    await File(request['output'] as String).writeAsString(
+      '{"layers":[],"seconds":0,"segments":0}',
+    );
+    return {};
+  }
+}
+
+Future<void> _tapPrintAction(WidgetTester tester, Finder button) async {
+  await tester.ensureVisible(button);
+  await tester.runAsync(() => tester.tap(button));
+}
+
+Future<void> _waitForPrintAction(WidgetTester tester, bool Function() ready) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (ready()) {
+      await tester.pump(const Duration(milliseconds: 250));
+      return;
+    }
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+  }
+  fail('Timed out waiting for the print action');
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('Print host actions', () {
     late _FakePrintHostClient client;
     late StudioController studio;
+    late Directory files;
     var edits = 0;
 
     setUp(() {
       edits = 0;
       client = _FakePrintHostClient({});
-      studio = StudioController(hostClient: client)..output = 'cube.gcode';
+      files = Directory.systemTemp.createTempSync('host-print-test-');
+      final output = File('${files.path}/cube.gcode')..writeAsStringSync('; test job');
+      studio = StudioController(hostClient: client)..output = output.path;
     });
-    tearDown(() => studio.dispose());
+    tearDown(() {
+      studio.dispose();
+      files.deleteSync(recursive: true);
+    });
 
     Future<void> mount(WidgetTester t, PrintHostSnapshot snapshot) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = const Size(1024, 2150);
       addTearDown(t.view.reset);
       client.snapshots[snapshot.hostType] = snapshot;
+      final config = PrinterConnectionConfig(
+        hostType: snapshot.hostType,
+        host: 'http://127.0.0.1:8080',
+        approvedHttpOrigin: 'http://127.0.0.1:8080',
+      );
+      studio.printerConnections = {studio.printer.id: config};
       await t.pumpWidget(
         MaterialApp(
           home: Scaffold(
             body: PrintHostPanel(
               studio: studio,
-              config: PrinterConnectionConfig(
-                hostType: snapshot.hostType,
-                host: 'http://127.0.0.1:8080',
-              ),
+              config: config,
               onOpenWifiSettings: () => edits++,
             ),
           ),
@@ -111,6 +152,63 @@ void main() {
       await t.tap(button);
       await t.pumpAndSettle();
     }
+
+    test('print approval validates file contents, destination and single use', () async {
+      const config = PrinterConnectionConfig(
+        hostType: PrintHostType.octoprint,
+        host: 'https://printer.example',
+      );
+      studio.printerConnections = {studio.printer.id: config};
+      final output = File(studio.output!);
+      final changedFile = (await studio.preparePrintJob())!;
+      await output.writeAsString('; another job');
+      expect((await studio.printToNetwork(changedFile)).ok, isFalse);
+      expect(client.uploads, isEmpty);
+
+      final changedDestination = (await studio.preparePrintJob())!;
+      studio.printerConnections = {
+        studio.printer.id: config.copyWith(host: 'https://other.example'),
+      };
+      expect((await studio.printToNetwork(changedDestination)).ok, isFalse);
+      expect(client.uploads, isEmpty);
+
+      final confirmed = (await studio.preparePrintJob())!;
+      expect((await studio.printToNetwork(confirmed)).ok, isTrue);
+      expect((await studio.printToNetwork(confirmed)).ok, isFalse);
+      expect(client.uploads, hasLength(1));
+      expect(files.listSync().whereType<Directory>(), isEmpty);
+    });
+
+    test('imported G-code needs explicit printer compatibility approval', () async {
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+      messenger.setMockMethodCallHandler(pathProvider, (_) async => files.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+      final importedStudio = StudioController(
+        hostClient: client,
+        workspaceEngine: _PreviewEngine(),
+      );
+      addTearDown(importedStudio.dispose);
+      importedStudio.printerConnections = {
+        importedStudio.printer.id: const PrinterConnectionConfig(
+          hostType: PrintHostType.octoprint,
+          host: 'https://printer.example',
+        ),
+      };
+      final source = File('${files.path}/external.gcode')
+        ..writeAsStringSync('; external fixture job');
+      await importedStudio.importGcodeFile(XFile(source.path));
+      expect(importedStudio.error, isNull);
+      expect(client.uploads, isEmpty);
+      final job = (await importedStudio.preparePrintJob())!;
+      expect(job.fileName, 'external.gcode');
+      expect(job.imported, isTrue);
+      expect((await importedStudio.printToNetwork(job)).ok, isFalse);
+      expect(client.uploads, isEmpty);
+      final result = await importedStudio.printToNetwork(job, acceptImported: true);
+      expect(result.ok, isTrue);
+      expect(client.uploads, [(PrintHostType.octoprint, 'external.gcode', true)]);
+    });
 
     testWidgets('a paused PrusaLink job can resume or be cancelled by ID', (
       t,
@@ -156,7 +254,19 @@ void main() {
           ),
         );
         await tap(t, find.byKey(const Key('host-upload-only')));
-        await tap(t, find.byKey(const Key('host-upload-print')));
+        final uploadAndPrint = find.byKey(const Key('host-upload-print'));
+        final start = find.byKey(const Key('print-confirm-start'));
+        await _tapPrintAction(t, uploadAndPrint);
+        await _waitForPrintAction(t, () => start.evaluate().isNotEmpty);
+        expect(client.uploads, [(type, '${studio.projectName}.gcode', false)]);
+        await tap(t, find.text('Cancel'));
+        expect(client.uploads, hasLength(1));
+        await _waitForPrintAction(t, () =>
+            t.widget<FilledButton>(uploadAndPrint).onPressed != null);
+        await _tapPrintAction(t, uploadAndPrint);
+        await _waitForPrintAction(t, () => start.evaluate().isNotEmpty);
+        await _tapPrintAction(t, start);
+        await _waitForPrintAction(t, () => client.uploads.length == 2 && !studio.busy);
         expect(client.uploads, [
           (type, '${studio.projectName}.gcode', false),
           (type, '${studio.projectName}.gcode', true),
@@ -167,6 +277,26 @@ void main() {
         expect(client.commands, [(type, 'start_file', 'saved.gcode')]);
       },
     );
+
+    testWidgets('changed metadata blocks the approved stored print', (t) async {
+      const type = PrintHostType.octoprint;
+      await mount(t, PrintHostSnapshot(
+        hostType: type,
+        reachable: true,
+        statusLabel: 'Ready',
+        files: [PrintHostFile(name: 'stored.gcode', sizeBytes: 100)],
+      ));
+      await tap(t, find.text('Print'));
+      client.snapshots[type] = PrintHostSnapshot(
+        hostType: type,
+        reachable: true,
+        statusLabel: 'Ready',
+        files: [PrintHostFile(name: 'stored.gcode', sizeBytes: 120)],
+      );
+      await tap(t, find.text('Confirm'));
+      expect(client.commands, isEmpty);
+      expect(find.textContaining('stored file changed'), findsOneWidget);
+    });
 
     testWidgets('Duet console trims commands and clears the input on send', (
       t,
@@ -319,6 +449,7 @@ void main() {
       final config = PrinterConnectionConfig(
         hostType: PrintHostType.moonraker,
         host: 'http://127.0.0.1:${server.port}',
+        approvedHttpOrigin: 'http://127.0.0.1:${server.port}',
         apiKey: 'secret-klipper-key',
       );
       const client = PrintHostClient();
@@ -466,7 +597,7 @@ void main() {
       final url = 'http://127.0.0.1:${server.port}';
 
       final octo = await client.fetchStatus(
-        PrinterConnectionConfig(hostType: PrintHostType.octoprint, host: url),
+        PrinterConnectionConfig(hostType: PrintHostType.octoprint, host: url, approvedHttpOrigin: url),
       );
       expect(octo.reachable, isTrue);
       expect(octo.jobName, 'gear.gcode');
@@ -474,20 +605,20 @@ void main() {
       expect(octo.nozzleTemp, closeTo(215.0, 0.01));
 
       final prusa = await client.fetchStatus(
-        PrinterConnectionConfig(hostType: PrintHostType.prusaLink, host: url),
+        PrinterConnectionConfig(hostType: PrintHostType.prusaLink, host: url, approvedHttpOrigin: url),
       );
       expect(prusa.reachable, isTrue);
       expect(prusa.jobId, '42');
       expect(prusa.nozzleTemp, closeTo(220.5, 0.01));
       final prusaPause = await client.sendCommand(
-        PrinterConnectionConfig(hostType: PrintHostType.prusaLink, host: url),
+        PrinterConnectionConfig(hostType: PrintHostType.prusaLink, host: url, approvedHttpOrigin: url),
         'pause',
         jobId: prusa.jobId,
       );
       expect(prusaPause.ok, isTrue);
 
       final duet = await client.fetchStatus(
-        PrinterConnectionConfig(hostType: PrintHostType.duet, host: url),
+        PrinterConnectionConfig(hostType: PrintHostType.duet, host: url, approvedHttpOrigin: url),
       );
       expect(duet.reachable, isTrue);
       expect(duet.statusLabel, 'Printing');
@@ -539,6 +670,8 @@ void main() {
             PrinterProfile.p1s.id: const PrinterConnectionConfig(
               hostType: PrintHostType.moonraker,
               host: 'http://192.168.1.50:7125',
+              approvedHttpOrigin: 'http://192.168.1.50:7125',
+              approvedWebUiHttpOrigin: 'http://192.168.1.50',
               webUiUrl: 'http://192.168.1.50',
               apiKey: 'klipper-key',
             ),
@@ -637,6 +770,7 @@ void main() {
             const PrinterConnectionConfig(
               hostType: PrintHostType.prusaLink,
               host: 'http://192.168.1.60',
+              approvedHttpOrigin: 'http://192.168.1.60',
               authType: PrintHostAuthType.httpDigest,
               username: 'maker',
               password: 'pw',
@@ -703,7 +837,7 @@ void main() {
             hostClient: fakeClient,
           );
           await tester.runAsync(controller.initialize);
-
+          controller.setTab(3);
           await tester.pumpWidget(
             PlateStudioApp(controller: controller, showFirstRunWizard: false),
           );
@@ -719,6 +853,7 @@ void main() {
               const PrinterConnectionConfig(
                 hostType: PrintHostType.octoprint,
                 host: 'http://192.168.180.130',
+                approvedHttpOrigin: 'http://192.168.180.130',
               ),
             ),
           );
@@ -735,7 +870,11 @@ void main() {
           );
 
           // Provide a sliced G-code file -> Print button becomes enabled.
-          controller.output = '/tmp/test_plate.gcode';
+          final files = Directory.systemTemp.createTempSync('top-print-test-');
+          addTearDown(() => files.deleteSync(recursive: true));
+          controller.output = (File('${files.path}/test_plate.gcode')
+                ..writeAsStringSync('; test job'))
+              .path;
           controller.projectName = 'Calibration_Cube';
           controller.notifyListeners();
           await tester.pumpAndSettle();
@@ -749,12 +888,13 @@ void main() {
           );
 
           // Tap Print -> confirm dialog -> uploads with startPrint: true.
-          await tester.tap(find.byKey(const Key('topbar-print-button')));
-          await tester.pumpAndSettle();
+          await _tapPrintAction(tester, find.byKey(const Key('topbar-print-button')));
+          final start = find.byKey(const Key('print-confirm-start'));
+          await _waitForPrintAction(tester, () => start.evaluate().isNotEmpty);
           expect(find.byKey(const Key('print-confirm-dialog')), findsOneWidget);
 
-          await tester.tap(find.byKey(const Key('print-confirm-start')));
-          await tester.pumpAndSettle();
+          await _tapPrintAction(tester, start);
+          await _waitForPrintAction(tester, () => fakeClient.uploads.isNotEmpty && !controller.busy);
 
           expect(fakeClient.uploads.length, 1);
           expect(fakeClient.uploads.single.$1, PrintHostType.octoprint);

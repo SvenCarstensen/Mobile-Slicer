@@ -44,9 +44,12 @@ class CloudController extends ChangeNotifier {
   String? error;
   bool busy = false, _disposed = false, _polling = false, _foreground = true;
   Timer? _timer;
+  bool _logoutPending = false;
+  int _sessionRevision = 0;
+  bool get logoutPending => _logoutPending;
   bool get loggedIn => _session != null;
-  String get name =>
-      (_session?['profile'] as Map?)?['name'] as String? ?? 'Bambu account';
+  String? get accountName => (_session?['profile'] as Map?)?['name'] as String?;
+  String get name => accountName ?? 'Bambu account';
   String get connection => state['connection'] as String? ?? 'disconnected';
   Map<String, Object?> get _credentials => {
     'region': region,
@@ -62,6 +65,7 @@ class CloudController extends ChangeNotifier {
   Future<void> restore() async {
     try {
       final saved = await mobile.invokeMethod<String>('secureRead');
+      _logoutPending = false;
       if (saved != null) {
         final value = jsonDecode(saved) as Map<String, dynamic>;
         if (value['accessToken'] is String && value['profile'] is Map) {
@@ -71,6 +75,14 @@ class CloudController extends ChangeNotifier {
       }
     } on MissingPluginException {
       /* Unit tests and future platform adapters. */
+    } on PlatformException catch (error) {
+      if (error.code == 'logoutPending') {
+        _forgetSession();
+        _logoutPending = true;
+        this.error = 'Could not finish signing out on this device. Try again.';
+      } else {
+        this.error = 'The saved sign-in session could not be read.';
+      }
     } catch (_) {
       error = 'The saved sign-in session could not be read.';
     }
@@ -109,7 +121,11 @@ class CloudController extends ChangeNotifier {
     };
   }
 
-  Future<void> login() => _run(() async {
+  Future<void> login({
+    String language = 'en',
+    String receivedPage = 'Sign-in received. You can close this window.',
+  }) => _run(() async {
+    if (_logoutPending) return;
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final nonce = base64UrlEncode(
       List.generate(24, (_) => math.Random.secure().nextInt(256)),
@@ -128,7 +144,7 @@ class CloudController extends ChangeNotifier {
       }
       request.response.headers.contentType = ContentType.html;
       request.response.write(
-        '<p>Sign-in received. You can close this window.</p>',
+        '<p>${const HtmlEscape().convert(receivedPage)}</p>',
       );
       await request.response.close();
       await mobile.invokeMethod<void>(
@@ -144,6 +160,7 @@ class CloudController extends ChangeNotifier {
       message = await mobile
           .invokeMethod<String>('cloudLogin', {
             'region': region,
+            'language': language,
             'callbackBase': base,
           })
           .timeout(const Duration(minutes: 5));
@@ -163,7 +180,7 @@ class CloudController extends ChangeNotifier {
       'region': region,
       'accessToken': tokens['accessToken'],
     });
-    _session = {
+    final session = <String, dynamic>{
       ...tokens,
       'profile': profile,
       'region': region,
@@ -171,11 +188,24 @@ class CloudController extends ChangeNotifier {
           DateTime.now().millisecondsSinceEpoch +
           ((tokens['expiresIn'] as num?)?.toInt() ?? 3600) * 1000,
     };
-    await _save();
+    await _save(session);
     await _loadDevices();
   });
-  Future<void> _save() =>
-      mobile.invokeMethod<void>('secureWrite', jsonEncode(_session));
+
+  Future<void> _save(Map<String, dynamic> session) async {
+    try {
+      await mobile.invokeMethod<void>('secureWrite', jsonEncode(session));
+      _session = session;
+    } on PlatformException catch (failure) {
+      if (failure.code != 'logoutPending') rethrow;
+      _forgetSession();
+      _logoutPending = true;
+      throw StateError(
+        'Could not finish signing out on this device. Try again.',
+      );
+    }
+  }
+
   Future<void> refreshDevices() => _run(_loadDevices);
   Future<void> _loadDevices() async {
     if (_session == null) return;
@@ -215,24 +245,26 @@ class CloudController extends ChangeNotifier {
           (tokens['refreshToken'] as String).isEmpty) {
         tokens = {...tokens, 'refreshToken': _session!['refreshToken']};
       }
-      _session = {
+      final session = <String, dynamic>{
         ..._session!,
         ...tokens,
         'expiresAt':
             DateTime.now().millisecondsSinceEpoch +
             ((tokens['expiresIn'] as num?)?.toInt() ?? 3600) * 1000,
       };
-      await _save();
+      await _save(session);
     }
   }
 
   Future<void> poll() async {
     if (_polling || _disposed) return;
     _polling = true;
+    final revision = _sessionRevision;
     try {
-      state = await call({'operation': 'poll'});
+      final result = await call({'operation': 'poll'});
+      if (revision == _sessionRevision) state = result;
     } catch (_) {
-      error = 'Cloud connection interrupted.';
+      if (revision == _sessionRevision) error = 'Cloud connection interrupted.';
     } finally {
       _polling = false;
       notifyListeners();
@@ -240,29 +272,53 @@ class CloudController extends ChangeNotifier {
   }
 
   Future<void> logout() => _run(() async {
+    final credentials = _session == null ? null : _credentials;
     _timer?.cancel();
+    _sessionRevision++;
     try {
-      if (_session != null) {
-        final result = await call({'operation': 'logout', ..._credentials});
-        if (result['revoked'] != true) {
-          error =
-              'Signed out locally. The cloud could not confirm the session.';
+      await mobile.invokeMethod<void>('secureDelete');
+    } on PlatformException catch (failure) {
+      if (failure.code != 'logoutPending') {
+        error = 'Could not sign out on this device. Try again.';
+        return;
+      }
+      _forgetSession();
+      _logoutPending = true;
+      error = 'Could not finish signing out on this device. Try again.';
+      if (credentials != null) {
+        try {
+          await call({'operation': 'logout', ...credentials});
+        } catch (_) {
+          // Local deletion remains retryable when the cloud is unreachable.
         }
+      }
+      return;
+    }
+    _forgetSession();
+    _logoutPending = false;
+    if (credentials == null) return;
+    try {
+      final result = await call({'operation': 'logout', ...credentials});
+      if (result['revoked'] != true) {
+        error = 'Signed out locally. The cloud could not confirm the session.';
       }
     } catch (_) {
       error = 'Signed out locally. The cloud was unreachable.';
-    } finally {
-      _session = null;
-      devices = [];
-      history = [];
-      historyTotal = 0;
-      historyOffset = 0;
-      historyDevice = '';
-      historyLoaded = false;
-      state = {};
-      await mobile.invokeMethod<void>('secureDelete');
     }
   });
+
+  void _forgetSession() {
+    _sessionRevision++;
+    _session = null;
+    devices = [];
+    history = [];
+    historyTotal = 0;
+    historyOffset = 0;
+    historyDevice = '';
+    historyLoaded = false;
+    state = {};
+  }
+
   void resume() {
     _foreground = true;
   }
@@ -286,6 +342,10 @@ class CloudController extends ChangeNotifier {
     notifyListeners();
     try {
       await work();
+    } on PlatformException catch (failure) {
+      error = failure.message ?? failure.code;
+    } on TimeoutException {
+      error = 'Sign-in timed out. Try again.';
     } catch (e) {
       error = e.toString();
     } finally {

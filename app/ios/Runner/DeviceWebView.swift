@@ -23,10 +23,53 @@ final class DeviceWebViewFactory: NSObject, FlutterPlatformViewFactory {
 final class DeviceWebView: NSObject, FlutterPlatformView, WKNavigationDelegate {
     private let webView: WKWebView
     private let channel: FlutterMethodChannel
+    private let approvedOrigin: Origin?
     private var progressObservation: NSKeyValueObservation?
 
+    private struct Origin: Equatable {
+        let scheme: String
+        let host: String
+        let port: Int
+
+        init?(_ url: URL) {
+            guard let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https",
+                  let host = url.host?.lowercased(), !host.isEmpty,
+                  url.user == nil, url.password == nil else { return nil }
+            let port = url.port ?? (scheme == "https" ? 443 : 80)
+            guard (1...65535).contains(port) else { return nil }
+            self.scheme = scheme
+            self.host = host
+            self.port = port
+        }
+
+        var isLocalIP: Bool {
+            let address = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            var ipv4 = in_addr()
+            if inet_pton(AF_INET, address, &ipv4) == 1 {
+                let bytes = withUnsafeBytes(of: ipv4) { Array($0) }
+                let first = bytes[0], second = bytes[1]
+                return first == 10 || first == 127 || (first == 169 && second == 254) ||
+                    (first == 172 && (16...31).contains(second)) || (first == 192 && second == 168)
+            }
+            var ipv6 = in6_addr()
+            guard inet_pton(AF_INET6, address, &ipv6) == 1 else { return false }
+            let bytes = withUnsafeBytes(of: ipv6) { Array($0) }
+            return (bytes[0] & 0xfe) == 0xfc || (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) ||
+                (bytes.prefix(15).allSatisfy { $0 == 0 } && bytes[15] == 1)
+        }
+    }
+
     init(frame: CGRect, arguments: Any?, messenger: FlutterBinaryMessenger, id: Int64) {
+        let rawURL = (arguments as? [String: Any])?["url"] as? String
+        let initialURL = rawURL.flatMap { URL(string: $0) }
+        if let initialURL, let origin = Origin(initialURL), origin.scheme == "https" || origin.isLocalIP {
+            approvedOrigin = origin
+        } else {
+            approvedOrigin = nil
+        }
         let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
         config.allowsInlineMediaPlayback = true
         webView = WKWebView(frame: frame, configuration: config)
         channel = FlutterMethodChannel(
@@ -53,7 +96,8 @@ final class DeviceWebView: NSObject, FlutterPlatformView, WKNavigationDelegate {
                 if let args = call.arguments as? [String: Any],
                    let raw = args["url"] as? String,
                    let url = URL(string: raw) {
-                    self.webView.load(URLRequest(url: url))
+                    if self.isApproved(url) { self.webView.load(URLRequest(url: url)) }
+                    else { self.openExternal(url) }
                 }
                 result(nil)
             case "reload":
@@ -70,11 +114,37 @@ final class DeviceWebView: NSObject, FlutterPlatformView, WKNavigationDelegate {
             }
         }
 
-        if let args = arguments as? [String: Any],
-           let raw = args["url"] as? String,
-           let url = URL(string: raw) {
-            webView.load(URLRequest(url: url))
+        if let initialURL, isApproved(initialURL) {
+            webView.load(URLRequest(url: initialURL))
         }
+    }
+
+    private func isApproved(_ url: URL) -> Bool {
+        guard let approvedOrigin else { return false }
+        return Origin(url) == approvedOrigin
+    }
+
+    private func openExternal(_ url: URL) {
+        guard Origin(url)?.scheme == "https" else { return }
+        UIApplication.shared.open(url)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+        let approved = isApproved(url)
+        decisionHandler(approved && navigationAction.targetFrame != nil ? .allow : .cancel)
+        if navigationAction.navigationType == .linkActivated {
+            if approved && navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+            else if !approved && navigationAction.targetFrame?.isMainFrame != false { openExternal(url) }
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard let url = navigationResponse.response.url, isApproved(url) else {
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
     }
 
     func view() -> UIView { webView }

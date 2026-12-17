@@ -1,6 +1,6 @@
 # Desktop workflow comparison and validation history
 
-The current engine is **OrcaSlicer 2.5.3**. The comparison below is the historical Bambu-based baseline, as of December 4, 2026. The baseline is the bundled desktop source at `cf1945fdbcd4b12545b6c32d6d1bc220a032834e` (02.09.02.62), not an unchecked later release. The iPad app still **does not have complete desktop feature parity**.
+The current engine is **OrcaSlicer 2.5.4** at commit `74449c73`. The comparison below is the historical Bambu-based baseline, as of December 4, 2026. The baseline is the bundled desktop source at `cf1945fdbcd4b12545b6c32d6d1bc220a032834e` (02.09.02.62), not an unchecked later release. The iPad app still **does not have complete desktop feature parity**.
 
 The comparison examined actual menus and implementations in `Vendor/BambuStudio/src/slic3r/GUI/GUI_Factories.cpp`, `Plater.cpp`, `Gizmos/`, `GLCanvas3D.cpp`, `Calibration*`, `AMS*`, `MultiMachine*`, `libslic3r/Model`, `Slicing`, `Preset`, and the iPad bridges in `Core/`. A settings field or printer preset alone is not evidence of a complete workflow or hardware approval.
 
@@ -10,9 +10,15 @@ Build 0.4.0 (7) removes Bambu Cloud upload/start, certificate installation, sign
 
 Validation for this change: 73 Flutter unit/widget tests and static analysis pass; eight focused iPad Simulator integration tests pass (removed native operations, LAN MQTT/FTPS/start, camera streams, account Keychain, screenshot workflow), with interactive account login deliberately skipped. A native XCTest verifies that cleanup is idempotent and preserves the account session while deleting only legacy signing/job records. Simulator and device networking libraries rebuild without cloud-print/signing objects. No physical printer or production account was used.
 
+## OrcaSlicer 2.5.4 release candidate — December 17, 2026
+
+Mobile Slicer 0.4.2 (14) builds the C++ engine from upstream commit `74449c731fb5ebcbb13dd950aa2016feef83a76c`. The 1,209 machine and 3,313 process identifiers remain available. Fifty-three new filament profiles bring the total to 8,005. Verify changed profile defaults when updating. The bridge and the profile importer both take the OrcaSlicer version from the pinned source.
+
+The iPadOS simulator and Android tablet emulator each passed 1,268 integration tests. Both generated toolpaths for every machine profile. Two tests cover the Snapmaker U1 settings dialogs and verify that separate nozzle temperatures survive a 3MF round trip and reach the G-code heater commands. A separate regression exercises a 20 mm cube with chamber control enabled and disabled on a synthetic printer configuration. The output follows the printer capability even if the filament requests heating. The live sign-in check was skipped. No hardware commands were issued.
+
 ## Orca migration validation — December 5, 2026 (build 6 baseline)
 
-The active engine is the pinned OrcaSlicer 2.5.3 source. All 1,201 registered upstream printer/nozzle presets are included, plus eight H3C/P3C presets from the retained Bambu source. The catalog has 3,313 process and 7,952 filament presets, loaded by manufacturer. A searchable selector replaces the short Bambu-only list. Bed geometry and physical G-code origins follow each machine profile; non-Bambu machines export G-code, while Bambu profiles retain package creation and Open Bamboo Networking.
+Build 6 used the pinned OrcaSlicer 2.5.3 source. All 1,201 registered upstream printer/nozzle presets are included, plus eight H3C/P3C presets from the retained Bambu source. The catalog has 3,313 process and 7,952 filament presets, loaded by manufacturer. A searchable selector replaces the short Bambu-only list. Bed geometry and physical G-code origins follow each machine profile; non-Bambu machines export G-code, while Bambu profiles retain package creation and Open Bamboo Networking.
 
 - 79 Flutter unit/widget tests pass; static analysis passes.
 - Native catalog validation loads all 1,209 machine defaults and slices an actual model with each. This checks generation, not a physical print or every material/process combination.

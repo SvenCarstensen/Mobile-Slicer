@@ -24,6 +24,9 @@
 		C47000000000000000000003 /* CutConnectorGizmo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000004 /* CutConnectorGizmo.swift */; };
 		C47000000000000000000005 /* DeviceWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000006 /* DeviceWebView.swift */; };
 		FEF824C2EA5906E9CFC43557 /* MetalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A6B6B128FD855B662D2EC79 /* MetalViewport.swift */; };
+		ADF190C10B7B44B1B03BCC22 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115B371D2F8547CBAFEE7E31 /* AppLanguage.swift */; };
+		821428C45EEA40CF947B1BB3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 2A21F00165454038A3BA71F8 /* InfoPlist.strings */; };
+		BF1E699A219B4F6C979297A8 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = EE611E5F6414472991D80C34 /* Localizable.strings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -75,6 +78,15 @@
 		C47000000000000000000002 /* CutPlaneGizmo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CutPlaneGizmo.swift; sourceTree = "<group>"; };
 		C47000000000000000000004 /* CutConnectorGizmo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CutConnectorGizmo.swift; sourceTree = "<group>"; };
 		C47000000000000000000006 /* DeviceWebView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceWebView.swift; sourceTree = "<group>"; };
+		115B371D2F8547CBAFEE7E31 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
+		B31BACC77E8B4175934901BA /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		3EB52C984F8E4FF08F8CA8C1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		9EF05E7E01DF4394952600BF /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		C75170C52FAF4B95ADBF91D9 /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		54DFA61BCE5049DAB0E00A4D /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
+		8B89BAB9E25440438F14FB8B /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
+		53A00D463915494FB577102C /* fr */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = fr; path = fr.lproj/Localizable.strings; sourceTree = "<group>"; };
+		34AC9CC5F399418C85653FFE /* es */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = es; path = es.lproj/Localizable.strings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -142,6 +154,9 @@
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				6A6B6B128FD855B662D2EC79 /* MetalViewport.swift */,
 				4D23225FC77143960FA6F17B /* MobileServices.swift */,
+				115B371D2F8547CBAFEE7E31 /* AppLanguage.swift */,
+				2A21F00165454038A3BA71F8 /* InfoPlist.strings */,
+				EE611E5F6414472991D80C34 /* Localizable.strings */,
 				902ACFADDA6B624F7FC27273 /* CameraViewport.swift */,
 				155A8133671A69CDE1067B8B /* TransformGizmo.swift */,
 				C47000000000000000000002 /* CutPlaneGizmo.swift */,
@@ -221,6 +236,9 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				de,
+				fr,
+				es,
 				Base,
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
@@ -254,6 +272,8 @@
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
 				4A013EF9F19C5605DCA07981 /* PrivacyInfo.xcprivacy in Resources */,
+				821428C45EEA40CF947B1BB3 /* InfoPlist.strings in Resources */,
+				BF1E699A219B4F6C979297A8 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -311,6 +331,7 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				FEF824C2EA5906E9CFC43557 /* MetalViewport.swift in Sources */,
 				A2DC50B6A50D7FB36A470C0C /* MobileServices.swift in Sources */,
+				ADF190C10B7B44B1B03BCC22 /* AppLanguage.swift in Sources */,
 				2D54DED6DDA8DA1C5ED610E8 /* CameraViewport.swift in Sources */,
 				17B01DAE38546B30CF524C04 /* TransformGizmo.swift in Sources */,
 				C47000000000000000000001 /* CutPlaneGizmo.swift in Sources */,
@@ -344,6 +365,28 @@
 				97C147001CF9000F007C117D /* Base */,
 			);
 			name = LaunchScreen.storyboard;
+			sourceTree = "<group>";
+		};
+		2A21F00165454038A3BA71F8 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				B31BACC77E8B4175934901BA /* en */,
+				3EB52C984F8E4FF08F8CA8C1 /* de */,
+				9EF05E7E01DF4394952600BF /* fr */,
+				C75170C52FAF4B95ADBF91D9 /* es */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		EE611E5F6414472991D80C34 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				54DFA61BCE5049DAB0E00A4D /* en */,
+				8B89BAB9E25440438F14FB8B /* de */,
+				53A00D463915494FB577102C /* fr */,
+				34AC9CC5F399418C85653FFE /* es */,
+			);
+			name = Localizable.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:plate_studio/l10n/strings.dart';
 import 'printer_controller.dart';
 
 class DeviceControls extends StatefulWidget {
@@ -24,7 +25,7 @@ class _DeviceControlsState extends State<DeviceControls> {
     final value = int.tryParse(field.text);
     if (value == null || value < 0 || value > (heater == 'bed' ? 120 : 350)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Invalid target temperature.')),
+        SnackBar(content: Text(context.tr('Invalid target temperature.'))),
       );
       return;
     }
@@ -41,12 +42,15 @@ class _DeviceControlsState extends State<DeviceControls> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: const Text('Calibrate printer'),
+          scrollable: true,
+          title: Text(context.tr('Calibrate printer')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'Clear the build plate. The selected routines will start on the connected printer.',
+              Text(
+                context.tr(
+                  'Clear the build plate. The selected routines will start on the connected printer.',
+                ),
               ),
               for (final item in {
                 2: 'Bed leveling',
@@ -55,7 +59,7 @@ class _DeviceControlsState extends State<DeviceControls> {
               }.entries)
                 CheckboxListTile(
                   value: selected.contains(item.key),
-                  title: Text(item.value),
+                  title: Text(ctx.tr(item.value)),
                   onChanged: (v) => set(() {
                     v == true
                         ? selected.add(item.key)
@@ -67,13 +71,13 @@ class _DeviceControlsState extends State<DeviceControls> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               onPressed: selected.isEmpty
                   ? null
                   : () => Navigator.pop(ctx, true),
-              child: const Text('Start calibration'),
+              child: Text(context.tr('Start calibration')),
             ),
           ],
         ),
@@ -101,9 +105,9 @@ class _DeviceControlsState extends State<DeviceControls> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Device controls',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            Text(
+              context.tr('Device controls'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -116,24 +120,28 @@ class _DeviceControlsState extends State<DeviceControls> {
                   child: TextField(
                     controller: nozzle,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Nozzle (°C)'),
+                    decoration: InputDecoration(
+                      labelText: context.tr('Nozzle (°C)'),
+                    ),
                   ),
                 ),
                 OutlinedButton(
                   onPressed: c.busy ? null : () => heat('nozzle', nozzle),
-                  child: const Text('Set nozzle'),
+                  child: Text(context.tr('Set nozzle')),
                 ),
                 SizedBox(
                   width: 150,
                   child: TextField(
                     controller: bed,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'Bed (°C)'),
+                    decoration: InputDecoration(
+                      labelText: context.tr('Bed (°C)'),
+                    ),
                   ),
                 ),
                 OutlinedButton(
                   onPressed: c.busy ? null : () => heat('bed', bed),
-                  child: const Text('Set bed'),
+                  child: Text(context.tr('Set bed')),
                 ),
               ],
             ),
@@ -144,10 +152,19 @@ class _DeviceControlsState extends State<DeviceControls> {
               children: [
                 DropdownButton<int>(
                   value: fanIndex,
-                  items: const [
-                    DropdownMenuItem(value: 1, child: Text('Part cooling fan')),
-                    DropdownMenuItem(value: 2, child: Text('Auxiliary fan')),
-                    DropdownMenuItem(value: 3, child: Text('Chamber fan')),
+                  items: [
+                    DropdownMenuItem(
+                      value: 1,
+                      child: Text(context.tr('Part cooling fan')),
+                    ),
+                    DropdownMenuItem(
+                      value: 2,
+                      child: Text(context.tr('Auxiliary fan')),
+                    ),
+                    DropdownMenuItem(
+                      value: 3,
+                      child: Text(context.tr('Chamber fan')),
+                    ),
                   ],
                   onChanged: c.busy
                       ? null
@@ -172,7 +189,7 @@ class _DeviceControlsState extends State<DeviceControls> {
                           'index': fanIndex,
                           'value': fan.round(),
                         }),
-                  child: Text('Fan ${fan.round()} %'),
+                  child: Text(context.tr('Fan {0} %', [fan.round()])),
                 ),
               ],
             ),
@@ -182,13 +199,22 @@ class _DeviceControlsState extends State<DeviceControls> {
               children: [
                 DropdownButton<int>(
                   value: speed,
-                  items: const [
-                    DropdownMenuItem(value: 1, child: Text('Silent · 50 %')),
-                    DropdownMenuItem(value: 2, child: Text('Standard · 100 %')),
-                    DropdownMenuItem(value: 3, child: Text('Sport · 124 %')),
+                  items: [
+                    DropdownMenuItem(
+                      value: 1,
+                      child: Text(context.tr('Silent · 50 %')),
+                    ),
+                    DropdownMenuItem(
+                      value: 2,
+                      child: Text(context.tr('Standard · 100 %')),
+                    ),
+                    DropdownMenuItem(
+                      value: 3,
+                      child: Text(context.tr('Sport · 124 %')),
+                    ),
                     DropdownMenuItem(
                       value: 4,
-                      child: Text('Ludicrous · 166 %'),
+                      child: Text(context.tr('Ludicrous · 166 %')),
                     ),
                   ],
                   onChanged: c.busy ? null : (v) => setState(() => speed = v!),
@@ -197,31 +223,33 @@ class _DeviceControlsState extends State<DeviceControls> {
                   onPressed: c.busy || !running
                       ? null
                       : () => c.control({'action': 'speed', 'value': speed}),
-                  child: const Text('Set print speed'),
+                  child: Text(context.tr('Set print speed')),
                 ),
                 OutlinedButton.icon(
                   onPressed: c.busy
                       ? null
                       : () => c.control({'action': 'light', 'enabled': true}),
                   icon: const Icon(Icons.light_mode),
-                  label: const Text('Light on'),
+                  label: Text(context.tr('Light on')),
                 ),
                 OutlinedButton(
                   onPressed: c.busy
                       ? null
                       : () => c.control({'action': 'light', 'enabled': false}),
-                  child: const Text('Light off'),
+                  child: Text(context.tr('Light off')),
                 ),
                 OutlinedButton.icon(
                   onPressed: c.busy || running ? null : calibrate,
                   icon: const Icon(Icons.tune),
-                  label: const Text('Calibrate printer'),
+                  label: Text(context.tr('Calibrate printer')),
                 ),
               ],
             ),
-            const Text(
-              'Availability depends on the model and firmware. Check the response from your printer.',
-              style: TextStyle(fontSize: 12, color: Colors.white60),
+            Text(
+              context.tr(
+                'Availability depends on the model and firmware. Check the response from your printer.',
+              ),
+              style: const TextStyle(fontSize: 12, color: Colors.white60),
             ),
           ],
         ),

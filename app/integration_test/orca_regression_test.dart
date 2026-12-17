@@ -21,6 +21,8 @@ import 'toolpath_test.dart' as toolpath;
 import 'network_test.dart' as network;
 import 'camera_test.dart' as camera;
 import 'cloud_ui_test.dart' as cloud_ui;
+import 'secure_storage_test.dart' as secure_storage;
+import 'interface_languages_test.dart' as interface_languages;
 
 void main() {
   group('catalog', catalog.main);
@@ -42,6 +44,8 @@ void main() {
   group('network', network.main);
   group('camera', camera.main);
   group('cloud_ui', cloud_ui.main);
+  group('secure_storage', secure_storage.main);
   group('device_web_view', device_web_view.main);
+  group('interface_languages', interface_languages.main);
   group('documentation', documentation.main);
 }

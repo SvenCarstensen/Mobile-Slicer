@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:plate_studio/l10n/strings.dart';
 import 'printer_controller.dart';
 
 class CameraPanel extends StatefulWidget {
@@ -66,10 +67,12 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
             children: [
               const Icon(Icons.videocam_outlined),
               const SizedBox(width: 8),
-              const Text('Camera', style: TextStyle(fontSize: 18)),
+              Text(context.tr('Camera'), style: const TextStyle(fontSize: 18)),
               const Spacer(),
               IconButton(
-                tooltip: widget.fullscreen ? 'Exit full screen' : 'Full screen',
+                tooltip: context.tr(
+                  widget.fullscreen ? 'Exit full screen' : 'Full screen',
+                ),
                 icon: Icon(
                   widget.fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
                 ),
@@ -102,8 +105,11 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
               ),
               DropdownButton<String>(
                 value: mode,
-                items: const [
-                  DropdownMenuItem(value: 'auto', child: Text('Automatic')),
+                items: [
+                  DropdownMenuItem(
+                    value: 'auto',
+                    child: Text(context.tr('Automatic')),
+                  ),
                   DropdownMenuItem(value: 'mjpeg', child: Text('MJPEG')),
                   DropdownMenuItem(
                     value: 'rtsps',
@@ -118,18 +124,30 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
             aspectRatio: 16 / 9,
             child: playing && defaultTargetPlatform == TargetPlatform.iOS
                 ? UiKitView(
-                    key: ValueKey(revision),
+                    key: ValueKey((
+                      revision,
+                      Localizations.localeOf(context).languageCode,
+                    )),
                     viewType: 'plate_studio/camera',
-                    creationParams: widget.printer.cameraParameters(mode),
+                    creationParams: {
+                      ...widget.printer.cameraParameters(mode),
+                      'language': Localizations.localeOf(context).languageCode,
+                    },
                     creationParamsCodec: const StandardMessageCodec(),
                     onPlatformViewCreated: (id) =>
                         channel = MethodChannel('plate_studio/camera/$id'),
                   )
                 : playing && defaultTargetPlatform == TargetPlatform.android
                 ? AndroidView(
-                    key: ValueKey(revision),
+                    key: ValueKey((
+                      revision,
+                      Localizations.localeOf(context).languageCode,
+                    )),
                     viewType: 'plate_studio/camera',
-                    creationParams: widget.printer.cameraParameters(mode),
+                    creationParams: {
+                      ...widget.printer.cameraParameters(mode),
+                      'language': Localizations.localeOf(context).languageCode,
+                    },
                     creationParamsCodec: const StandardMessageCodec(),
                     onPlatformViewCreated: (id) =>
                         channel = MethodChannel('plate_studio/camera/$id'),
@@ -151,27 +169,39 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
             runSpacing: 8,
             children: [
               for (final item in [
-                ('cameraRecord', 'Recording'),
-                ('cameraTimelapse', 'Timelapse'),
+                (
+                  'cameraRecord',
+                  'Set Recording on the printer',
+                  'Enable Recording',
+                  'Disable Recording',
+                  'Recording on the printer',
+                ),
+                (
+                  'cameraTimelapse',
+                  'Set Timelapse on the printer',
+                  'Enable Timelapse',
+                  'Disable Timelapse',
+                  'Timelapse on the printer',
+                ),
               ])
                 PopupMenuButton<bool>(
                   enabled: widget.printer.connected && !widget.printer.busy,
-                  tooltip: 'Set ${item.$2} on the printer',
+                  tooltip: context.tr(item.$2),
                   onSelected: (v) =>
                       widget.printer.control({'action': item.$1, 'enabled': v}),
                   itemBuilder: (_) => [
                     PopupMenuItem(
                       value: true,
-                      child: Text('Enable ${item.$2}'),
+                      child: Text(context.tr(item.$3)),
                     ),
                     PopupMenuItem(
                       value: false,
-                      child: Text('Disable ${item.$2}'),
+                      child: Text(context.tr(item.$4)),
                     ),
                   ],
                   child: Padding(
                     padding: const EdgeInsets.all(12),
-                    child: Text('${item.$2} on the printer'),
+                    child: Text(context.tr(item.$5)),
                   ),
                 ),
               TextButton(
@@ -195,16 +225,21 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
                           }
                         }
                       },
-                child: const Text('Connection information'),
+                child: Text(context.tr('Connection information')),
               ),
             ],
           ),
-          const Text(
-            'Recordings are saved on the printer. Availability and timelapse depend on the model, memory card, and print job.',
-            style: TextStyle(color: Colors.white60, fontSize: 12),
+          Text(
+            context.tr(
+              'Recordings are saved on the printer. Availability and timelapse depend on the model, memory card, and print job.',
+            ),
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
           ),
-          if (diagnostics != null) Text(diagnostics!),
-          Row(
+          if (diagnostics != null) Text(context.tr(diagnostics!)),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.icon(
                 onPressed: !widget.printer.connected
@@ -216,14 +251,13 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
                               revision++;
                             }),
                 icon: Icon(playing ? Icons.stop : Icons.play_arrow),
-                label: Text(playing ? 'Stop camera' : 'Start live view'),
-              ),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Text(
-                  'LAN live view must be enabled on the printer.',
-                  style: TextStyle(color: Colors.white60),
+                label: Text(
+                  context.tr(playing ? 'Stop camera' : 'Start live view'),
                 ),
+              ),
+              Text(
+                context.tr('LAN live view must be enabled on the printer.'),
+                style: const TextStyle(color: Colors.white60),
               ),
             ],
           ),

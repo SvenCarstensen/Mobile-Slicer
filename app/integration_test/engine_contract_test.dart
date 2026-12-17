@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,7 +29,13 @@ void main() {
     ]) {
       expect(library.providesSymbol(name), isTrue, reason: name);
     }
-    expect(SlicerEngine().version, isNotEmpty);
+    final sources = jsonDecode(
+      await rootBundle.loadString('assets/profiles/sources.json'),
+    );
+    final engine = SlicerEngine().version;
+    final revision = (sources['commit'] as String).substring(0, 8);
+    expect(engine, startsWith("OrcaSlicer ${sources['version']} ($revision)"));
+    expect(engine, endsWith('Mobile Slicer 0.4.2'));
   });
 
   Future<Directory> fixture() async {
@@ -82,6 +90,41 @@ void main() {
       expect(modifier['parentId'], root['id']);
     }
   });
+
+  testWidgets(
+    'exported tablet metadata omits private fields and share copies expire',
+    (_) async {
+      final dir = await fixture();
+      final controller = StudioController();
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      expect(controller.error, isNull);
+      controller.demo();
+      controller.baseProfile = {
+        ...controller.baseProfile,
+        'printhost_apikey': 'private-fixture',
+        'flashforge_serial_number': 'private-fixture',
+        'unrecognized_metadata': 'private-fixture',
+      };
+      controller.overrides = {
+        'printhost_password': 'private-fixture',
+        'wall_loops': '4',
+      };
+      final saved = await controller.saveProject();
+      expect(controller.error, isNull);
+      expect(saved, isNotNull);
+      final project = await api.call({
+        'operation': 'import',
+        'path': saved,
+        'directory': '${dir.path}/sanitized',
+      });
+      expect(jsonEncode(project['tablet']), isNot(contains('private-fixture')));
+      expect(project['tablet']['settings']['wall_loops'], '4');
+      expect(File(saved!).existsSync(), isTrue);
+      await controller.finishShare(saved);
+      expect(File(saved).existsSync(), isFalse);
+    },
+  );
 
   testWidgets('a malformed workspace request does not poison the next call', (
     _,

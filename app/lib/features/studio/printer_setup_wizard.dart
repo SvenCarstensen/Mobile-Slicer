@@ -1,3 +1,4 @@
+import '../../l10n/strings.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../domain/print_settings.dart';
@@ -77,9 +78,9 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
     final vendorSet = <String>{for (final m in _allModels) m.vendor};
     _vendors = vendorSet.toList()
       ..sort(
-        (a, b) => PrinterModelGroup.formatVendorName(a)
-            .toLowerCase()
-            .compareTo(PrinterModelGroup.formatVendorName(b).toLowerCase()),
+        (a, b) => PrinterModelGroup.formatVendorName(a).toLowerCase().compareTo(
+          PrinterModelGroup.formatVendorName(b).toLowerCase(),
+        ),
       );
 
     final initialSet = widget.initialPresetIds.toSet();
@@ -116,12 +117,10 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
   ];
 
   bool get _everySelectedModelHasNozzle =>
-      _selection.isNotEmpty &&
-      _selection.values.every((ids) => ids.isNotEmpty);
+      _selection.isNotEmpty && _selection.values.every((ids) => ids.isNotEmpty);
 
-  int _selectedModelCountForVendor(String vendor) => _selection.keys
-      .where((k) => _modelsByKey[k]?.vendor == vendor)
-      .length;
+  int _selectedModelCountForVendor(String vendor) =>
+      _selection.keys.where((k) => _modelsByKey[k]?.vendor == vendor).length;
 
   void _syncActivePreset() {
     final presets = _selectedPresets;
@@ -177,8 +176,8 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
     if (!_everySelectedModelHasNozzle) return;
     final presets = _selectedPresets;
     if (presets.isEmpty) return;
-    final active = _activePresetId != null &&
-            presets.any((p) => p.id == _activePresetId)
+    final active =
+        _activePresetId != null && presets.any((p) => p.id == _activePresetId)
         ? _activePresetId!
         : presets.first.id;
     Navigator.of(context).pop(
@@ -211,8 +210,8 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
         return false;
       }
       if (words.isEmpty) return true;
-      final haystack =
-          '${m.vendorDisplayName} ${m.vendor} ${m.modelName}'.toLowerCase();
+      final haystack = '${m.vendorDisplayName} ${m.vendor} ${m.modelName}'
+          .toLowerCase();
       return words.every(haystack.contains);
     }).toList();
   }
@@ -248,9 +247,7 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
               _buildHeader(),
               const Divider(height: 1, color: _wizardBorder),
               Expanded(
-                child: _step == 0
-                    ? _buildModelStep(wide)
-                    : _buildNozzleStep(),
+                child: _step == 0 ? _buildModelStep(wide) : _buildNozzleStep(),
               ),
               const Divider(height: 1, color: _wizardBorder),
               _buildFooter(wide),
@@ -281,8 +278,8 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
             Expanded(
               child: Text(
                 widget.firstRun
-                    ? 'Welcome to Mobile Slicer'
-                    : 'Configure Printers & Nozzles',
+                    ? context.tr('Welcome to Mobile Slicer')
+                    : context.tr('Configure Printers & Nozzles'),
                 style: const TextStyle(
                   fontSize: 19,
                   fontWeight: FontWeight.w700,
@@ -291,7 +288,7 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
             ),
             if (!widget.firstRun)
               IconButton(
-                tooltip: 'Close',
+                tooltip: context.tr('Close'),
                 onPressed: () => Navigator.of(context).pop(),
                 icon: const Icon(Icons.close),
               ),
@@ -300,8 +297,12 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
         const SizedBox(height: 4),
         Text(
           _step == 0
-              ? 'Select the printer models you use. In the next step you will choose nozzle diameters for each model.'
-              : 'Choose the nozzle diameters for each selected printer model. You can update this list anytime.',
+              ? context.tr(
+                  'Select the printer models you use. In the next step you will choose nozzle diameters for each model.',
+                )
+              : context.tr(
+                  'Choose the nozzle diameters for each selected printer model. You can update this list anytime.',
+                ),
           style: const TextStyle(fontSize: 13, color: Colors.white70),
         ),
         const SizedBox(height: 12),
@@ -312,13 +313,13 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
           children: [
             _stepPill(
               index: 0,
-              label: '1. Select printer models',
+              label: context.tr('1. Select printer models'),
               enabled: true,
             ),
             const Icon(Icons.chevron_right, size: 18, color: Colors.white38),
             _stepPill(
               index: 1,
-              label: '2. Configure nozzle diameters',
+              label: context.tr('2. Configure nozzle diameters'),
               enabled: _selection.isNotEmpty,
             ),
           ],
@@ -388,11 +389,13 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                       key: const Key('wizard-model-search'),
                       controller: _searchController,
                       decoration: InputDecoration(
-                        labelText: 'Search manufacturer or printer model',
+                        labelText: context.tr(
+                          'Search manufacturer or printer model',
+                        ),
                         prefixIcon: const Icon(Icons.search),
                         suffixIcon: _query.isNotEmpty
                             ? IconButton(
-                                tooltip: 'Clear search',
+                                tooltip: context.tr('Clear search'),
                                 onPressed: () {
                                   _searchController.clear();
                                   setState(() => _query = '');
@@ -409,7 +412,9 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                     selected: _selectedOnly,
                     selectedColor: _wizardAccent.withValues(alpha: 0.35),
                     checkmarkColor: Colors.white,
-                    label: Text('Selected (${_selection.length})'),
+                    label: Text(
+                      context.tr('Selected ({0})', [_selection.length]),
+                    ),
                     onSelected: (v) => setState(() => _selectedOnly = v),
                   ),
                 ],
@@ -419,11 +424,13 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                 DropdownButtonFormField<String>(
                   initialValue: _selectedVendor,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Manufacturer'),
+                  decoration: InputDecoration(
+                    labelText: context.tr('Manufacturer'),
+                  ),
                   items: [
-                    const DropdownMenuItem(
+                    DropdownMenuItem(
                       value: _allVendors,
-                      child: Text('All manufacturers'),
+                      child: Text(context.tr('All manufacturers')),
                     ),
                     for (final v in _vendors)
                       DropdownMenuItem(
@@ -438,7 +445,11 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
               ],
               const SizedBox(height: 8),
               Text(
-                '${models.length} printer models shown · ${_allModels.length} models across ${_vendors.length} manufacturers',
+                context.tr('{0} shown · {1} models from {2} manufacturers', [
+                  models.length,
+                  _allModels.length,
+                  _vendors.length,
+                ]),
                 style: const TextStyle(fontSize: 12, color: Colors.white60),
               ),
             ],
@@ -447,9 +458,9 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
         const Divider(height: 1, color: _wizardBorder),
         Expanded(
           child: models.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
-                    'No matching printer models',
+                    context.tr('No matching printer models'),
                     style: TextStyle(color: Colors.white60),
                   ),
                 )
@@ -463,7 +474,10 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                     final isSelected = _selection.containsKey(m.key);
                     final chosenCount = _selection[m.key]?.length ?? 0;
                     final nozzlesSummary = m.presets
-                        .map((p) => PrinterModelGroup.formatNozzleDiameter(p.nozzle))
+                        .map(
+                          (p) =>
+                              PrinterModelGroup.formatNozzleDiameter(p.nozzle),
+                        )
                         .toSet()
                         .join(', ');
                     return CheckboxListTile(
@@ -476,7 +490,11 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                         style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
                       subtitle: Text(
-                        '${m.vendorDisplayName} · ${m.primary.bed.toStringAsFixed(0)} × ${m.primary.depth.toStringAsFixed(0)} × ${m.primary.height.toStringAsFixed(0)} mm · Nozzles: $nozzlesSummary',
+                        context.tr('{0} · {1} mm · Nozzles: {2}', [
+                          m.vendorDisplayName,
+                          '${m.primary.bed.toStringAsFixed(0)} × ${m.primary.depth.toStringAsFixed(0)} × ${m.primary.height.toStringAsFixed(0)}',
+                          nozzlesSummary,
+                        ]),
                         style: const TextStyle(
                           fontSize: 12,
                           color: Colors.white60,
@@ -522,7 +540,7 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
               children: [
                 _vendorTile(
                   value: _allVendors,
-                  label: 'All manufacturers',
+                  label: context.tr('All manufacturers'),
                   count: _selection.length,
                 ),
                 const Divider(height: 1, color: _wizardBorder),
@@ -592,9 +610,11 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
       children: [
         Expanded(
           child: models.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
-                    'No printer models selected. Go back to pick at least one model.',
+                    context.tr(
+                      'No printer models selected. Go back to pick at least one model.',
+                    ),
                     style: TextStyle(color: Colors.white60),
                   ),
                 )
@@ -640,7 +660,7 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                                       ),
                                     ),
                                     Text(
-                                      '${model.vendorDisplayName} · ${model.primary.bed.toStringAsFixed(0)} × ${model.primary.depth.toStringAsFixed(0)} × ${model.primary.height.toStringAsFixed(0)} mm · ${model.primary.extruders == 1 ? '1 extruder' : '${model.primary.extruders} extruders'}',
+                                      '${model.vendorDisplayName} · ${model.primary.bed.toStringAsFixed(0)} × ${model.primary.depth.toStringAsFixed(0)} × ${model.primary.height.toStringAsFixed(0)} mm · ${model.primary.extruders == 1 ? context.tr('1 extruder') : context.tr('{0} extruders', [model.primary.extruders])}',
                                       style: const TextStyle(
                                         fontSize: 12,
                                         color: Colors.white60,
@@ -653,10 +673,12 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                                   chosen.length < model.presets.length)
                                 TextButton(
                                   onPressed: () => _selectAllNozzles(model),
-                                  child: const Text('Select all'),
+                                  child: Text(context.tr('Select all')),
                                 ),
                               IconButton(
-                                tooltip: 'Remove ${model.modelName}',
+                                tooltip: context.tr('Remove {0}', [
+                                  model.modelName,
+                                ]),
                                 onPressed: () => _removeModel(model),
                                 icon: const Icon(
                                   Icons.delete_outline,
@@ -685,8 +707,10 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                           ),
                           if (missingNozzle) ...[
                             const SizedBox(height: 8),
-                            const Text(
-                              'Select at least one nozzle diameter or remove this model.',
+                            Text(
+                              context.tr(
+                                'Select at least one nozzle diameter or remove this model.',
+                              ),
                               style: TextStyle(
                                 fontSize: 12,
                                 color: Color(0xffef9a9a),
@@ -705,24 +729,20 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: DropdownButtonFormField<String>(
               key: const Key('wizard-default-printer'),
-              initialValue: allSelectedPresets.any(
-                (p) => p.id == _activePresetId,
-              )
+              initialValue:
+                  allSelectedPresets.any((p) => p.id == _activePresetId)
                   ? _activePresetId
                   : allSelectedPresets.first.id,
               isExpanded: true,
-              decoration: const InputDecoration(
-                labelText: 'Default active printer',
+              decoration: InputDecoration(
+                labelText: context.tr('Default active printer'),
                 prefixIcon: Icon(Icons.star_outline),
               ),
               items: [
                 for (final p in allSelectedPresets)
                   DropdownMenuItem(
                     value: p.id,
-                    child: Text(
-                      p.presetName,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: Text(p.presetName, overflow: TextOverflow.ellipsis),
                   ),
               ],
               onChanged: (v) {
@@ -739,20 +759,27 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
     final modelCount = _selection.length;
     final nozzleCount = _selectedPresets.length;
     final summary = modelCount == 0
-        ? 'Select at least one printer model'
-        : '$modelCount ${modelCount == 1 ? 'model' : 'models'} · $nozzleCount ${nozzleCount == 1 ? 'nozzle preset' : 'nozzle presets'}';
+        ? context.tr('Select at least one printer model')
+        : context.tr('Models: {0} · Nozzle presets: {1}', [
+            modelCount,
+            nozzleCount,
+          ]);
 
     final leadingButton = _step == 0
         ? TextButton(
             onPressed: widget.firstRun
                 ? _skipWithDefault
                 : () => Navigator.of(context).pop(),
-            child: Text(widget.firstRun ? 'Skip (use default)' : 'Cancel'),
+            child: Text(
+              widget.firstRun
+                  ? context.tr('Skip (use default)')
+                  : context.tr('Cancel'),
+            ),
           )
         : OutlinedButton.icon(
             onPressed: () => setState(() => _step = 0),
             icon: const Icon(Icons.arrow_back, size: 18),
-            label: const Text('Back'),
+            label: Text(context.tr('Back')),
           );
 
     final primaryButton = _step == 0
@@ -760,13 +787,13 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
             key: const Key('wizard-next'),
             onPressed: modelCount > 0 ? () => setState(() => _step = 1) : null,
             icon: const Icon(Icons.arrow_forward, size: 18),
-            label: const Text('Next: Nozzles'),
+            label: Text(context.tr('Next: Nozzles')),
           )
         : FilledButton.icon(
             key: const Key('wizard-finish'),
             onPressed: _everySelectedModelHasNozzle ? _finish : null,
             icon: const Icon(Icons.check, size: 18),
-            label: const Text('Finish'),
+            label: Text(context.tr('Finish')),
           );
 
     return Container(
@@ -774,10 +801,12 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: wide
           ? Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                leadingButton,
+                Flexible(flex: 3, child: leadingButton),
                 const SizedBox(width: 12),
                 Expanded(
+                  flex: 4,
                   child: Text(
                     summary,
                     textAlign: TextAlign.center,
@@ -786,7 +815,7 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                primaryButton,
+                Flexible(flex: 3, child: primaryButton),
               ],
             )
           : Column(
@@ -800,12 +829,11 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
                   style: const TextStyle(fontSize: 12, color: Colors.white70),
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    leadingButton,
-                    const Spacer(),
-                    primaryButton,
-                  ],
+                OverflowBar(
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 8,
+                  children: [leadingButton, primaryButton],
                 ),
               ],
             ),

@@ -17,6 +17,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.annotation.StringRes
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -51,6 +52,8 @@ class CameraPlatformView(
     private val textureView = TextureView(context)
     private val imageView = ImageView(context)
     private val statusView = TextView(context)
+    private val parameters = args as? Map<*, *>
+    private val messages = AppLanguage.fromCode(parameters?.get("language") as? String).localizedContext(context)
     private val channel = MethodChannel(messenger, "plate_studio/camera/$viewId")
 
     private val stopped = AtomicBoolean(false)
@@ -113,14 +116,13 @@ class CameraPlatformView(
         statusView.setPadding(pad, pad, pad, pad)
         statusView.setTextColor(Color.WHITE)
         statusView.gravity = Gravity.CENTER
-        statusView.text = "Connecting camera …"
+        statusView.text = messages.getString(R.string.camera_connecting)
         container.addView(statusView)
 
         channel.setMethodCallHandler(this)
 
-        val map = args as? Map<*, *>
-        val url = map?.get("url") as? String
-        val ca = map?.get("ca") as? String
+        val url = parameters?.get("url") as? String
+        val ca = parameters?.get("ca") as? String
         if (!url.isNullOrEmpty() && !ca.isNullOrEmpty()) {
             startWorker(url, ca)
         }
@@ -175,10 +177,11 @@ class CameraPlatformView(
                 val handle = NativeBridge.cameraOpen(url, ca)
                 if (handle == 0L) {
                     if (!stopped.get()) {
-                        val err = NativeBridge.cameraError().ifEmpty {
-                            "Could not open the camera. Check LAN live view, access code, and camera mode."
+                        val message = when (NativeBridge.cameraError()) {
+                            "Could not read the camera format." -> R.string.camera_format_unavailable
+                            else -> R.string.camera_open_failed
                         }
-                        postStatus(err)
+                        postStatus(message)
                     }
                     return@Thread
                 }
@@ -211,7 +214,7 @@ class CameraPlatformView(
                             }
                         } else {
                             if (!stopped.get()) {
-                                postStatus("Camera connection interrupted. Reconnect.")
+                                postStatus(R.string.camera_interrupted)
                             }
                             break
                         }
@@ -227,7 +230,7 @@ class CameraPlatformView(
                 }
             } catch (_: Throwable) {
                 if (!stopped.get()) {
-                    postStatus("Camera connection interrupted. Reconnect.")
+                    postStatus(R.string.camera_interrupted)
                 }
             }
         }, "OrcaCameraWorker").apply {
@@ -264,7 +267,7 @@ class CameraPlatformView(
                 onH264FrameRendered()
             }
         } else if (h264Decoder.failed) {
-            postStatus("Could not decode the camera image. Reconnect.")
+            postStatus(R.string.camera_decode_failed)
         }
     }
 
@@ -280,10 +283,10 @@ class CameraPlatformView(
         }
     }
 
-    private fun postStatus(text: String) {
+    private fun postStatus(@StringRes message: Int) {
         mainHandler.post {
             if (!stopped.get()) {
-                statusView.text = text
+                statusView.text = messages.getString(message)
             }
         }
     }

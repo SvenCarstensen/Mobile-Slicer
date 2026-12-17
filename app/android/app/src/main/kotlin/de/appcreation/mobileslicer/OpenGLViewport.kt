@@ -252,8 +252,7 @@ class OpenGLViewport(
         activeViewports.add(this)
         container.isClickable = true
         container.isFocusable = true
-        container.contentDescription =
-            "3D build plate. Touch and hold an object with a finger or stylus to move it. Touch and hold an empty area of the plate to open the plate menu. Drag briefly to rotate, and pinch to zoom."
+        setLanguage((args as? Map<*, *>)?.get("language") as? String)
 
         textureView.layoutParams = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -319,7 +318,18 @@ class OpenGLViewport(
         requestFrame()
     }
 
+    private fun setLanguage(code: String?) {
+        val language = AppLanguage.fromCode(code)
+        container.contentDescription =
+            language.localizedContext(context).getString(R.string.viewport_accessibility)
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "setLanguage") {
+            setLanguage(call.arguments as? String)
+            result.success(null)
+            return
+        }
         synchronized(sceneLock) {
             when (call.method) {
                 "setMesh" -> scene.update(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(), replaceMesh = true)

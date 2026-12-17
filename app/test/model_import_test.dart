@@ -258,6 +258,49 @@ void main() {
       }
     });
 
+    test('a batch exceeding the project triangle budget leaves it intact', () async {
+      final demo = MeshData.demo();
+      final existing = SceneObject(
+        id: 'existing',
+        name: 'Existing mesh',
+        mesh: MeshData(
+          'Existing mesh',
+          Float32List((600000 - demo.triangleCount) * 9),
+          const [30, 30, 30],
+        ),
+        plate: 0,
+        position: const [128, 128, 0],
+      );
+      final engine = _FakeWorkspaceEngine((request) async {
+        final directory = Directory(request['directory'] as String);
+        await directory.create();
+        final stl = File('${directory.path}/object-0.stl');
+        await stl.writeAsBytes(binaryStl(demo.vertices));
+        return {
+          'objects': [
+            {'name': 'Cube', 'path': stl.path, 'center': [128, 128, 0]},
+          ],
+        };
+      });
+      final controller = StudioController(workspaceEngine: engine)
+        ..objects = [existing]
+        ..output = 'previous.gcode';
+      addTearDown(controller.dispose);
+      final input = XFile.fromData(_sample3mfZip(), name: 'cube.3mf');
+
+      await controller.importFiles([input, input]);
+      expect(controller.error, 'The project exceeds 600,000 triangles.');
+      expect(controller.objects.single, same(existing));
+      expect(controller.output, 'previous.gcode');
+      expect(controller.canUndo, isFalse);
+
+      await controller.importFiles([input]);
+      expect(controller.error, isNull);
+      expect(controller.objects, hasLength(2));
+      expect(controller.output, isNull);
+      expect(controller.canUndo, isTrue);
+    });
+
     test(
       'passes normalized .3mf path to native engine, preserves multi-color extruders/colors, centers off-bed CAD 3MF, and hides notice when no paint/modifiers',
       () async {

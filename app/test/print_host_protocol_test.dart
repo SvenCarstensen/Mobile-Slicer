@@ -58,7 +58,11 @@ Future<String> _gcodeFile() async {
 }
 
 PrinterConnectionConfig _cfg(PrintHostType type, int port) =>
-    PrinterConnectionConfig(hostType: type, host: 'http://127.0.0.1:$port/');
+    PrinterConnectionConfig(
+      hostType: type,
+      host: 'http://127.0.0.1:$port/',
+      approvedHttpOrigin: 'http://127.0.0.1:$port',
+    );
 
 const _duetStatus = {
   'status': 'P',
@@ -80,6 +84,132 @@ const _duetStatus = {
 
 void main() {
   const client = PrintHostClient();
+
+  test(
+    'printer connection test reports redirects without forwarding a key',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final target = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      addTearDown(() => target.close(force: true));
+      final keys = <String?>[];
+      var redirectedRequests = 0;
+      server.listen((request) async {
+        keys.add(request.headers.value('X-Api-Key'));
+        request.response.statusCode = HttpStatus.found;
+        request.response.headers.set(
+          HttpHeaders.locationHeader,
+          'http://127.0.0.1:${target.port}/status',
+        );
+        await request.response.close();
+      });
+      target.listen((request) async {
+        redirectedRequests++;
+        await request.response.close();
+      });
+      final config = _cfg(
+        PrintHostType.prusaConnect,
+        server.port,
+      ).copyWith(apiKey: 'fixture-key');
+      final test = await testPrinterConnection(config);
+      final status = await client.fetchStatus(config);
+      expect(test.ok, false);
+      expect(status.reachable, false);
+      expect(keys, ['fixture-key', 'fixture-key']);
+      expect(redirectedRequests, 0);
+    },
+  );
+
+  test(
+    'Digest mode authenticates with Digest on an approved local printer',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final authorizations = <String?>[];
+      server.listen((request) async {
+        final authorization = request.headers.value(
+          HttpHeaders.authorizationHeader,
+        );
+        authorizations.add(authorization);
+        if (authorization?.startsWith('Digest ') == true) {
+          request.response.statusCode = HttpStatus.ok;
+          request.response.write('{}');
+        } else {
+          request.response.statusCode = HttpStatus.unauthorized;
+          request.response.headers.set(
+            HttpHeaders.wwwAuthenticateHeader,
+            'Digest realm="fixture", nonce="fixture-nonce", algorithm=MD5, qop="auth"',
+          );
+        }
+        await request.response.close();
+      });
+      final config = _cfg(PrintHostType.prusaLink, server.port).copyWith(
+        authType: PrintHostAuthType.httpDigest,
+        username: 'fixture-user',
+        password: 'fixture-password',
+      );
+      expect((await testPrinterConnection(config)).ok, true);
+      expect(authorizations.first, isNull);
+      expect(authorizations.last, startsWith('Digest '));
+      expect(
+        authorizations.where((header) => header?.startsWith('Basic ') == true),
+        isEmpty,
+      );
+    },
+  );
+
+  test('Digest mode declines a Basic-only challenge', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final authorizations = <String?>[];
+    server.listen((request) async {
+      authorizations.add(
+        request.headers.value(HttpHeaders.authorizationHeader),
+      );
+      request.response.statusCode = HttpStatus.unauthorized;
+      request.response.headers.set(
+        HttpHeaders.wwwAuthenticateHeader,
+        'Basic realm="fixture"',
+      );
+      await request.response.close();
+    });
+    final config = _cfg(PrintHostType.prusaLink, server.port).copyWith(
+      authType: PrintHostAuthType.httpDigest,
+      username: 'fixture-user',
+      password: 'fixture-password',
+    );
+    expect((await testPrinterConnection(config)).ok, false);
+    expect(authorizations, [null]);
+  });
+
+  test(
+    'oversized printer response is rejected and the next request works',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var oversized = true;
+      final largeResponse = gzip.encode(List.filled(4 * 1024 * 1024 + 1, 0x20));
+      server.listen((request) async {
+        if (oversized) {
+          request.response.headers.set(
+            HttpHeaders.contentEncodingHeader,
+            'gzip',
+          );
+          request.response.add(largeResponse);
+        } else {
+          request.response.write('{}');
+        }
+        await request.response.close();
+      });
+      final config = _cfg(PrintHostType.prusaConnect, server.port);
+      final failure = await client.fetchStatus(config);
+      expect(failure.reachable, false);
+      expect(failure.statusDetail, contains('exceeds 4 MB'));
+      oversized = false;
+      expect((await client.fetchStatus(config)).reachable, true);
+    },
+  );
+
   for (final type in [
     PrintHostType.octoprint,
     PrintHostType.moonraker,

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:plate_studio/l10n/strings.dart';
+import 'device_message.dart';
 import 'camera_panel.dart';
 import 'ams_controls.dart';
 import 'device_controls.dart';
@@ -8,6 +10,7 @@ import '../../domain/multicolor.dart';
 import '../../domain/print_settings.dart';
 import '../../domain/printer_connection.dart';
 import '../studio/printer_connection_dialog.dart';
+import '../studio/print_job_details.dart';
 import '../studio/studio_controller.dart';
 import '../studio/settings_panel.dart';
 
@@ -59,6 +62,7 @@ class _DevicePanelState extends State<DevicePanel> {
       }
     }
   }
+
   @override
   void dispose() {
     host.dispose();
@@ -107,14 +111,14 @@ class _DevicePanelState extends State<DevicePanel> {
               spacing: 10,
               runSpacing: 8,
               children: [
-                const Row(
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.print_outlined, color: orcaAccent),
-                    SizedBox(width: 12),
+                    const Icon(Icons.print_outlined, color: orcaAccent),
+                    const SizedBox(width: 12),
                     Text(
-                      'Printer',
-                      style: TextStyle(
+                      context.tr('Printer'),
+                      style: const TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.bold,
                       ),
@@ -134,27 +138,27 @@ class _DevicePanelState extends State<DevicePanel> {
                         color: savedWifi != null ? orcaAccent : null,
                       ),
                       label: Text(
-                        savedWifi != null
-                            ? savedWifi.hostType.label
-                            : 'Wi-Fi setup',
+                        context.tr(savedWifi?.hostType.label ?? 'Wi-Fi setup'),
                       ),
                     ),
                     Chip(
-                      label: Text(switch (c.connection) {
-                        'connected' => 'Connected',
-                        'connecting' => 'Connecting …',
-                        'reconnecting' => 'Reconnecting …',
-                        _ => 'Not connected',
-                      }),
+                      label: Text(
+                        context.tr(switch (c.connection) {
+                          'connected' => 'Connected',
+                          'connecting' => 'Connecting …',
+                          'reconnecting' => 'Reconnecting …',
+                          _ => 'Not connected',
+                        }),
+                      ),
                     ),
                   ],
                 ),
               ],
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Bambu Lab LAN connection · Open Bamboo Networking',
-              style: TextStyle(color: Colors.white60),
+            Text(
+              context.tr('Bambu Lab LAN connection · Open Bamboo Networking'),
+              style: const TextStyle(color: Colors.white60),
             ),
             CloudPanel(
               cloud: widget.studio.cloud,
@@ -172,7 +176,7 @@ class _DevicePanelState extends State<DevicePanel> {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
-                  c.error!,
+                  context.trDeviceMessage(c.error!),
                   style: const TextStyle(color: Colors.orangeAccent),
                 ),
               ),
@@ -183,16 +187,18 @@ class _DevicePanelState extends State<DevicePanel> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Connect a printer on the same network',
-                        style: TextStyle(
+                      Text(
+                        context.tr('Connect a printer on the same network'),
+                        style: const TextStyle(
                           fontSize: 17,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                       const SizedBox(height: 10),
-                      const Text(
-                        'Enable LAN mode on the printer. Current firmware also requires Developer Mode for control and print start. Find the IP address, serial number, and LAN access code on the printer.',
+                      Text(
+                        context.tr(
+                          'Enable LAN mode on the printer. Current firmware also requires Developer Mode for control and print start. Find the IP address, serial number, and LAN access code on the printer.',
+                        ),
                       ),
                       const SizedBox(height: 18),
                       DropdownButtonFormField<String>(
@@ -202,8 +208,8 @@ class _DevicePanelState extends State<DevicePanel> {
                                 ? widget.studio.printer.label
                                 : PrinterProfile.p1s.label),
                         isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Printer model',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Printer model'),
                         ),
                         items: PrinterProfile.values
                             .where((p) => p.isBambu)
@@ -223,8 +229,8 @@ class _DevicePanelState extends State<DevicePanel> {
                         enabled: !c.busy,
                         autocorrect: false,
                         keyboardType: TextInputType.url,
-                        decoration: const InputDecoration(
-                          labelText: 'IP address',
+                        decoration: InputDecoration(
+                          labelText: context.tr('IP address'),
                           hintText: '192.168.1.100',
                         ),
                       ),
@@ -233,8 +239,8 @@ class _DevicePanelState extends State<DevicePanel> {
                         controller: serial,
                         enabled: !c.busy,
                         autocorrect: false,
-                        decoration: const InputDecoration(
-                          labelText: 'Serial number',
+                        decoration: InputDecoration(
+                          labelText: context.tr('Serial number'),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -244,8 +250,8 @@ class _DevicePanelState extends State<DevicePanel> {
                         obscureText: true,
                         autocorrect: false,
                         enableSuggestions: false,
-                        decoration: const InputDecoration(
-                          labelText: 'LAN access code',
+                        decoration: InputDecoration(
+                          labelText: context.tr('LAN access code'),
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -266,12 +272,17 @@ class _DevicePanelState extends State<DevicePanel> {
                                 code.clear();
                               },
                         icon: const Icon(Icons.link),
-                        label: const Text('Connect'),
+                        label: Text(context.tr('Connect')),
                       ),
                       const SizedBox(height: 8),
-                      const Text(
-                        'The access code is kept in memory only for the current connection.',
-                        style: TextStyle(fontSize: 11, color: Colors.white54),
+                      Text(
+                        context.tr(
+                          'The access code is kept in memory only for the current connection.',
+                        ),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.white54,
+                        ),
                       ),
                     ],
                   ),
@@ -285,7 +296,8 @@ class _DevicePanelState extends State<DevicePanel> {
                 children: [
                   _metric(
                     'Status',
-                    '${p['gcode_state'] ?? 'Waiting for status'}',
+                    p['gcode_state']?.toString() ??
+                        context.tr('Waiting for status'),
                   ),
                   _metric(
                     'Progress',
@@ -321,23 +333,23 @@ class _DevicePanelState extends State<DevicePanel> {
                         ? null
                         : () => c.command('pause'),
                     icon: const Icon(Icons.pause),
-                    label: const Text('Pause'),
+                    label: Text(context.tr('Pause')),
                   ),
                   OutlinedButton.icon(
                     onPressed: c.busy || p['gcode_state'] != 'PAUSE'
                         ? null
                         : () => c.command('resume'),
                     icon: const Icon(Icons.play_arrow),
-                    label: const Text('Resume'),
+                    label: Text(context.tr('Resume')),
                   ),
                   OutlinedButton.icon(
                     onPressed: c.busy || !running ? null : () => _stop(),
                     icon: const Icon(Icons.stop),
-                    label: const Text('Cancel print'),
+                    label: Text(context.tr('Cancel print')),
                   ),
                   TextButton(
                     onPressed: c.busy ? null : c.disconnect,
-                    child: const Text('Disconnect'),
+                    child: Text(context.tr('Disconnect')),
                   ),
                 ],
               ),
@@ -348,14 +360,17 @@ class _DevicePanelState extends State<DevicePanel> {
               ),
               AmsControls(printer: c),
               const SizedBox(height: 24),
-              const Text(
-                'Current build plate',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              Text(
+                context.tr('Current build plate'),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 8),
               Text(
                 widget.studio.printPackage == null
-                    ? 'Slice a build plate in “Prepare” first.'
+                    ? context.tr('Slice a build plate in “Prepare” first.')
                     : '${widget.studio.projectName} · ${widget.studio.printer.presetName}',
               ),
               const SizedBox(height: 12),
@@ -369,19 +384,19 @@ class _DevicePanelState extends State<DevicePanel> {
                         ? null
                         : () => _send(true),
                     icon: const Icon(Icons.print),
-                    label: const Text('Print plate'),
+                    label: Text(context.tr('Print plate')),
                   ),
                   OutlinedButton.icon(
                     onPressed: c.busy || widget.studio.printPackage == null
                         ? null
                         : () => _send(false),
                     icon: const Icon(Icons.upload_file),
-                    label: const Text('Upload only'),
+                    label: Text(context.tr('Upload only')),
                   ),
                   OutlinedButton.icon(
                     onPressed: c.busy ? null : c.loadFiles,
                     icon: const Icon(Icons.folder_open),
-                    label: const Text('Load printer files'),
+                    label: Text(context.tr('Load printer files')),
                   ),
                 ],
               ),
@@ -395,7 +410,7 @@ class _DevicePanelState extends State<DevicePanel> {
                           : Icons.insert_drive_file_outlined,
                     ),
                     title: Text(file['name'] as String),
-                    subtitle: Text('${file['size']} Bytes'),
+                    subtitle: Text(context.tr('{0} Bytes', [file['size']])),
                   ),
               ],
             ],
@@ -406,13 +421,13 @@ class _DevicePanelState extends State<DevicePanel> {
               ),
             const SizedBox(height: 8),
             Text(
-              c.message,
+              context.tr(c.message),
               style: const TextStyle(fontSize: 12, color: Colors.white60),
             ),
             if (c.busy)
               TextButton(
                 onPressed: c.cancel,
-                child: const Text('Cancel transfer'),
+                child: Text(context.tr('Cancel transfer')),
               ),
           ],
         );
@@ -428,7 +443,10 @@ class _DevicePanelState extends State<DevicePanel> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: const TextStyle(color: Colors.white60)),
+            Text(
+              context.tr(label),
+              style: const TextStyle(color: Colors.white60),
+            ),
             const SizedBox(height: 8),
             Text(value, style: const TextStyle(fontSize: 18)),
           ],
@@ -440,16 +458,16 @@ class _DevicePanelState extends State<DevicePanel> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Cancel the current print?'),
-        content: const Text('The printer will stop the current job.'),
+        title: Text(context.tr('Cancel the current print?')),
+        content: Text(context.tr('The printer will stop the current job.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Back'),
+            child: Text(context.tr('Back')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Cancel print'),
+            child: Text(context.tr('Cancel print')),
           ),
         ],
       ),
@@ -461,9 +479,25 @@ class _DevicePanelState extends State<DevicePanel> {
     final studio = widget.studio, c = studio.network;
     if (c.model != studio.printer.label) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'The print profile does not match the connected printer model.',
+            context.tr(
+              'The print profile does not match the connected printer model.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final job = await studio.preparePrintJob(connectedLanOnly: true);
+    if (!mounted) return;
+    if (job == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.tr(
+              studio.error ?? 'The print file or printer connection changed.',
+            ),
           ),
         ),
       );
@@ -475,19 +509,25 @@ class _DevicePanelState extends State<DevicePanel> {
       trays: c.trays,
     );
     bool leveling = true;
+    bool acceptedImported = false;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: Text(start ? 'Send print job' : 'Upload print file'),
+          scrollable: true,
+          title: Text(ctx.tr(start ? 'Send print job' : 'Upload print file')),
           content: SizedBox(
             width: 420,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  '${studio.printer.presetName}\n${studio.filamentNames.join('\n')}\n${studio.processName}',
+                PrintJobDetails(
+                  job,
+                  acceptedImported: acceptedImported,
+                  onAcceptImported: start
+                      ? (value) => set(() => acceptedImported = value)
+                      : null,
                 ),
                 const SizedBox(height: 16),
                 for (var filament = 0; filament < slots.length; filament++)
@@ -495,18 +535,18 @@ class _DevicePanelState extends State<DevicePanel> {
                     initialValue: slots[filament],
                     isExpanded: true,
                     decoration: InputDecoration(
-                      labelText: 'Filament ${filament + 1}: source',
+                      labelText: ctx.tr('Filament {0}: source', [filament + 1]),
                     ),
                     items: [
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: -1,
-                        child: Text('External spool'),
+                        child: Text(context.tr('External spool')),
                       ),
                       for (final t in c.trays)
                         DropdownMenuItem(
                           value: t['slot'] as int,
                           child: Text(
-                            '${t['label']} · ${t['tray_type'] ?? 'Unknown'}',
+                            '${t['label']} · ${t['tray_type'] ?? ctx.tr('Unknown')}',
                           ),
                         ),
                     ],
@@ -516,14 +556,16 @@ class _DevicePanelState extends State<DevicePanel> {
                   CheckboxListTile(
                     value: leveling,
                     onChanged: (v) => set(() => leveling = v ?? true),
-                    title: const Text('Bed leveling'),
+                    title: Text(context.tr('Bed leveling')),
                     contentPadding: EdgeInsets.zero,
                   ),
                 const SizedBox(height: 10),
                 Text(
-                  start
-                      ? 'Clear the build plate and load suitable filament. The job starts on the connected printer after the upload.'
-                      : 'The file will be saved without starting a print.',
+                  ctx.tr(
+                    start
+                        ? 'Clear the build plate and load suitable filament. The job starts on the connected printer after the upload.'
+                        : 'The file will be saved without starting a print.',
+                  ),
                 ),
               ],
             ),
@@ -531,26 +573,35 @@ class _DevicePanelState extends State<DevicePanel> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Back'),
+              child: Text(context.tr('Back')),
             ),
             FilledButton(
-              onPressed: start && slots.length > 1 && slots.any((s) => s < 0)
+              onPressed:
+                  start &&
+                      ((job.requiresCompatibilityApproval &&
+                              !acceptedImported) ||
+                          (slots.length > 1 && slots.any((s) => s < 0)))
                   ? null
                   : () => Navigator.pop(ctx, true),
-              child: Text(start ? 'Start print' : 'Upload'),
+              child: Text(ctx.tr(start ? 'Start print' : 'Upload')),
             ),
           ],
         ),
       ),
     );
-    if (confirmed == true && studio.printPackage != null) {
-      await c.sendPrint(
-        studio.printPackage!,
-        studio.projectName,
+    if (confirmed == true && mounted) {
+      final result = await studio.printToNetwork(
+        job,
         start: start,
+        acceptImported: acceptedImported,
         amsMapping: slots.every((s) => s < 0) ? <int>[] : slots,
         leveling: leveling,
       );
+      if (mounted && !result.ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.trDeviceMessage(result.message))),
+        );
+      }
     }
   }
 }

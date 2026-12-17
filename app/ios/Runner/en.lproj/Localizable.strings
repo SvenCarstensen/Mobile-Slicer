@@ -1,0 +1,14 @@
+"camera_connecting" = "Connecting camera …";
+"camera_decode_failed" = "Could not decode the camera image. Reconnect.";
+"camera_format_unavailable" = "Could not read the camera format.";
+"camera_interrupted" = "Camera connection interrupted. Reconnect.";
+"camera_open_failed" = "Could not open the camera. Check LAN live view, access code, and camera mode.";
+"cloud_login_busy" = "Sign-in is already open";
+"cloud_login_cancel" = "Cancel";
+"cloud_login_check_connection" = "Check your internet connection and try again.";
+"cloud_login_title" = "Sign in to Bambu account";
+"cloud_login_try_again" = "Try again";
+"cloud_login_unreachable" = "Sign-in is unreachable";
+"cloud_login_window" = "Sign-in window is unavailable";
+"viewport_accessibility" = "3D build plate. Touch and hold an object with a finger or Apple Pencil to move it. Touch and hold an empty area of the plate to open the plate menu. Drag briefly to rotate, and pinch to zoom.";
+"viewport_unavailable" = "The 3D view could not be initialized.";

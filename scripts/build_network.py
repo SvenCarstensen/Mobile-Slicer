@@ -11,6 +11,16 @@ SSL_COMMIT = '938b2b47eb2a7c2d12fd0f23aa14b560249883ca' # OpenSSL 3.5.10
 def run(args, **kw):
     subprocess.run([str(x) for x in args], check=True, **kw)
 
+def replace_function(source, signature, body):
+    """Adapt only the pinned desktop implementation and fail on upstream drift."""
+    marker = signature + "\n{"
+    if source.count(marker) != 1:
+        raise RuntimeError(f"Unexpected upstream function: {signature}")
+    start = source.index(marker) + len(marker)
+    end = source.index("\n}", start)
+    return source[:start] + "\n    " + body + source[end:]
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--sdk', choices=['iphoneos','iphonesimulator','android-arm64','android-x86_64'], required=True)
@@ -68,7 +78,18 @@ def main():
     # its global log-forwarder re-enters the TLS registry's mutex on first use.
     source_log=(ROOT/'Vendor/OpenBambooNetworking/stubs/source_log.cpp').read_text()
     source_log=source_log.replace('    obn::log::set_forward(forward_emit, forward_threshold);', '    // The tablet shares the main logger; no cross-DSO forwarding.')
+    # Desktop diagnostics contain identifiers, topics and URLs. Mobile UI
+    # errors travel through the structured bridge, never the desktop log sink.
+    source_log = replace_function(source_log, 'LogLevel current_log_level()', 'return LL_OFF;')
     (generated/'SourceLogIOS.cpp').write_text(source_log)
+    log = (ROOT/'Vendor/OpenBambooNetworking/src/log.cpp').read_text()
+    log = replace_function(log, 'Level threshold()', 'return LVL_OFF;')
+    log = replace_function(log, 'void emit(Level lvl, const char* file, int line, const char* func, const char* fmt, ...)', 'return;')
+    (generated/'MobileLog.cpp').write_text(log)
+    # This app has no user-selectable verification bypass.
+    tls = (ROOT/'Vendor/OpenBambooNetworking/src/lan_tls.cpp').read_text()
+    tls = replace_function(tls, 'bool verify_enabled()', 'return true;')
+    (generated/'MobileLanTls.cpp').write_text(tls)
     # On Linux/Android, VM profiler and GC signals interrupt poll() and
     # SO_RCVTIMEO/SO_SNDTIMEO socket syscalls with EINTR regardless of SA_RESTART.
     # Generate EINTR-safe copies without touching the upstream submodule.
@@ -176,14 +197,25 @@ def main():
     # otherwise a leftover error from data_ssl causes SSL_get_error() on ctrl_ssl
     # to report SSL_ERROR_SSL instead of SSL_ERROR_WANT_READ.
     ftps=(ROOT/'Vendor/OpenBambooNetworking/src/ftps.cpp').read_text()
+    # A data connection can complete with a fresh TLS session. Require the
+    # expected identity on both fresh and resumed sessions before any file I/O.
     ftps_patches=[
+        ('    return data_ssl;', """    if (p.tls_verify_hostname.empty() ||
+        SSL_get_verify_result(data_ssl) != X509_V_OK ||
+        !verify_peer_cn(data_ssl, p.tls_verify_hostname, err)) {
+        SSL_free(data_ssl);
+        err = "FTPS data channel identity verification failed";
+        return nullptr;
+    }
+    return data_ssl;"""),
+        ('X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT,', 'X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT | X509_CHECK_FLAG_NO_WILDCARDS,'),
         ('        int r = op(ssl);', '        ERR_clear_error();\n        int r = op(ssl);'),
         ('        const int rc = SSL_shutdown(ssl);', '        ERR_clear_error();\n        const int rc = SSL_shutdown(ssl);'),
         ('        int r = SSL_write(ssl, p + off, static_cast<int>(len - off));', '        ERR_clear_error();\n        int r = SSL_write(ssl, p + off, static_cast<int>(len - off));'),
         ('        int r = SSL_read(ssl, buf, static_cast<int>(max_len));', '        ERR_clear_error();\n        int r = SSL_read(ssl, buf, static_cast<int>(max_len));'),
     ]
     for old, new in ftps_patches:
-        if old not in ftps:
+        if ftps.count(old) != 1:
             raise RuntimeError(f'Unexpected upstream ftps.cpp structure: missing {old!r}')
         ftps=ftps.replace(old, new, 1)
     (generated/'ftps.cpp').write_text(ftps)

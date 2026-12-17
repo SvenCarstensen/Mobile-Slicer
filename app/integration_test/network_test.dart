@@ -12,6 +12,8 @@ class FakePrinter {
     ..useCertificateChainBytes(utf8.encode(testCertificate))
     ..usePrivateKeyBytes(utf8.encode(testKey));
   late SecureServerSocket mqtt, ftp;
+  SecurityContext? dataContext;
+  int rejectedTransferBytes = 0;
   final sockets = <Socket>[];
   final passive = <ServerSocket>[];
   final commands = <Map<String, dynamic>>[];
@@ -168,9 +170,21 @@ class FakePrinter {
               await socket.flush();
               final stream = await SecureSocket.secureServer(
                 await data!,
-                context,
+                dataContext ?? context,
               );
               sockets.add(stream);
+              if (dataContext != null) {
+                try {
+                  await for (final bytes in stream) {
+                    rejectedTransferBytes += bytes.length;
+                  }
+                } on SocketException {
+                  // The client closed the unexpected peer before transferring data.
+                } finally {
+                  stream.destroy();
+                }
+                break;
+              }
               uploads[arg] = await stream.fold<List<int>>(
                 [],
                 (all, bytes) => all..addAll(bytes),
@@ -212,7 +226,7 @@ void main() {
       await printer.start();
       final dir = await getTemporaryDirectory();
       final cert = File('${dir.path}/test-printer.pem');
-      await cert.writeAsString(testCertificate);
+      await cert.writeAsString('$testCertificate\n$otherPrinterCertificate');
       try {
         final version = await api.call({'operation': 'version'});
         expect(version['name'], 'Open Bamboo Networking');
@@ -313,6 +327,27 @@ void main() {
         expect(print['param'], 'Metadata/plate_1.gcode');
         expect(print['ams_mapping'], [0]);
         expect(print['url'], startsWith('ftp://'));
+        // The control connection is valid and both leaves are trusted.
+        // A fresh data session must still name this specific printer.
+        printer.dataContext = SecurityContext()
+          ..useCertificateChainBytes(utf8.encode(otherPrinterCertificate))
+          ..usePrivateKeyBytes(utf8.encode(testKey));
+        await expectLater(
+          api.call({
+            'operation': 'upload',
+            'path': file.path,
+            'name': 'Different printer identity',
+          }),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'error',
+              contains('identity verification failed'),
+            ),
+          ),
+        );
+        expect(printer.rejectedTransferBytes, 0);
+        expect(printer.uploads.length, 2);
         await api.call({'operation': 'disconnect'});
         // A server whose certificate names a different serial must not connect.
         await api.call({

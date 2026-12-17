@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="camera_connecting">Verbindung zur Kamera wird hergestellt …</string>
+    <string name="camera_decode_failed">Das Kamerabild konnte nicht dekodiert werden. Stelle die Verbindung erneut her.</string>
+    <string name="camera_format_unavailable">Das Kameraformat konnte nicht gelesen werden.</string>
+    <string name="camera_interrupted">Kameraverbindung unterbrochen. Stelle die Verbindung erneut her.</string>
+    <string name="camera_open_failed">Die Kamera konnte nicht geöffnet werden. Überprüfe die LAN-Liveansicht, den Zugangscode und den Kameramodus.</string>
+    <string name="cloud_login_busy">Die Anmeldung ist bereits geöffnet</string>
+    <string name="cloud_login_cancel">Abbrechen</string>
+    <string name="cloud_login_check_connection">Überprüfe deine Internetverbindung und versuche es erneut.</string>
+    <string name="cloud_login_close">Schließen</string>
+    <string name="cloud_login_title">Beim Bambu-Konto anmelden</string>
+    <string name="cloud_login_try_again">Erneut versuchen</string>
+    <string name="cloud_login_unreachable">Die Anmeldeseite ist nicht erreichbar</string>
+    <string name="cloud_login_webview_required">Die Bambu-Anmeldung benötigt eine WebView mit isolierten Websitedaten und sicherer Nachrichtenübertragung.</string>
+    <string name="cloud_login_webview_update">Android System WebView aktualisieren</string>
+    <string name="viewport_accessibility">3D-Druckplatte. Halte ein Objekt mit dem Finger oder einem Eingabestift gedrückt, um es zu verschieben. Halte eine freie Stelle gedrückt, um das Druckplattenmenü zu öffnen. Ziehe kurz zum Drehen, und zoome mit zwei Fingern.</string>
+</resources>

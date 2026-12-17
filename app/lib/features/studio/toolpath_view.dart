@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:plate_studio/l10n/strings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -36,6 +37,7 @@ class _ToolpathViewState extends State<ToolpathView> {
     }
     return seen.toList()..sort();
   }
+
   @override
   void dispose() {
     transform.dispose();
@@ -52,16 +54,15 @@ class _ToolpathViewState extends State<ToolpathView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
-              Icons.layers_outlined,
-              size: 56,
-              color: Colors.grey,
-            ),
+            const Icon(Icons.layers_outlined, size: 56, color: Colors.grey),
             const SizedBox(height: 16),
             Text(
               c.plates.length > 1
-                  ? '${c.plates[c.activePlate]} is not sliced yet'
-                  : 'Slice a plate or open G-code',
+                  ? context.tr('{0} is not sliced yet', [
+                      context.plateName(c.plates[c.activePlate]),
+                    ])
+                  : context.tr('Slice a plate or open G-code'),
+              textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
             Wrap(
@@ -73,12 +74,12 @@ class _ToolpathViewState extends State<ToolpathView> {
                   FilledButton.icon(
                     onPressed: c.busy ? null : c.slice,
                     icon: const Icon(Icons.layers),
-                    label: const Text('Slice plate'),
+                    label: Text(context.tr('Slice plate')),
                   ),
                 OutlinedButton.icon(
                   onPressed: c.busy ? null : c.importGcode,
                   icon: const Icon(Icons.folder_open),
-                  label: const Text('Open G-code'),
+                  label: Text(context.tr('Open G-code')),
                 ),
               ],
             ),
@@ -113,8 +114,10 @@ class _ToolpathViewState extends State<ToolpathView> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'EXPERIMENTAL: Mixed nozzle sizes (${c.perToolheadNozzleSummary}). '
-                    'Inspect every layer, wall overlap, and the Prime Tower carefully before printing.',
+                    context.tr(
+                      'EXPERIMENTAL: Mixed nozzle sizes ({0}). Inspect every layer, wall overlap, and the Prime Tower carefully before printing.',
+                      [c.perToolheadNozzleSummary],
+                    ),
                     style: const TextStyle(
                       fontSize: 12,
                       color: Color(0xffffe0b2),
@@ -133,13 +136,21 @@ class _ToolpathViewState extends State<ToolpathView> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                'Slicing result · ${Duration(seconds: p.seconds.round()).inHours} h ${(p.seconds / 60).round() % 60} min',
+                context.tr('Slicing result · {0} h {1} min', [
+                  Duration(seconds: p.seconds.round()).inHours,
+                  (p.seconds / 60).round() % 60,
+                ]),
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               DropdownButton<String>(
                 value: colorMode,
                 items: ['Line type', 'Filament', 'Speed']
-                    .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                    .map(
+                      (m) => DropdownMenuItem(
+                        value: m,
+                        child: Text(context.tr(m)),
+                      ),
+                    )
                     .toList(),
                 onChanged: (v) => setState(() => colorMode = v!),
               ),
@@ -149,17 +160,17 @@ class _ToolpathViewState extends State<ToolpathView> {
                 onSelected: (_) => setState(() => spatial = true),
               ),
               ChoiceChip(
-                label: const Text('Top view'),
+                label: Text(context.tr('Top view')),
                 selected: !spatial,
                 onSelected: (selected) => setState(() => spatial = !selected),
               ),
               FilterChip(
-                label: const Text('Travel moves'),
+                label: Text(context.tr('Travel moves')),
                 selected: travel,
                 onSelected: (v) => setState(() => travel = v),
               ),
               IconButton(
-                tooltip: 'Reset view',
+                tooltip: context.tr('Reset view'),
                 onPressed: () => setState(() {
                   spatial = true;
                   yaw = initialYaw;
@@ -199,8 +210,8 @@ class _ToolpathViewState extends State<ToolpathView> {
                         const SizedBox(width: 5),
                         Text(
                           c.isMultiExtruder
-                              ? 'T$ext${c.hasMixedNozzleSizes && ext >= 0 && ext < c.nozzleDiameters.length ? ' (${MixedNozzleHelper.formatDiameter(c.nozzleDiameters[ext])} mm)' : ''} · ${ext < c.filamentNames.length ? c.filamentNames[ext] : 'Filament ${ext + 1}'}'
-                              : 'F${ext + 1} · ${ext < c.filamentNames.length ? c.filamentNames[ext] : 'Filament ${ext + 1}'}',
+                              ? 'T$ext${c.hasMixedNozzleSizes && ext >= 0 && ext < c.nozzleDiameters.length ? ' (${MixedNozzleHelper.formatDiameter(c.nozzleDiameters[ext])} mm)' : ''} · ${ext < c.filamentNames.length ? c.filamentNames[ext] : context.tr('Filament {0}', [ext + 1])}'
+                              : 'F${ext + 1} · ${ext < c.filamentNames.length ? c.filamentNames[ext] : context.tr('Filament {0}', [ext + 1])}',
                           style: const TextStyle(fontSize: 11),
                         ),
                       ],
@@ -237,9 +248,15 @@ class _ToolpathViewState extends State<ToolpathView> {
                       onPointerSignal: (event) {
                         if (event is PointerScrollEvent &&
                             event.scrollDelta.dy != 0) {
-                          final factor = event.scrollDelta.dy < 0 ? 1.12 : 1 / 1.12;
-                          final currentScale = transform.value.getMaxScaleOnAxis();
-                          final nextScale = (currentScale * factor).clamp(0.5, 12.0);
+                          final factor = event.scrollDelta.dy < 0
+                              ? 1.12
+                              : 1 / 1.12;
+                          final currentScale = transform.value
+                              .getMaxScaleOnAxis();
+                          final nextScale = (currentScale * factor).clamp(
+                            0.5,
+                            12.0,
+                          );
                           final rel = nextScale / currentScale;
                           final focal = event.localPosition;
                           final m = transform.value.clone()
@@ -313,7 +330,7 @@ class _ToolpathViewState extends State<ToolpathView> {
                               ? p.layers.length - 1
                               : null,
                           semanticFormatterCallback: (v) =>
-                              'Layer ${v.round() + 1}',
+                              context.tr('Layer {0}', [v.round() + 1]),
                           onChanged: p.layers.length > 1
                               ? (v) => c.setPreviewRange(
                                   v.start.round(),
@@ -337,18 +354,26 @@ class _ToolpathViewState extends State<ToolpathView> {
             spacing: 18,
             children: [
               Text(
-                'Layers ${firstLayer + 1}–${layer + 1} / ${p.layers.length}',
+                context.tr('Layers {0}–{1} / {2}', [
+                  firstLayer + 1,
+                  layer + 1,
+                  p.layers.length,
+                ]),
               ),
               Text(
                 'Z = ${p.layers[firstLayer].z.toStringAsFixed(2)}–${p.layers[layer].z.toStringAsFixed(2)} mm',
               ),
-              Text('${p.segments} movement segments'),
+              Text(context.tr('{0} movement segments', [p.segments])),
               Text(
                 spatial
                     ? (defaultTargetPlatform == TargetPlatform.android
-                        ? '3D · Drag with a finger or stylus to rotate · Pinch to zoom'
-                        : '3D · Drag with a finger or Pencil to rotate · Pinch to zoom')
-                    : 'Top view · Drag to pan · Pinch to zoom',
+                          ? context.tr(
+                              '3D · Drag with a finger or stylus to rotate · Pinch to zoom',
+                            )
+                          : context.tr(
+                              '3D · Drag with a finger or Pencil to rotate · Pinch to zoom',
+                            ))
+                    : context.tr('Top view · Drag to pan · Pinch to zoom'),
               ),
             ],
           ),
@@ -446,7 +471,9 @@ class _Paths extends CustomPainter {
       final off = PlateLayout.plateOffset(plate, plateCount, width, depth);
       final poly = Path()
         ..addPolygon(
-          bedShape.map((p) => projectPlate(p[0], p[1], off[0], off[1])).toList(),
+          bedShape
+              .map((p) => projectPlate(p[0], p[1], off[0], off[1]))
+              .toList(),
           true,
         );
       if (poly.contains(point)) return plate;

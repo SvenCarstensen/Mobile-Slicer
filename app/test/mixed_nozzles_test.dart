@@ -13,19 +13,18 @@ void main() {
     test('detects mixed sizes and formats concise summaries', () {
       expect(MixedNozzleHelper.hasMixedSizes([0.4, 0.4, 0.4, 0.4]), isFalse);
       expect(MixedNozzleHelper.hasMixedSizes([0.4, 0.6, 0.4, 0.4]), isTrue);
-      expect(
-        MixedNozzleHelper.summaryLabel([0.4, 0.4, 0.4, 0.4]),
-        '0.4 mm',
-      );
+      expect(MixedNozzleHelper.summaryLabel([0.4, 0.4, 0.4, 0.4]), '0.4 mm');
       expect(
         MixedNozzleHelper.summaryLabel([0.6, 0.25, 0.4, 0.4]),
         '0.25 / 0.4 / 0.6 mm (Experimental)',
       );
       expect(
-        MixedNozzleHelper.perToolheadSummary(
-          [0.4, 0.6, 0.4, 0.8],
-          isBambu: false,
-        ),
+        MixedNozzleHelper.perToolheadSummary([
+          0.4,
+          0.6,
+          0.4,
+          0.8,
+        ], isBambu: false),
         'T0 0.4 mm · T1 0.6 mm · T2 0.4 mm · T3 0.8 mm',
       );
       expect(
@@ -104,6 +103,25 @@ void main() {
       };
       return c;
     }
+
+    test(
+      'dedicated nozzle settings replace a printer editor override',
+      () async {
+        final c = makeSnapmakerController();
+        addTearDown(c.dispose);
+
+        c.setSetting('nozzle_diameter', '0.4,0.6,0.4,0.6');
+        expect(c.nozzleDiameters, [0.4, 0.6, 0.4, 0.6]);
+        expect(c.hasMixedNozzleSizes, isTrue);
+        expect(c.isSettingModified('nozzle_diameter'), isTrue);
+
+        await c.setExtruderNozzleDiameters([0.6, 0.6, 0.6, 0.6]);
+        expect(c.error, isNull);
+        expect(c.nozzleDiameters, [0.6, 0.6, 0.6, 0.6]);
+        expect(c.hasMixedNozzleSizes, isFalse);
+        expect(c.overrides.containsKey('nozzle_diameter'), isFalse);
+      },
+    );
 
     test(
       'setExtruderNozzleDiameters updates profile/overrides and reset restores clean state',

@@ -1,3 +1,4 @@
+import '../../l10n/strings.dart';
 import 'package:flutter/material.dart';
 import '../../domain/print_settings.dart';
 import '../../domain/printer_models.dart';
@@ -71,9 +72,9 @@ class _PrinterPickerState extends State<_PrinterPicker> {
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Select printer',
+                      context.tr('Select printer'),
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w600,
@@ -87,17 +88,19 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                         widget.onConfigurePrinters!();
                       },
                       icon: const Icon(Icons.tune, size: 18),
-                      label: const Text('Setup printers & nozzles'),
+                      label: Text(context.tr('Setup printers & nozzles')),
                     ),
                   IconButton(
-                    tooltip: 'Close',
+                    tooltip: context.tr('Close'),
                     onPressed: () => Navigator.pop(context),
                     icon: const Icon(Icons.close),
                   ),
                 ],
               ),
               Text(
-                '${PrinterProfile.values.length} printer and nozzle presets · OrcaSlicer 2.5.3 + Bambu additions',
+                context.tr('{0} presets · OrcaSlicer 2.5.4 + Bambu additions', [
+                  PrinterProfile.values.length,
+                ]),
                 style: const TextStyle(color: Colors.white60),
               ),
               if (widget.configured.isNotEmpty) ...[
@@ -108,7 +111,11 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                   children: [
                     ChoiceChip(
                       selected: showConfiguredOnly,
-                      label: Text('My printers (${widget.configured.length})'),
+                      label: Text(
+                        context.tr('My printers ({0})', [
+                          widget.configured.length,
+                        ]),
+                      ),
                       onSelected: (_) => setState(() {
                         showConfiguredOnly = true;
                         vendor = 'All manufacturers';
@@ -117,7 +124,9 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                     ChoiceChip(
                       selected: !showConfiguredOnly,
                       label: Text(
-                        'All catalog (${PrinterProfile.values.length})',
+                        context.tr('All catalog ({0})', [
+                          PrinterProfile.values.length,
+                        ]),
                       ),
                       onSelected: (_) => setState(() {
                         showConfiguredOnly = false;
@@ -130,8 +139,8 @@ class _PrinterPickerState extends State<_PrinterPicker> {
               const SizedBox(height: 12),
               TextField(
                 autofocus: true,
-                decoration: const InputDecoration(
-                  labelText: 'Search printer or nozzle',
+                decoration: InputDecoration(
+                  labelText: context.tr('Search printer or nozzle'),
                   prefixIcon: Icon(Icons.search),
                 ),
                 onChanged: (v) => setState(() => query = v),
@@ -141,14 +150,16 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                 key: ValueKey('$showConfiguredOnly:$effectiveVendor'),
                 initialValue: effectiveVendor,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Manufacturer'),
+                decoration: InputDecoration(
+                  labelText: context.tr('Manufacturer'),
+                ),
                 items: ['All manufacturers', ...vendors]
                     .map(
                       (v) => DropdownMenuItem(
                         value: v,
                         child: Text(
                           v == 'All manufacturers'
-                              ? v
+                              ? context.tr(v)
                               : PrinterModelGroup.formatVendorName(v),
                         ),
                       ),
@@ -157,11 +168,11 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                 onChanged: (v) => setState(() => vendor = v!),
               ),
               const SizedBox(height: 12),
-              Text('${matches.length} presets'),
+              Text(context.tr('{0} presets', [matches.length])),
               const Divider(),
               Expanded(
                 child: matches.isEmpty
-                    ? const Center(child: Text('No matching printers'))
+                    ? Center(child: Text(context.tr('No matching printers')))
                     : ListView.builder(
                         itemCount: matches.length,
                         itemBuilder: (_, i) {

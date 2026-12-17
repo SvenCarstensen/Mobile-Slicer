@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:plate_studio/l10n/strings.dart';
+import 'device_message.dart';
 import 'cloud_controller.dart';
 
 class CloudPanel extends StatelessWidget {
@@ -26,11 +28,20 @@ class CloudPanel extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 10),
-            if (!cloud.loggedIn) ...[
+            if (cloud.logoutPending)
+              TextButton(
+                onPressed: cloud.busy ? null : cloud.logout,
+                child: Text(context.tr('Retry sign-out')),
+              )
+            else if (!cloud.loggedIn) ...[
               Text(
                 defaultTargetPlatform == TargetPlatform.android
-                    ? 'Sign in directly with Bambu Lab. Your session is stored in Android Keystore on this device.'
-                    : 'Sign in directly with Bambu Lab. Your session is stored in the keychain on this iPad.',
+                    ? context.tr(
+                        'Sign in directly with Bambu Lab. Your session is stored in Android Keystore on this device.',
+                      )
+                    : context.tr(
+                        'Sign in directly with Bambu Lab. Your session is stored in the keychain on this iPad.',
+                      ),
               ),
               const SizedBox(height: 12),
               Wrap(
@@ -39,9 +50,15 @@ class CloudPanel extends StatelessWidget {
                 children: [
                   DropdownButton<String>(
                     value: cloud.region,
-                    items: const [
-                      DropdownMenuItem(value: 'GLOBAL', child: Text('Global')),
-                      DropdownMenuItem(value: 'CN', child: Text('China')),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'GLOBAL',
+                        child: Text(context.tr('Global')),
+                      ),
+                      DropdownMenuItem(
+                        value: 'CN',
+                        child: Text(context.tr('China')),
+                      ),
                     ],
                     onChanged: cloud.busy
                         ? null
@@ -51,15 +68,24 @@ class CloudPanel extends StatelessWidget {
                           },
                   ),
                   FilledButton.icon(
-                    onPressed: cloud.busy ? null : cloud.login,
+                    onPressed: cloud.busy
+                        ? null
+                        : () => cloud.login(
+                            language: Localizations.localeOf(
+                              context,
+                            ).languageCode,
+                            receivedPage: context.tr(
+                              'Sign-in received. You can close this window.',
+                            ),
+                          ),
                     icon: const Icon(Icons.login),
-                    label: const Text('Sign in with Bambu Lab'),
+                    label: Text(context.tr('Sign in with Bambu Lab')),
                   ),
                 ],
               ),
             ] else ...[
               Text(
-                '${cloud.name} · ${cloud.connection == "connected" ? "Cloud connected" : "Cloud disconnected"}',
+                '${cloud.accountName ?? context.tr('Bambu account')} · ${context.tr(cloud.connection == 'connected' ? 'Cloud connected' : 'Cloud disconnected')}',
               ),
               Wrap(
                 spacing: 12,
@@ -67,11 +93,11 @@ class CloudPanel extends StatelessWidget {
                   TextButton.icon(
                     onPressed: cloud.busy ? null : cloud.refreshDevices,
                     icon: const Icon(Icons.refresh),
-                    label: const Text('Load printers'),
+                    label: Text(context.tr('Load printers')),
                   ),
                   TextButton(
                     onPressed: cloud.busy ? null : cloud.logout,
-                    child: const Text('Sign out'),
+                    child: Text(context.tr('Sign out')),
                   ),
                 ],
               ),
@@ -101,7 +127,7 @@ class CloudPanel extends StatelessWidget {
                             ],
                           ),
                           Text(
-                            '${device['dev_product_name'] ?? ''} · $id\n${telemetry['gcode_state'] ?? (device['online'] == true ? 'Online' : 'Offline')} · ${telemetry['mc_percent'] ?? 0} % · Nozzle ${telemetry['nozzle_temper'] ?? '–'} °C',
+                            '${device['dev_product_name'] ?? ''} · $id\n${context.tr('{0} · {1} % · Nozzle {2} °C', [telemetry['gcode_state'] ?? context.tr(device['online'] == true ? 'Online' : 'Offline'), telemetry['mc_percent'] ?? 0, telemetry['nozzle_temper'] ?? '–'])}',
                           ),
                           Wrap(
                             spacing: 12,
@@ -109,7 +135,7 @@ class CloudPanel extends StatelessWidget {
                             children: [
                               TextButton(
                                 onPressed: () => onUseLan(device),
-                                child: const Text('Use LAN credentials'),
+                                child: Text(context.tr('Use LAN credentials')),
                               ),
                             ],
                           ),
@@ -119,7 +145,7 @@ class CloudPanel extends StatelessWidget {
                   },
                 ),
               ExpansionTile(
-                title: const Text('Cloud print history'),
+                title: Text(context.tr('Cloud print history')),
                 onExpansionChanged: (open) {
                   if (open && !cloud.historyLoaded && !cloud.busy) {
                     cloud.loadHistory();
@@ -135,9 +161,9 @@ class CloudPanel extends StatelessWidget {
                         : '',
                     isExpanded: true,
                     items: [
-                      const DropdownMenuItem(
+                      DropdownMenuItem(
                         value: '',
-                        child: Text('All printers'),
+                        child: Text(context.tr('All printers')),
                       ),
                       for (final d in cloud.devices)
                         DropdownMenuItem(
@@ -159,26 +185,26 @@ class CloudPanel extends StatelessWidget {
                             : Icons.print_outlined,
                       ),
                       title: Text(
-                        '${task['title'] ?? task['designTitle'] ?? 'Print job'}',
+                        '${task['title'] ?? task['designTitle'] ?? context.tr('Print job')}',
                       ),
                       subtitle: Text(
-                        '${task['deviceName'] ?? task['deviceId'] ?? ''} · ${task['startTime'] ?? ''}\n${switch (task['status']) {
+                        '${task['deviceName'] ?? task['deviceId'] ?? ''} · ${task['startTime'] ?? ''}\n${context.tr(switch (task['status']) {
                           1 => 'Printing',
                           2 => 'Completed',
                           3 => 'Failed',
                           4 => 'Print active',
-                          _ => 'Status ${task['status'] ?? 'unknown'}',
-                        }}',
+                          _ => context.tr('Status {0}', [task['status'] ?? context.tr('unknown')]),
+                        })}',
                       ),
                     ),
                   if (cloud.historyLoaded && cloud.history.isEmpty)
-                    const Text('No print jobs found.'),
+                    Text(context.tr('No print jobs found.')),
                   Wrap(
                     spacing: 8,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       IconButton(
-                        tooltip: 'Previous page',
+                        tooltip: context.tr('Previous page'),
                         onPressed: cloud.busy || cloud.historyOffset == 0
                             ? null
                             : () => cloud.loadHistory(
@@ -190,10 +216,14 @@ class CloudPanel extends StatelessWidget {
                         icon: const Icon(Icons.chevron_left),
                       ),
                       Text(
-                        '${cloud.historyOffset + (cloud.history.isEmpty ? 0 : 1)}–${cloud.historyOffset + cloud.history.length} of ${cloud.historyTotal}',
+                        context.tr('{0}–{1} of {2}', [
+                          cloud.historyOffset + (cloud.history.isEmpty ? 0 : 1),
+                          cloud.historyOffset + cloud.history.length,
+                          cloud.historyTotal,
+                        ]),
                       ),
                       IconButton(
-                        tooltip: 'Next page',
+                        tooltip: context.tr('Next page'),
                         onPressed:
                             cloud.busy ||
                                 cloud.historyOffset + 20 >= cloud.historyTotal
@@ -209,15 +239,17 @@ class CloudPanel extends StatelessWidget {
                             : () => cloud.loadHistory(
                                 offset: cloud.historyOffset,
                               ),
-                        child: const Text('Refresh'),
+                        child: Text(context.tr('Refresh')),
                       ),
                     ],
                   ),
                 ],
               ),
-              const Text(
-                'Use the LAN connection for print transfer and live camera viewing.',
-                style: TextStyle(color: Colors.white60),
+              Text(
+                context.tr(
+                  'Use the LAN connection for print transfer and live camera viewing.',
+                ),
+                style: const TextStyle(color: Colors.white60),
               ),
             ],
             if (cloud.busy) const LinearProgressIndicator(),
@@ -225,7 +257,7 @@ class CloudPanel extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(
-                  cloud.error!,
+                  context.trDeviceMessage(cloud.error!),
                   style: const TextStyle(color: Colors.orangeAccent),
                 ),
               ),

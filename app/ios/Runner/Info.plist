@@ -11,6 +11,13 @@
 	<string>Connect directly to your 3D printers on the local network (Bambu Lab, Klipper/Moonraker, OctoPrint, PrusaLink, Duet, and other OrcaSlicer print hosts) for status, web UI, file uploads, and print control.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>de</string>
+		<string>fr</string>
+		<string>es</string>
+	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

@@ -1,4 +1,4 @@
-// Generated from OrcaSlicer 2.5.3 by scripts/prepare_profiles.py.
+// Generated from OrcaSlicer 2.5.4 by scripts/prepare_profiles.py.
 part of 'print_settings.dart';
 
 const _allPrinters = <PrinterProfile>[

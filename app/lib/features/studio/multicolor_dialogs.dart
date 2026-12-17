@@ -1,3 +1,4 @@
+import 'package:plate_studio/l10n/strings.dart';
 import 'package:flutter/material.dart';
 import '../../domain/multicolor.dart';
 import '../../domain/printer_models.dart';
@@ -12,6 +13,7 @@ Future<void> showFilamentSlotDialog(
   int slot, {
   required VoidCallback onChoosePreset,
   required VoidCallback onSavePreset,
+  required ValueChanged<BuildContext> onOpenSettings,
 }) async {
   if (slot < 0 || slot >= c.filamentNames.length) return;
   final isMixed = c.filamentIsMixedFlags[slot];
@@ -51,8 +53,10 @@ Future<void> showFilamentSlotDialog(
             Expanded(
               child: Text(
                 isMixed
-                    ? 'Mixed Filament · ${c.filamentNames[slot]}'
-                    : 'Filament ${slot + 1}',
+                    ? context.tr('Mixed Filament · {0}', [
+                        c.filamentNames[slot],
+                      ])
+                    : context.tr('Filament {0}', [slot + 1]),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -69,19 +73,25 @@ Future<void> showFilamentSlotDialog(
                   c.filamentNames[slot],
                   style: const TextStyle(fontSize: 13, color: Colors.white70),
                 ),
-                if (!isMixed) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: [
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      key: Key('filament-settings-$slot'),
+                      onPressed: () => onOpenSettings(ctx),
+                      icon: const Icon(Icons.tune, size: 16),
+                      label: Text(ctx.tr('Filament settings')),
+                    ),
+                    if (!isMixed) ...[
                       OutlinedButton.icon(
                         onPressed: () {
                           Navigator.pop(ctx, false);
                           onChoosePreset();
                         },
                         icon: const Icon(Icons.swap_horiz, size: 16),
-                        label: const Text('Change preset'),
+                        label: Text(context.tr('Change preset')),
                       ),
                       OutlinedButton.icon(
                         onPressed: () {
@@ -89,14 +99,14 @@ Future<void> showFilamentSlotDialog(
                           onSavePreset();
                         },
                         icon: const Icon(Icons.save_outlined, size: 16),
-                        label: const Text('Save custom preset'),
+                        label: Text(context.tr('Save custom preset')),
                       ),
                     ],
-                  ),
-                ],
+                  ],
+                ),
                 const SizedBox(height: 16),
-                const Text(
-                  'Filament color',
+                Text(
+                  context.tr('Filament color'),
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
@@ -106,7 +116,7 @@ Future<void> showFilamentSlotDialog(
                   children: [
                     for (final swatch in FilamentPalette.pickerSwatches)
                       Tooltip(
-                        message: '${swatch.name} (${swatch.hex})',
+                        message: '${ctx.tr(swatch.name)} (${swatch.hex})',
                         child: InkWell(
                           key: Key('swatch-${swatch.hex}'),
                           borderRadius: BorderRadius.circular(4),
@@ -153,9 +163,9 @@ Future<void> showFilamentSlotDialog(
                 TextField(
                   key: const Key('filament-hex-field'),
                   controller: hexController,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Hex color',
+                    labelText: context.tr('Hex color'),
                     hintText: '#FF7C00',
                   ),
                   onChanged: (v) {
@@ -170,8 +180,8 @@ Future<void> showFilamentSlotDialog(
                   const SizedBox(height: 18),
                   Text(
                     c.printer.isBambu
-                        ? 'Assigned nozzle'
-                        : 'Assigned toolhead / extruder',
+                        ? context.tr('Assigned nozzle')
+                        : context.tr('Assigned toolhead / extruder'),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -186,11 +196,10 @@ Future<void> showFilamentSlotDialog(
                         ChoiceChip(
                           key: Key('filament-extruder-$ext'),
                           label: Text(
-                            '${FilamentPalette.toolheadLabel(ext, c.printer.extruders, isBambu: c.printer.isBambu)} · ${PrinterModelGroup.formatNozzleDiameter(diameters[ext - 1])}',
+                            '${ctx.tr(FilamentPalette.toolheadLabel(ext, c.printer.extruders, isBambu: c.printer.isBambu))} · ${PrinterModelGroup.formatNozzleDiameter(diameters[ext - 1])}',
                           ),
                           selected: selectedExtruder == ext,
-                          onSelected: (_) =>
-                              set(() => selectedExtruder = ext),
+                          onSelected: (_) => set(() => selectedExtruder = ext),
                         ),
                     ],
                   ),
@@ -212,9 +221,11 @@ Future<void> showFilamentSlotDialog(
                         showMixedNozzlesDialog(context, c);
                       },
                       icon: const Icon(Icons.warning_amber_rounded, size: 15),
-                      label: const Text(
-                        'Configure nozzle sizes per extruder (Experimental)',
-                        style: TextStyle(fontSize: 12),
+                      label: Text(
+                        context.tr(
+                          'Configure nozzle sizes per extruder (Experimental)',
+                        ),
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ),
                   ),
@@ -226,12 +237,12 @@ Future<void> showFilamentSlotDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             key: const Key('filament-slot-apply'),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Apply'),
+            child: Text(context.tr('Apply')),
           ),
         ],
       ),
@@ -262,17 +273,23 @@ Future<void> showFlushVolumesDialog(
   var multiplier = 1.0;
 
   final modeSummary = c.isFixedMultiExtruder
-      ? '${c.printer.extruders} independent toolheads (T0–T${c.printer.extruders - 1}) · 0 mm³ flush across separate nozzles'
+      ? context.tr(
+          '{0} independent toolheads (T0–T{1}) · 0 mm³ flush across separate nozzles',
+          [c.printer.extruders, c.printer.extruders - 1],
+        )
       : c.isMultiExtruder
-      ? '${c.printer.extruders} nozzles + multi-material (AMS) · 0 mm³ flush between Left/Right nozzles'
-      : 'Single-nozzle multi-material (AMS / MMU)';
+      ? context.tr(
+          '{0} nozzles + multi-material (AMS) · 0 mm³ flush between Left/Right nozzles',
+          [c.printer.extruders],
+        )
+      : context.tr('Single-nozzle multi-material (AMS / MMU)');
 
   final apply = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, set) => AlertDialog(
         key: const Key('flush-volumes-dialog'),
-        title: const Text('Flushing volumes & prime tower'),
+        title: Text(context.tr('Flushing volumes & prime tower')),
         content: SizedBox(
           width: 560,
           child: SingleChildScrollView(
@@ -289,9 +306,11 @@ Future<void> showFlushVolumesDialog(
                   key: const Key('flush-prime-tower-switch'),
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text('Enable prime tower'),
-                  subtitle: const Text(
-                    'Stabilizes nozzle pressure after tool or filament changes.',
+                  title: Text(context.tr('Enable prime tower')),
+                  subtitle: Text(
+                    context.tr(
+                      'Stabilizes nozzle pressure after tool or filament changes.',
+                    ),
                     style: TextStyle(fontSize: 11),
                   ),
                   value: primeTower,
@@ -300,14 +319,14 @@ Future<void> showFlushVolumesDialog(
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text("Flush into objects' infill"),
+                  title: Text(context.tr('Flush into objects\' infill')),
                   value: flushInfill,
                   onChanged: (v) => set(() => flushInfill = v),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   dense: true,
-                  title: const Text("Flush into objects' support"),
+                  title: Text(context.tr('Flush into objects\' support')),
                   value: flushSupport,
                   onChanged: (v) => set(() => flushSupport = v),
                 ),
@@ -315,11 +334,13 @@ Future<void> showFlushVolumesDialog(
                   const Divider(height: 20),
                   Row(
                     children: [
-                      const Text(
-                        'Multiplier',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          context.tr('Multiplier'),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                       Expanded(
@@ -336,29 +357,27 @@ Future<void> showFlushVolumesDialog(
                         '${multiplier.toStringAsFixed(1)}×',
                         style: const TextStyle(fontSize: 12),
                       ),
-                      const SizedBox(width: 8),
-                      OutlinedButton.icon(
-                        key: const Key('flush-auto-calc-btn'),
-                        onPressed: () => set(() {
-                          final recomputed =
-                              FlushVolumeCalculator.computeMatrix(
-                                colors: colors,
-                                extruderMap: extMap,
-                                multiplier: multiplier,
-                              );
-                          for (var i = 0; i < matrix.length; i++) {
-                            matrix[i] = recomputed[i];
-                          }
-                        }),
-                        icon: const Icon(Icons.auto_fix_high, size: 15),
-                        label: const Text('Auto-calc'),
-                      ),
                     ],
                   ),
+                  OutlinedButton.icon(
+                    key: const Key('flush-auto-calc-btn'),
+                    onPressed: () => set(() {
+                      final recomputed = FlushVolumeCalculator.computeMatrix(
+                        colors: colors,
+                        extruderMap: extMap,
+                        multiplier: multiplier,
+                      );
+                      for (var i = 0; i < matrix.length; i++) {
+                        matrix[i] = recomputed[i];
+                      }
+                    }),
+                    icon: const Icon(Icons.auto_fix_high, size: 15),
+                    label: Text(context.tr('Auto-calc')),
+                  ),
                   const SizedBox(height: 8),
-                  const Text(
-                    'Flushing volumes (mm³ · From row → To column)',
-                    style: TextStyle(fontSize: 12, color: Colors.white70),
+                  Text(
+                    context.tr('Flushing volumes (mm³ · From row → To column)'),
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
                   ),
                   const SizedBox(height: 8),
                   SingleChildScrollView(
@@ -435,18 +454,16 @@ Future<void> showFlushVolumesDialog(
                                         )
                                       : InkWell(
                                           onTap: () async {
-                                            final edited =
-                                                await _editFlushCell(
-                                                  ctx,
-                                                  row + 1,
-                                                  col + 1,
-                                                  matrix[row * n + col],
-                                                );
+                                            final edited = await _editFlushCell(
+                                              ctx,
+                                              row + 1,
+                                              col + 1,
+                                              matrix[row * n + col],
+                                            );
                                             if (edited != null) {
                                               set(
-                                                () =>
-                                                    matrix[row * n + col] =
-                                                        edited,
+                                                () => matrix[row * n + col] =
+                                                    edited,
                                               );
                                             }
                                           },
@@ -477,12 +494,12 @@ Future<void> showFlushVolumesDialog(
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
+            child: Text(context.tr('Cancel')),
           ),
           FilledButton(
             key: const Key('flush-volumes-apply'),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Apply'),
+            child: Text(context.tr('Apply')),
           ),
         ],
       ),
@@ -539,20 +556,22 @@ Future<int?> _editFlushCell(
   final res = await showDialog<int>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: Text('Flush volume: Filament $fromSlot → $toSlot'),
+      title: Text(
+        context.tr('Flush volume: Filament {0} → {1}', [fromSlot, toSlot]),
+      ),
       content: TextField(
         controller: ctrl,
         autofocus: true,
         keyboardType: TextInputType.number,
-        decoration: const InputDecoration(
-          labelText: 'Volume (mm³)',
+        decoration: InputDecoration(
+          labelText: context.tr('Volume (mm³)'),
           helperText: '0 – 1200 mm³',
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx),
-          child: const Text('Cancel'),
+          child: Text(context.tr('Cancel')),
         ),
         FilledButton(
           onPressed: () {
@@ -561,7 +580,7 @@ Future<int?> _editFlushCell(
               Navigator.pop(ctx, parsed.clamp(0, 1200));
             }
           },
-          child: const Text('OK'),
+          child: Text(context.tr('OK')),
         ),
       ],
     ),
@@ -570,7 +589,7 @@ Future<int?> _editFlushCell(
   return res;
 }
 
-/// Opens the OrcaSlicer 2.5.3 "+ Add Mixed Filament" dialog for creating a
+/// Opens the OrcaSlicer 2.5.4 "+ Add Mixed Filament" dialog for creating a
 /// virtual blended color from 2 physical filaments.
 Future<void> showAddMixedFilamentDialog(
   BuildContext context,
@@ -598,16 +617,18 @@ Future<void> showAddMixedFilamentDialog(
         );
         return AlertDialog(
           key: const Key('add-mixed-filament-dialog'),
-          title: const Text('Add Mixed Filament'),
+          title: Text(context.tr('Add Mixed Filament')),
           content: SizedBox(
             width: 420,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Create a virtual blended color realized from two physical filaments at slicing time.',
-                  style: TextStyle(fontSize: 12, color: Colors.white70),
+                Text(
+                  context.tr(
+                    'Create a virtual blended color realized from two physical filaments at slicing time.',
+                  ),
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
                 ),
                 const SizedBox(height: 14),
                 Row(
@@ -627,8 +648,11 @@ Future<void> showAddMixedFilamentDialog(
                         controller: nameCtrl,
                         decoration: InputDecoration(
                           isDense: true,
-                          labelText: 'Name (optional)',
-                          hintText: 'Mix $firstSlot+$secondSlot',
+                          labelText: context.tr('Name (optional)'),
+                          hintText: context.tr('Mix {0}+{1}', [
+                            firstSlot,
+                            secondSlot,
+                          ]),
                         ),
                       ),
                     ),
@@ -638,8 +662,8 @@ Future<void> showAddMixedFilamentDialog(
                 DropdownButtonFormField<int>(
                   initialValue: firstSlot,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'First filament',
+                  decoration: InputDecoration(
+                    labelText: context.tr('First filament'),
                   ),
                   items: [
                     for (final idx in physical)
@@ -674,8 +698,8 @@ Future<void> showAddMixedFilamentDialog(
                 DropdownButtonFormField<int>(
                   initialValue: secondSlot,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Second filament',
+                  decoration: InputDecoration(
+                    labelText: context.tr('Second filament'),
                   ),
                   items: [
                     for (final idx in physical)
@@ -727,12 +751,12 @@ Future<void> showAddMixedFilamentDialog(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton(
               key: const Key('add-mixed-filament-confirm'),
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Add'),
+              child: Text(context.tr('Add')),
             ),
           ],
         );
@@ -785,7 +809,7 @@ Future<void> showMixedNozzlesDialog(
 
         return AlertDialog(
           key: const Key('mixed-nozzles-dialog'),
-          title: const Row(
+          title: Row(
             children: [
               Icon(
                 Icons.warning_amber_rounded,
@@ -795,7 +819,7 @@ Future<void> showMixedNozzlesDialog(
               SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Nozzle Sizes per Extruder (Experimental)',
+                  context.tr('Nozzle Sizes per Extruder (Experimental)'),
                   style: TextStyle(fontSize: 17),
                 ),
               ),
@@ -820,21 +844,23 @@ Future<void> showMixedNozzlesDialog(
                         width: 1.4,
                       ),
                     ),
-                    child: const Column(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            Icon(
+                            const Icon(
                               Icons.science_outlined,
                               color: Color(0xffffcc80),
                               size: 18,
                             ),
-                            SizedBox(width: 6),
+                            const SizedBox(width: 6),
                             Expanded(
                               child: Text(
-                                'EXPERIMENTAL FEATURE — USE WITH CAUTION',
-                                style: TextStyle(
+                                context.tr(
+                                  'EXPERIMENTAL FEATURE — USE WITH CAUTION',
+                                ),
+                                style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w800,
                                   letterSpacing: 0.4,
@@ -846,11 +872,9 @@ Future<void> showMixedNozzlesDialog(
                         ),
                         SizedBox(height: 6),
                         Text(
-                          'Mixed nozzle sizes within a single project are still in an experimental stage in OrcaSlicer 2.5.3 and Mobile Slicer:\n'
-                          '• All extruders on a plate share ONE layer height (clamped to the smallest active nozzle).\n'
-                          '• Prime Tower generation with mixed nozzle sizes is experimental and may behave unexpectedly.\n'
-                          '• Fixed-mm line widths must be converted to percentages (%) so each nozzle scales its extrusion width.\n'
-                          '• Always inspect the 3D Preview layer by layer and verify your physically installed nozzles, tool offsets, flow, and Pressure Advance before printing.',
+                          context.tr(
+                            'Mixed nozzle sizes within a single project are still in an experimental stage in OrcaSlicer 2.5.4 and Mobile Slicer:\n• All extruders on a plate share ONE layer height (clamped to the smallest active nozzle).\n• Prime Tower generation with mixed nozzle sizes is experimental and may behave unexpectedly.\n• Fixed-mm line widths must be converted to percentages (%) so each nozzle scales its extrusion width.\n• Always inspect the 3D Preview layer by layer and verify your physically installed nozzles, tool offsets, flow, and Pressure Advance before printing.',
+                          ),
                           style: TextStyle(
                             fontSize: 11.5,
                             height: 1.4,
@@ -862,11 +886,17 @@ Future<void> showMixedNozzlesDialog(
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    '${c.printer.label} · $count physical extruders (preset default: ${PrinterModelGroup.formatNozzleDiameter(c.printer.nozzle)})',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.white70,
+                    context.tr(
+                      '{0} · {1} physical extruders (preset default: {2})',
+                      [
+                        c.printer.label,
+                        count,
+                        PrinterModelGroup.formatNozzleDiameter(
+                          c.printer.nozzle,
+                        ),
+                      ],
                     ),
+                    style: const TextStyle(fontSize: 12, color: Colors.white70),
                   ),
                   const SizedBox(height: 10),
                   for (var extIdx = 0; extIdx < count; extIdx++) ...[
@@ -876,7 +906,8 @@ Future<void> showMixedNozzlesDialog(
                         final mappedSlot = c.filamentExtruderMap.indexOf(
                           oneBased,
                         );
-                        final swatch = mappedSlot >= 0 &&
+                        final swatch =
+                            mappedSlot >= 0 &&
                                 mappedSlot < c.filamentColors.length
                             ? c.filamentColors[mappedSlot]
                             : FilamentPalette.parseHex(
@@ -930,10 +961,12 @@ Future<void> showMixedNozzlesDialog(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      FilamentPalette.toolheadLabel(
-                                        oneBased,
-                                        count,
-                                        isBambu: c.printer.isBambu,
+                                      ctx.tr(
+                                        FilamentPalette.toolheadLabel(
+                                          oneBased,
+                                          count,
+                                          isBambu: c.printer.isBambu,
+                                        ),
                                       ),
                                       style: const TextStyle(
                                         fontSize: 12.5,
@@ -942,8 +975,10 @@ Future<void> showMixedNozzlesDialog(
                                     ),
                                     Text(
                                       diffFromDefault
-                                          ? 'Custom nozzle (experimental)'
-                                          : 'Preset default nozzle',
+                                          ? context.tr(
+                                              'Custom nozzle (experimental)',
+                                            )
+                                          : context.tr('Preset default nozzle'),
                                       style: TextStyle(
                                         fontSize: 10.5,
                                         color: diffFromDefault
@@ -1007,9 +1042,25 @@ Future<void> showMixedNozzlesDialog(
                     ),
                     child: Text(
                       isMixed
-                          ? 'Active configuration: ${MixedNozzleHelper.summaryLabel(selected)}\n'
-                              'Shared layer height limit: ≤ ${maxSafeLayer.toStringAsFixed(2)} mm (based on smallest nozzle ${MixedNozzleHelper.formatDiameter(minNozzle)} mm)'
-                          : 'Uniform nozzle size: ${MixedNozzleHelper.formatDiameter(selected.first)} mm across all $count extruders.',
+                          ? context.tr(
+                              'Active configuration: {0}\nShared layer height limit: ≤ {1} mm (based on smallest nozzle {2} mm)',
+                              [
+                                ctx.tr(
+                                  MixedNozzleHelper.summaryLabel(selected),
+                                ),
+                                maxSafeLayer.toStringAsFixed(2),
+                                MixedNozzleHelper.formatDiameter(minNozzle),
+                              ],
+                            )
+                          : context.tr(
+                              'Uniform nozzle size: {0} mm across all {1} extruders.',
+                              [
+                                MixedNozzleHelper.formatDiameter(
+                                  selected.first,
+                                ),
+                                count,
+                              ],
+                            ),
                       style: TextStyle(
                         fontSize: 11.5,
                         color: isMixed
@@ -1026,8 +1077,10 @@ Future<void> showMixedNozzlesDialog(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
-                      title: const Text(
-                        'Convert fixed line widths (mm) to nozzle-relative percentages (%) automatically',
+                      title: Text(
+                        context.tr(
+                          'Convert fixed line widths (mm) to nozzle-relative percentages (%) automatically',
+                        ),
                         style: TextStyle(fontSize: 12),
                       ),
                       onChanged: (v) => set(() => convertToPercent = v ?? true),
@@ -1055,9 +1108,11 @@ Future<void> showMixedNozzlesDialog(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             controlAffinity: ListTileControlAffinity.leading,
-                            title: const Text(
-                              'I understand mixed nozzle printing is experimental and will verify the 3D Preview, physical nozzles, and tool offsets before printing.',
-                              style: TextStyle(
+                            title: Text(
+                              context.tr(
+                                'I understand mixed nozzle printing is experimental and will verify the 3D Preview, physical nozzles, and tool offsets before printing.',
+                              ),
+                              style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
                                 color: Color(0xffffe0b2),
@@ -1079,12 +1134,14 @@ Future<void> showMixedNozzlesDialog(
               key: const Key('mixed-nozzles-reset'),
               onPressed: () => Navigator.pop(ctx, 'reset'),
               child: Text(
-                'Reset all to ${MixedNozzleHelper.formatDiameter(c.printer.nozzle)} mm',
+                context.tr('Reset all to {0} mm', [
+                  MixedNozzleHelper.formatDiameter(c.printer.nozzle),
+                ]),
               ),
             ),
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+              child: Text(context.tr('Cancel')),
             ),
             FilledButton.icon(
               key: const Key('mixed-nozzles-apply'),
@@ -1099,7 +1156,11 @@ Future<void> showMixedNozzlesDialog(
                 isMixed ? Icons.warning_amber_rounded : Icons.check,
                 size: 16,
               ),
-              label: Text(isMixed ? 'Apply (Experimental)' : 'Apply'),
+              label: Text(
+                isMixed
+                    ? context.tr('Apply (Experimental)')
+                    : context.tr('Apply'),
+              ),
             ),
           ],
         );

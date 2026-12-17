@@ -41,9 +41,9 @@ android {
 
     buildTypes {
         release {
-            // Signing with debug keys by default so local release builds work out of the box.
-            // Configure a release keystore before Play Store or public distribution.
-            signingConfig = signingConfigs.getByName("debug")
+            // The release key stays outside Gradle. Verify the signed package
+            // with scripts/verify_android_release.py before distribution.
+            signingConfig = null
         }
     }
 }
@@ -55,6 +55,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("androidx.webkit:webkit:1.14.0")
     testImplementation("junit:junit:4.13.2")
 }
 

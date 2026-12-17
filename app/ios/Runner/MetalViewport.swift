@@ -14,6 +14,7 @@ final class MetalViewportFactory: NSObject, FlutterPlatformViewFactory {
 
 final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDelegate {
     private let metalView: MTKView
+    private var language: AppLanguage
     private var renderer: PlateRenderer?
     private let channel: FlutterMethodChannel
     private let orbitPan = UIPanGestureRecognizer()
@@ -30,6 +31,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
     private var panMoving = false
     private var objectLabels: [String: UILabel] = [:]
     init(frame: CGRect, id: Int64, args: Any?, messenger: FlutterBinaryMessenger) {
+        language = AppLanguage(code: (args as? [String: Any])?["language"] as? String)
         metalView = MTKView(frame: frame, device: MTLCreateSystemDefaultDevice())
         channel = FlutterMethodChannel(name: "plate_studio/viewport/\(id)", binaryMessenger: messenger)
         super.init()
@@ -41,7 +43,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         metalView.preferredFramesPerSecond = 30
         metalView.isPaused = true
         metalView.enableSetNeedsDisplay = true
-        metalView.accessibilityLabel = "3D build plate. Touch and hold an object with a finger or Apple Pencil to move it. Touch and hold an empty area of the plate to open the plate menu. Drag briefly to rotate, and pinch to zoom."
+        updateAccessibilityLabel()
         movementEnabled = (args as? [String: Any])?["movementEnabled"] as? Bool ?? false
         do {
             renderer = try PlateRenderer(view: metalView)
@@ -103,8 +105,15 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         }
         channel.setMethodCallHandler { [weak self] call, result in
             guard let self else { result(nil); return }
+            if call.method == "setLanguage" {
+                self.language = AppLanguage(code: call.arguments as? String)
+                self.updateAccessibilityLabel()
+                result(nil)
+                return
+            }
             guard let renderer = self.renderer else {
-                result(FlutterError(code: "metal_unavailable", message: "The 3D view could not be initialized.", details: nil)); return
+                result(FlutterError(code: "metal_unavailable", message: self.language.text("viewport_unavailable"), details: nil))
+                return
             }
             switch call.method {
             case "setMesh": renderer.update(call.arguments as? [String: Any] ?? [:], replaceMesh: true)
@@ -137,6 +146,11 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             self.metalView.setNeedsDisplay(); result(nil)
         }
     }
+    private func updateAccessibilityLabel() {
+        metalView.accessibilityLabel = language.text("viewport_accessibility")
+        metalView.accessibilityLanguage = language.rawValue
+    }
+
     func view() -> UIView { metalView }
     private func updateLabels(_ projections: [ObjectLabelProjection]) {
         let visible = Set(projections.map { $0.id })

@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow HTTP connections to local LAN 3D printers (Klipper/Moonraker, OctoPrint, PrusaLink, Duet, etc.). -->
+    <!-- Android domain rules cannot describe private IP ranges. The Device WebView
+         enforces the user-approved local IP origin for legacy printer HTTP. -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">bambulab.com</domain>
+        <domain includeSubdomains="true">bambulab.cn</domain>
+    </domain-config>
 </network-security-config>

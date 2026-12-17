@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:plate_studio/l10n/strings.dart';
+
+import '../domain/printer_connection.dart';
 import '../features/studio/settings_panel.dart';
 
 /// Embedded native WebView (`WebView` on Android, `WKWebView` on iOS) used by
@@ -51,7 +55,10 @@ class _DeviceWebViewState extends State<DeviceWebView> {
       _currentUrl = widget.url;
       _urlController.text = widget.url;
       _error = null;
-      _invoke('loadUrl', {'url': widget.url});
+      _canGoBack = false;
+      _canGoForward = false;
+      _channel?.setMethodCallHandler(null);
+      _channel = null;
     }
   }
 
@@ -113,17 +120,26 @@ class _DeviceWebViewState extends State<DeviceWebView> {
   }
 
   void _navigateToInput() {
-    var raw = _urlController.text.trim();
+    final raw = _urlController.text.trim();
     if (raw.isEmpty) return;
-    if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
-      raw = 'http://$raw';
+    final approved = parsePrintHostUri(widget.url);
+    var uri = parsePrintHostUri(raw);
+    if (!raw.contains('://') && approved?.scheme == 'http') {
+      final local = parsePrintHostUri('http://$raw');
+      if (local?.origin == approved!.origin) uri = local;
+    }
+    if (uri == null ||
+        (uri.scheme == 'http' && uri.origin != approved?.origin)) {
+      setState(
+        () => _error = 'Use the approved printer address or an HTTPS link.',
+      );
+      return;
     }
     setState(() {
       _error = null;
-      _currentUrl = raw;
-      _urlController.text = raw;
+      _urlController.text = _currentUrl;
     });
-    _invoke('loadUrl', {'url': raw});
+    _invoke('loadUrl', {'url': uri.toString()});
   }
 
   @override
@@ -147,21 +163,21 @@ class _DeviceWebViewState extends State<DeviceWebView> {
             child: Row(
               children: [
                 IconButton(
-                  tooltip: 'Back',
+                  tooltip: context.tr('Back'),
                   iconSize: 18,
                   visualDensity: VisualDensity.compact,
                   onPressed: _canGoBack ? () => _invoke('goBack') : null,
                   icon: const Icon(Icons.arrow_back),
                 ),
                 IconButton(
-                  tooltip: 'Forward',
+                  tooltip: context.tr('Forward'),
                   iconSize: 18,
                   visualDensity: VisualDensity.compact,
                   onPressed: _canGoForward ? () => _invoke('goForward') : null,
                   icon: const Icon(Icons.arrow_forward),
                 ),
                 IconButton(
-                  tooltip: 'Reload',
+                  tooltip: context.tr('Reload'),
                   iconSize: 18,
                   visualDensity: VisualDensity.compact,
                   onPressed: () {
@@ -197,7 +213,7 @@ class _DeviceWebViewState extends State<DeviceWebView> {
                           borderSide: const BorderSide(color: Colors.white12),
                         ),
                         suffixIcon: IconButton(
-                          tooltip: 'Open URL',
+                          tooltip: context.tr('Open URL'),
                           iconSize: 15,
                           padding: EdgeInsets.zero,
                           onPressed: _navigateToInput,
@@ -222,35 +238,48 @@ class _DeviceWebViewState extends State<DeviceWebView> {
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               color: Colors.orange.withValues(alpha: 0.14),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(
-                    Icons.wifi_off,
-                    size: 16,
-                    color: Colors.orangeAccent,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Could not load $_currentUrl: $_error',
-                      style: const TextStyle(
-                        fontSize: 12,
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.wifi_off,
+                        size: 16,
                         color: Colors.orangeAccent,
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.tr('Could not load {0}: {1}', [
+                            _currentUrl,
+                            context.tr(_error!),
+                          ]),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.orangeAccent,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  TextButton(
-                    onPressed: () {
-                      setState(() => _error = null);
-                      _invoke('reload');
-                    },
-                    child: const Text('Retry'),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () {
+                          setState(() => _error = null);
+                          _invoke('reload');
+                        },
+                        child: Text(context.tr('Retry')),
+                      ),
+                      if (widget.onConfigure != null)
+                        TextButton(
+                          onPressed: widget.onConfigure,
+                          child: Text(context.tr('Wi-Fi setup')),
+                        ),
+                    ],
                   ),
-                  if (widget.onConfigure != null)
-                    TextButton(
-                      onPressed: widget.onConfigure,
-                      child: const Text('Wi-Fi setup'),
-                    ),
                 ],
               ),
             ),
@@ -277,11 +306,7 @@ class _DeviceWebViewState extends State<DeviceWebView> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.public,
-                            size: 40,
-                            color: orcaAccent,
-                          ),
+                          const Icon(Icons.public, size: 40, color: orcaAccent),
                           const SizedBox(height: 12),
                           Text(
                             widget.title,

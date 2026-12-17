@@ -18,7 +18,7 @@ from android_ndk import ANDROID_SDKS, clang_bin, cmake_common_args, find_ndk, ho
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "Vendor/BambuStudio"  # Retained, verified mobile dependency recipes.
 ORCA = ROOT / "Vendor/OrcaSlicer"
-ORCA_PACKAGES = {"CGAL", "Eigen", "JPEG", "Draco", "OCCT", "EXPAT"}
+ORCA_PACKAGES = {"CGAL", "Eigen", "JPEG", "Draco", "OCCT", "EXPAT", "PNG"}
 CACHE = ROOT / "Build/downloads"
 SOURCES = ROOT / "Build/dependency-sources"
 TOOLS = ROOT / ".tools/bin"
@@ -30,6 +30,9 @@ def run(args, *, cwd=None, env=None, log=None):
 def recipe(name):
     source = ((ORCA if name in ORCA_PACKAGES else UPSTREAM) / "deps" / name / (name + ".cmake")).read_text()
     source = "\n".join(line for line in source.splitlines() if not line.lstrip().startswith("#"))
+    if name == "FREETYPE":
+        return ("https://github.com/freetype/freetype/archive/refs/tags/VER-2-14-3.tar.gz",
+                "dc49de6b01a266eef4876a4dd34d9842c475d3e28ff2eff63bd2fb760ab56261")
     if name == "MPFR":
         return ("https://www.mpfr.org/mpfr-3.1.6/mpfr-3.1.6.tar.bz2", "cf4f4b2d80abb79e820e78c8077b6725bbbb4e8f41896783c899087be0e94068")
     if name == "Assimp":
@@ -46,7 +49,6 @@ PATCHES = {
     "OCCT": ["0001-BRepMesh-seam-pcurve-selection.patch", "0002-BRepGraph-MSVC-ARM64-ICE-workaround.patch"],
     "OpenCV": ["0001-OpenCV-fix.patch", "0002-clang19-macos.patch"],
     "Assimp": ["0001-FBX-fix-negative-TypedIndex-OOB.patch", "0002-glTF1-fix-index-accessor-type-confusion-OOB.patch"],
-    "PNG": ["0002-clang19-macos.patch"],
 }
 
 def fetch(name):
@@ -187,7 +189,7 @@ def main():
                 ]
         fingerprint = hashlib.sha256(json.dumps([recipe(name), common, pkg_options], sort_keys=True).encode()).hexdigest()
         if marker.exists() and marker.read_text() == fingerprint: continue
-        if name in ORCA_PACKAGES and build.exists() and not (build / ".orca-source").exists():
+        if build.exists() and (name in {"FREETYPE", "PNG"} or (name in ORCA_PACKAGES and not (build / ".orca-source").exists())):
             shutil.rmtree(build)
         build.mkdir(parents=True, exist_ok=True)
         if name in ORCA_PACKAGES: (build / ".orca-source").touch()

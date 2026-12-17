@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:plate_studio/features/device/ams_controls.dart';
 import 'package:plate_studio/features/device/printer_controller.dart';
 
@@ -39,9 +40,12 @@ class _FakePrinter extends PrinterController {
       commands.add(Map<String, Object?>.from(options));
 }
 
-Widget sheet(PrinterController p) {
+Widget sheet(PrinterController p, [String language = 'en']) {
   addTearDown(p.dispose);
   return MaterialApp(
+    locale: Locale(language),
+    supportedLocales: [Locale(language)],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
     home: Scaffold(
       body: SingleChildScrollView(child: AmsControls(printer: p)),
     ),
@@ -72,6 +76,34 @@ void main() {
     expect(find.text('Load'), findsNothing);
     expect(p.commands, isEmpty);
   });
+
+  testWidgets(
+    'Spanish tray control localizes validation and preserves material',
+    (t) async {
+      final p = _FakePrinter(
+        trays: [
+          {
+            'id': '0',
+            'tray': [
+              {'id': '0', 'tray_type': 'Unknown', 'remain': 43},
+            ],
+          },
+        ],
+      );
+      await t.pumpWidget(sheet(p, 'es'));
+      await t.pumpAndSettle();
+      expect(find.text('AMS 1 · 1 · Unknown'), findsOneWidget);
+      expect(find.text('Queda el 43 %'), findsOneWidget);
+      await t.tap(find.widgetWithText(TextButton, 'Cargar'));
+      await t.pumpAndSettle();
+      expect(find.text('Cargar AMS 1 · 1'), findsOneWidget);
+      await t.enterText(find.byType(TextField), '100');
+      await tapInDialog(t, 'Cargar');
+      await t.pumpAndSettle();
+      expect(find.text('Introduce entre 170 y 320 °C'), findsOneWidget);
+      expect(p.commands, isEmpty);
+    },
+  );
 
   testWidgets('load validates 170–320 and sends slot with extruder', (t) async {
     final p = _FakePrinter();

@@ -1,3 +1,4 @@
+import 'package:plate_studio/l10n/strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../../platform/model_viewport.dart';
@@ -38,19 +39,23 @@ class PlateToolbar extends StatelessWidget {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _button('close', 'Remove build plate', onRemove),
+        _button('close', context.tr('Remove build plate'), onRemove),
         const SizedBox(height: 3),
-        _button('orient', 'Auto orient', onOrient),
+        _button('orient', context.tr('Auto orient'), onOrient),
         const SizedBox(height: 3),
-        _button('arrange', 'Arrange objects on the build plate', onArrange),
+        _button(
+          'arrange',
+          context.tr('Arrange objects on the build plate'),
+          onArrange,
+        ),
         const SizedBox(height: 3),
         _button(
           locked ? 'locked' : 'unlocked',
-          locked ? 'Unlock build plate' : 'Lock build plate',
+          context.tr(locked ? 'Unlock build plate' : 'Lock build plate'),
           onLock,
         ),
         const SizedBox(height: 3),
-        _button('settings', 'Plate settings', onSettings),
+        _button('settings', context.tr('Plate settings'), onSettings),
       ],
     ),
   );
@@ -88,29 +93,36 @@ class PlateToolbar extends StatelessWidget {
       return const [];
     }
 
-    final suffix = plateLabel == null ? '' : ' ($plateLabel)';
     final items = <(String, String, VoidCallback?)>[
       (
         'close',
-        plateLabel == null ? 'Remove build plate' : 'Remove $plateLabel',
+        plateLabel == null ? 'Remove build plate' : 'Remove {0}',
         onRemove,
       ),
-      ('orient', 'Auto orient$suffix', onOrient),
+      (
+        'orient',
+        plateLabel == null ? 'Auto orient' : 'Auto orient ({0})',
+        onOrient,
+      ),
       (
         'arrange',
         plateLabel == null
             ? 'Arrange objects on the build plate'
-            : 'Arrange objects on $plateLabel',
+            : 'Arrange objects on {0}',
         onArrange,
       ),
       (
         locked ? 'locked' : 'unlocked',
         plateLabel == null
             ? (locked ? 'Unlock build plate' : 'Lock build plate')
-            : (locked ? 'Unlock $plateLabel' : 'Lock $plateLabel'),
+            : (locked ? 'Unlock {0}' : 'Lock {0}'),
         onLock,
       ),
-      ('settings', 'Plate settings$suffix', onSettings),
+      (
+        'settings',
+        plateLabel == null ? 'Plate settings' : 'Plate settings ({0})',
+        onSettings,
+      ),
     ];
 
     final plateOpacity = layout.active ? 1.0 : 0.78;
@@ -133,21 +145,26 @@ class PlateToolbar extends StatelessWidget {
                   key: ValueKey('plate-${layout.plate}-icon-${items[i].$1}'),
                   width: stripWidth,
                   height: stripWidth,
-                  child: Tooltip(
-                    message: items[i].$2,
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(4),
-                        onTap: items[i].$3,
-                        child: Opacity(
-                          opacity:
-                              (items[i].$3 == null ? 0.45 : 1.0) * plateOpacity,
-                          child: SvgPicture.asset(
-                            'assets/icons/plate/${items[i].$1}.svg',
-                            width: stripWidth,
-                            height: stripWidth,
-                            excludeFromSemantics: true,
+                  child: Builder(
+                    builder: (context) => Tooltip(
+                      message: context.tr(items[i].$2, [
+                        if (plateLabel != null) context.plateName(plateLabel),
+                      ]),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(4),
+                          onTap: items[i].$3,
+                          child: Opacity(
+                            opacity:
+                                (items[i].$3 == null ? 0.45 : 1.0) *
+                                plateOpacity,
+                            child: SvgPicture.asset(
+                              'assets/icons/plate/${items[i].$1}.svg',
+                              width: stripWidth,
+                              height: stripWidth,
+                              excludeFromSemantics: true,
+                            ),
                           ),
                         ),
                       ),
