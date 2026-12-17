@@ -30,8 +30,8 @@ runner.build_configurations.each do |config|
     config.build_settings['DEVELOPMENT_TEAM[sdk=iphoneos*]'] = '$(BAMBU_SIGNING_TEAM)'
     config.build_settings['PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]'] = '$(BAMBU_PROVISIONING_PROFILE)'
   end
-  if ARGV.include?('--link-engine')
-    config.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '"$(PROJECT_DIR)/../../Build/$(PLATFORM_NAME)/libPlateBambu.a"',
+  unless ffi_exports.empty?
+    config.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '"$(PROJECT_DIR)/PrinterTLS/$(PLATFORM_NAME)/libPrinterTLS.a"',
       "-Wl,-u,#{ffi_exports.join(',-u,')}",
       '-lc++', '-lz', '-lexpat', '-liconv', '-framework', 'ModelIO', '-framework', 'CoreText', '-framework', 'Accelerate']
   end

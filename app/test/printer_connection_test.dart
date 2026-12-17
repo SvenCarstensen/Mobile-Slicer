@@ -1,12 +1,45 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/print_settings.dart';
 import 'package:plate_studio/domain/printer_connection.dart';
 import 'package:plate_studio/features/studio/printer_connection_dialog.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'package:plate_studio/main.dart';
+import 'package:plate_studio/services/bambu/lan.dart';
 import 'package:plate_studio/services/printer_connection_store.dart';
+
+const _bambu = PrinterConnectionConfig(
+  hostType: PrintHostType.bambuLan,
+  host: ' 192.168.1.42 ',
+  serialNumber: ' TESTPRINTER ',
+  accessCode: ' Fixture9 ',
+);
+
+class _LanProbe extends BambuLan {
+  final Future<void> Function(Map<String, Object?>)? connect;
+  final Future<void> Function()? disconnect;
+  final operations = <String>[];
+
+  _LanProbe({this.connect, this.disconnect});
+
+  @override
+  Future<Map<String, dynamic>> call(Map<String, Object?> request) async {
+    final operation = request['operation'] as String;
+    operations.add(operation);
+    switch (operation) {
+      case 'connect':
+        await connect?.call(request);
+      case 'disconnect':
+        await disconnect?.call();
+      default:
+        throw StateError('Unexpected operation');
+    }
+    return {};
+  }
+}
 
 class _MemoryConnectionStore extends PrinterConnectionStore {
   Map<String, PrinterConnectionConfig> stored = const {};
@@ -90,6 +123,147 @@ void main() {
       expect(decoded[PrinterProfile.p1s.id]?.accessCode, '12345678');
       expect(decoded['other']?.hostType, PrintHostType.moonraker);
       expect(decoded['other']?.apiKey, 'secret-key');
+    },
+  );
+
+  test(
+    'Bambu Wi-Fi test authenticates on a new LAN session and disconnects',
+    () async {
+      final probes = <_LanProbe>[];
+      _LanProbe create() {
+        final probe = _LanProbe(
+          connect: (request) async {
+            expect(request, {
+              'operation': 'connect',
+              'host': '192.168.1.42',
+              'serial': 'TESTPRINTER',
+              'code': 'Fixture9',
+            });
+          },
+        );
+        probes.add(probe);
+        return probe;
+      }
+
+      for (var i = 0; i < 2; i++) {
+        final result = await testPrinterWifiConnection(
+          _bambu,
+          createLan: create,
+        );
+        expect(result.ok, true);
+        expect(result.message, 'Connected via Bambu Lab LAN.');
+      }
+      expect(probes.map((probe) => probe.operations), [
+        ['connect', 'disconnect'],
+        ['connect', 'disconnect'],
+      ]);
+      expect(_bambu.testUri(), isNull);
+    },
+  );
+
+  test(
+    'Bambu Wi-Fi validation does not open a session for invalid settings',
+    () async {
+      for (final (config, error) in [
+        (
+          _bambu.copyWith(host: 'printer.example.com'),
+          'Use a local printer address.',
+        ),
+        (_bambu.copyWith(host: '8.8.8.8'), 'Use a local printer address.'),
+        (
+          _bambu.copyWith(host: 'https://192.168.1.42'),
+          'Use a local printer address.',
+        ),
+        (
+          _bambu.copyWith(serialNumber: 'wrong id'),
+          'Enter the printer serial number.',
+        ),
+        (_bambu.copyWith(accessCode: 'short'), 'Enter the LAN access code.'),
+      ]) {
+        final result = await testPrinterWifiConnection(
+          config,
+          createLan: () =>
+              throw StateError('Unexpected creation of a LAN session'),
+        );
+        expect(result.ok, false);
+        expect(result.message, error);
+      }
+      expect(_bambu.copyWith(host: 'printer.LOCAL').validate(), isNull);
+      expect(_bambu.copyWith(host: 'printer.home.arpa').validate(), isNull);
+      expect(_bambu.copyWith(host: 'fd00::10').validate(), isNull);
+    },
+  );
+
+  test(
+    'Bambu Wi-Fi probe always disconnects and suppresses transport errors',
+    () async {
+      for (final error in [
+        const HandshakeException('TLS identity rejected for TESTPRINTER'),
+        StateError('MQTT authentication rejected access code Fixture9'),
+      ]) {
+        final probe = _LanProbe(connect: (_) async => throw error);
+        final result = await testPrinterWifiConnection(
+          _bambu,
+          createLan: () => probe,
+        );
+        expect(result.ok, false);
+        expect(result.message, startsWith('Unable to connect.'));
+        expect(result.message, isNot(contains('TESTPRINTER')));
+        expect(result.message, isNot(contains('Fixture9')));
+        expect(probe.operations, ['connect', 'disconnect']);
+      }
+
+      final probe = _LanProbe(
+        disconnect: () async => throw StateError('Fixture9'),
+      );
+      final result = await testPrinterWifiConnection(
+        _bambu,
+        createLan: () => probe,
+      );
+      expect(result.ok, false);
+      expect(result.message, isNot(contains('Fixture9')));
+      expect(probe.operations, ['connect', 'disconnect']);
+    },
+  );
+
+  testWidgets(
+    'Bambu Wi-Fi test times out, disconnects, and localizes the result',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 900);
+      addTearDown(tester.view.reset);
+      final pending = Completer<void>();
+      final probe = _LanProbe(connect: (_) => pending.future);
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('de'),
+          supportedLocales: const [Locale('de')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: Scaffold(
+            body: PrinterConnectionDialog(
+              printer: PrinterProfile.p1s,
+              initial: _bambu,
+              tester: (config) =>
+                  testPrinterWifiConnection(config, createLan: () => probe),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('wifi-test-button')));
+      await tester.pump();
+      expect(probe.operations, ['connect']);
+      final code = find.byKey(const Key('wifi-access-code-field'));
+      expect(tester.widget<TextField>(code).readOnly, true);
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pumpAndSettle();
+      expect(probe.operations, ['connect', 'disconnect']);
+      expect(find.textContaining('Verbindung fehlgeschlagen.'), findsOneWidget);
+      expect(tester.widget<TextField>(code).readOnly, false);
+      await tester.enterText(code, 'Another9');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('wifi-test-banner')), findsNothing);
+      pending.complete();
     },
   );
 
@@ -181,10 +355,20 @@ void main() {
       // Default for Bambu Lab P1S is Bambu Lab LAN with serial & access code fields.
       expect(find.byKey(const Key('wifi-serial-field')), findsOneWidget);
       expect(find.byKey(const Key('wifi-access-code-field')), findsOneWidget);
+      expect(find.byKey(const Key('wifi-host-type')), findsNothing);
+      expect(find.byKey(const Key('wifi-apikey-field')), findsNothing);
+      await tester.tap(find.byTooltip('Close'));
+      await tester.pumpAndSettle();
+      final httpPrinter = PrinterProfile.values.firstWhere((p) => !p.isBambu);
+      await tester.runAsync(() => c.changePrinter(httpPrinter));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('sidebar-printer-wifi')));
+      await tester.pumpAndSettle();
 
-      // Switch to PrusaLink and verify Authorization Type toggles between API Key & HTTP Digest.
+      // A non-Bambu preset offers the HTTP hosts and has no Bambu credentials.
       await tester.tap(find.byKey(const Key('wifi-host-type')));
       await tester.pumpAndSettle();
+      expect(find.text('Bambu Lab LAN'), findsNothing);
       await tester.tap(find.text('PrusaLink').last);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('wifi-auth-type')), findsOneWidget);
@@ -197,6 +381,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('wifi-user-field')), findsOneWidget);
       expect(find.byKey(const Key('wifi-password-field')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('wifi-user-field')),
+        'fixture-user',
+      );
+      await tester.enterText(
+        find.byKey(const Key('wifi-password-field')),
+        'fixture-password',
+      );
 
       // Switch to Flashforge and verify Flashforge serial number field appears.
       await tester.tap(find.byKey(const Key('wifi-host-type')));
@@ -237,6 +429,9 @@ void main() {
       expect(c.activePrinterConnection?.hostType, PrintHostType.moonraker);
       expect(c.activePrinterConnection?.host, 'http://192.168.1.77');
       expect(c.activePrinterConnection?.apiKey, 'klipper-token');
+      expect(c.activePrinterConnection?.username, isEmpty);
+      expect(c.activePrinterConnection?.password, isEmpty);
+      expect(c.activePrinterConnection?.accessCode, isEmpty);
       expect(store.stored[c.printer.id]?.hostType, PrintHostType.moonraker);
 
       // Reopen dialog and remove the saved connection.
@@ -263,7 +458,7 @@ void main() {
           theme: ThemeData.dark(),
           home: Scaffold(
             body: PrinterConnectionDialog(
-              printer: PrinterProfile.p1s,
+              printer: PrinterProfile.values.firstWhere((p) => !p.isBambu),
               initial: const PrinterConnectionConfig(
                 hostType: PrintHostType.moonraker,
                 host: 'http://192.168.1.90',

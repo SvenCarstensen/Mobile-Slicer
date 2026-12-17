@@ -579,9 +579,14 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         sampDesc.minFilter = .linear; sampDesc.magFilter = .linear; sampDesc.mipFilter = .linear
         sampDesc.maxAnisotropy = 8; sampDesc.sAddressMode = .clampToEdge; sampDesc.tAddressMode = .clampToEdge
         iconSampler = device.makeSamplerState(descriptor: sampDesc)
+        #if STORE_CLIENT
+        iconTexture = nil
+        #else
         iconTexture = PlateRenderer.loadIconAtlasTexture(device: device)
+        #endif
         super.init(); rebuildBed()
     }
+    #if !STORE_CLIENT
     private static func loadIconAtlasTexture(device: MTLDevice) -> MTLTexture? {
         let key = FlutterDartProject.lookupKey(forAsset: "assets/icons/plate/plate_icons_atlas.png")
         let bundles = [Bundle.main, Bundle(for: PlateRenderer.self)]
@@ -597,6 +602,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
             .origin: MTKTextureLoader.Origin.topLeft,
         ])
     }
+    #endif
     func update(_ args: [String: Any], replaceMesh: Bool) {
         cancelPaint()
         configurePainting(args)
@@ -944,6 +950,9 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         return verts
     }
     func pickPlateAction(_ point: CGPoint, size: CGSize, enabledOnly: Bool = true) -> PlateActionHit? {
+        #if STORE_CLIENT
+        return nil
+        #else
         guard let b = plateBounds(), plateCount > 0, let (origin, dir) = ray(point, size: size), abs(dir.y) > 1e-6 else { return nil }
         let t = (0.06 - origin.y) / dir.y
         guard t > 0 && t.isFinite else { return nil }
@@ -968,6 +977,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
             }
         }
         return nil
+        #endif
     }
     private func modelMatrix(for id: String?) -> simd_float4x4 {
         var matrix = modelMatrix

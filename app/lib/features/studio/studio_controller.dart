@@ -1,3 +1,4 @@
+import '../../store_client.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -22,16 +23,17 @@ import '../../domain/printer_connection.dart';
 import '../../domain/preset_catalog.dart';
 import '../../domain/toolpath.dart';
 import '../../services/slicer_engine.dart';
+import '../../services/profile_assets.dart';
+import '../../services/slicing_server_settings.dart';
+import '../../services/remote_engine.dart';
 import '../../services/workspace_engine.dart';
 import '../../services/user_presets.dart';
 import '../../services/portable_settings.dart';
-import '../../services/portable_fields.g.dart';
 import '../../services/work_files.dart';
 import '../../services/printer_selection.dart';
 import '../../services/printer_connection_store.dart';
 import '../../services/print_host_client.dart';
 import '../device/printer_controller.dart';
-import '../device/cloud_controller.dart';
 
 class StudioController extends ChangeNotifier {
   StudioController({
@@ -474,18 +476,23 @@ class StudioController extends ChangeNotifier {
   PrinterSetupStore? setupStore;
   PrinterConnectionStore? connectionStore;
   Map<String, PrinterConnectionConfig> printerConnections = const {};
-  PrinterConnectionConfig? get activePrinterConnection =>
-      printerConnections[printer.id];
+  PrinterConnectionConfig? get activePrinterConnection {
+    final active = printerConnections[printer.id];
+    if (active == null ||
+        (active.hostType == PrintHostType.bambuLan) != printer.isBambu) {
+      return null;
+    }
+    return active;
+  }
 
   /// Whether the active printer has a configured or active network connection
   /// (Bambu Lab LAN or an OrcaSlicer Wi-Fi print host).
   bool get hasNetworkPrinter =>
-      network.connected || activePrinterConnection != null;
+      (printer.isBambu && network.connected) || activePrinterConnection != null;
 
-  /// Whether the active network connection supports direct G-code/3MF upload
-  /// and remote print start from the app.
+  /// Bambu accepts a LAN file transfer only. Other hosts may start jobs.
   bool get supportsDirectPrintUpload {
-    if (network.connected) return true;
+    if (printer.isBambu && network.connected) return true;
     final type = activePrinterConnection?.hostType;
     if (type == null) return false;
     return switch (type) {
@@ -514,14 +521,23 @@ class StudioController extends ChangeNotifier {
     bool connectedLanOnly = false,
   }) {
     final connection = activePrinterConnection;
-    final lan = hostOnly ? null : network.printDestination;
-    final useLan =
-        !hostOnly &&
-        (lan != null || connection?.hostType == PrintHostType.bambuLan);
-    if (connectedLanOnly && lan == null) return null;
-    if (!hostOnly && network.connected && lan == null) return null;
-    if (useLan && lan == null && connection?.validate() != null) {
+    if (printer.isBambu && hostOnly || !printer.isBambu && connectedLanOnly) {
       return null;
+    }
+    final useLan = printer.isBambu;
+    final lan = useLan ? network.printDestination : null;
+    if (useLan) {
+      if (lan == null) {
+        if (connectedLanOnly ||
+            network.connected ||
+            connection == null ||
+            connection.hostType != PrintHostType.bambuLan ||
+            connection.validate() != null) {
+          return null;
+        }
+      } else if (network.model != printer.label) {
+        return null;
+      }
     }
     if (!useLan &&
         (connection?.normalizedBaseUri() == null ||
@@ -533,13 +549,18 @@ class StudioController extends ChangeNotifier {
             }.contains(connection?.hostType))) {
       return null;
     }
-    final path = useLan ? printPackage : output;
+    final path = output;
     if (path == null) return null;
+    if (useLan &&
+        (!path.toLowerCase().endsWith('.gcode') ||
+            (hasImportedGcode && !_validLanFileName(_importedGcodeName)))) {
+      return null;
+    }
     return (
       path: path,
       project: projectName,
-      imported: !useLan && hasImportedGcode,
-      importedName: !useLan && hasImportedGcode ? _importedGcodeName : null,
+      imported: hasImportedGcode,
+      importedName: hasImportedGcode ? _importedGcodeName : null,
       importedProjectProfile: _importedProjectProfile,
       process: processName,
       materials: filamentNames.join(', '),
@@ -564,7 +585,10 @@ class StudioController extends ChangeNotifier {
     );
     if (selection == null) return null;
     try {
-      final digest = await _printDigest(selection.path);
+      final digest = await _printDigest(
+        selection.path,
+        plainGcode: selection.useLan,
+      );
       if (_disposed ||
           busy ||
           network.busy ||
@@ -585,25 +609,98 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  static bool _validLanFileName(String? name) =>
+      name != null &&
+      name.length > 6 &&
+      name.length <= 255 &&
+      name.toLowerCase().endsWith('.gcode') &&
+      !RegExp(
+        r'[\x00-\x1f\x7f-\x9f/\\\u202a-\u202e\u2066-\u2069]',
+      ).hasMatch(name);
+
+  /// Preview and slicing services are intentionally bypassed for an already
+  /// sliced file chosen on the standalone LAN page. Bind consent to both the
+  /// original bytes and the authenticated connection for the entire dialog.
+  Future<PrintJob?> prepareStandaloneGcode(XFile file) async {
+    if (_disposed || busy || network.busy) return null;
+    final destination = network.printDestination;
+    final model = network.model;
+    if (destination == null || model == null) return null;
+    if (!_validLanFileName(file.name)) {
+      error = 'Choose a plain .gcode file for Bambu LAN.';
+      return null;
+    }
+    error = null;
+    try {
+      final digest = await _printDigest(
+        file.path,
+        picked: file,
+        plainGcode: true,
+      );
+      if (_disposed ||
+          busy ||
+          network.busy ||
+          destination != network.printDestination ||
+          model != network.model) {
+        return null;
+      }
+      final _PrintSelection selection = (
+        path: file.path,
+        project: file.name.substring(0, file.name.length - 6),
+        imported: true,
+        importedName: file.name,
+        importedProjectProfile: false,
+        process: '',
+        materials: '',
+        layerHeight: '',
+        profile: printer,
+        revision: revision,
+        plate: activePlate,
+        connection: null,
+        lan: destination,
+        useLan: true,
+      );
+      return PrintJob._(this, selection, digest, false, true, file, model);
+    } on FormatException catch (e) {
+      error = e.message;
+    } on Exception {
+      error = 'The print file is unavailable.';
+    }
+    return null;
+  }
+
   Future<PrintHostActionResult> printToNetwork(
     PrintJob job, {
     bool start = true,
     bool acceptImported = false,
-    bool leveling = true,
-    List<int> amsMapping = const [],
   }) async {
     const changed = PrintHostActionResult(
       false,
       'The print file or printer connection changed. Review the job again.',
     );
     final selection = job._selection;
-    bool matchesSelection() =>
-        !_disposed &&
-        selection ==
-            _printSelection(
-              hostOnly: job._hostOnly,
-              connectedLanOnly: job._connectedLanOnly,
-            );
+    bool matchesSelection() {
+      if (_disposed) return false;
+      if (job._picked != null) {
+        return selection.useLan &&
+            selection.imported &&
+            selection.lan != null &&
+            selection.lan == network.printDestination &&
+            job._model == network.model;
+      }
+      return selection ==
+          _printSelection(
+            hostOnly: job._hostOnly,
+            connectedLanOnly: job._connectedLanOnly,
+          );
+    }
+
+    if (selection.useLan && start) {
+      return const PrintHostActionResult(
+        false,
+        'Start the print on the Bambu printer after upload.',
+      );
+    }
     if (busy ||
         network.busy ||
         job._owner != this ||
@@ -611,7 +708,9 @@ class StudioController extends ChangeNotifier {
         !matchesSelection()) {
       return changed;
     }
-    if (start && job.requiresCompatibilityApproval && !acceptImported) {
+    if ((selection.useLan || start) &&
+        job.requiresCompatibilityApproval &&
+        !acceptImported) {
       return const PrintHostActionResult(
         false,
         'Confirm printer compatibility for this job first.',
@@ -627,15 +726,20 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
     Directory? staging;
     try {
-      final source = File(selection.path);
-      staging = await source.parent.createTemp('print-job-');
-      final artifact = File(
-        '${staging.path}/job.${selection.useLan ? 'gcode.3mf' : 'gcode'}',
-      );
+      final parent = job._picked == null
+          ? File(selection.path).parent
+          : await _work.directory;
+      staging = await parent.createTemp('print-job-');
+      final artifact = File('${staging.path}/job.gcode');
       final copy = await artifact.open(mode: FileMode.writeOnly);
       final Digest digest;
       try {
-        digest = await _printDigest(source.path, copy: copy);
+        digest = await _printDigest(
+          selection.path,
+          picked: job._picked,
+          plainGcode: selection.useLan,
+          copy: copy,
+        );
       } finally {
         await copy.close();
       }
@@ -673,31 +777,20 @@ class StudioController extends ChangeNotifier {
         }
         if (selection != _printSelection()?.withLanRemoved()) return changed;
       }
-      if (destination != network.printDestination ||
-          network.model != selection.profile.label ||
-          (start &&
-              const {
-                'RUNNING',
-                'PAUSE',
-                'PREPARE',
-              }.contains(network.telemetry['gcode_state']))) {
-        return const PrintHostActionResult(
-          false,
-          'Check the connected printer, its profile, and any active print job.',
-        );
+      if (network.busy ||
+          destination != network.printDestination ||
+          network.model != (job._model ?? selection.profile.label)) {
+        return changed;
       }
       await network.sendPrint(
         artifact.path,
-        selection.project,
-        start: start,
-        amsMapping: List.unmodifiable(amsMapping),
-        leveling: leveling,
+        job.fileName,
+        start: false,
         expectedDestination: destination,
       );
+      if (_disposed || destination != network.printDestination) return changed;
       error = network.error;
-      status =
-          error ??
-          (start ? 'Confirmed print job sent.' : 'Print file uploaded.');
+      status = error ?? 'Print file uploaded.';
       return PrintHostActionResult(error == null, status);
     } on FileSystemException {
       return changed;
@@ -713,19 +806,36 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  static Future<Digest> _printDigest(String path, {RandomAccessFile? copy}) =>
-      sha256.bind(_printBytes(path, copy: copy)).single;
+  static Future<Digest> _printDigest(
+    String path, {
+    RandomAccessFile? copy,
+    XFile? picked,
+    required bool plainGcode,
+  }) => sha256
+      .bind(
+        _printBytes(path, picked: picked, copy: copy, plainGcode: plainGcode),
+      )
+      .single;
 
   static Stream<List<int>> _printBytes(
     String path, {
     RandomAccessFile? copy,
+    XFile? picked,
+    required bool plainGcode,
   }) async* {
     const maxBytes = 512 * 1024 * 1024;
     var size = 0;
-    await for (final chunk in File(path).openRead()) {
+    await for (final chunk in picked?.openRead() ?? File(path).openRead()) {
       size += chunk.length;
       if (size > maxBytes) {
         throw const FormatException('Print files must not exceed 512 MB.');
+      }
+      // Reject common binary containers before showing a LAN confirmation.
+      // FTPS also enforces a complete text check immediately before transfer.
+      if (plainGcode && chunk.contains(0)) {
+        throw const FormatException(
+          'Choose a plain .gcode file for Bambu LAN.',
+        );
       }
       if (copy != null) await copy.writeFrom(chunk);
       yield chunk;
@@ -1129,9 +1239,25 @@ class StudioController extends ChangeNotifier {
   Toolpath? toolpath;
   MeshData? renderedMesh;
   final network = PrinterController();
-  final cloud = CloudController();
   String? printPackage;
   final _slicer = SlicerEngine();
+  final slicingServer = SlicingServerSettings.instance;
+  bool get needsSlicingServer =>
+      slicingServer.useRemote && slicingServer.config == null;
+
+  Future<void> refreshSlicingServer() async {
+    if (_disposed || busy) return;
+    if (Platform.isIOS) {
+      await _run(
+        'Loading preset …',
+        () => _applyProfileSchema(checkCompatibility: true),
+      );
+    } else {
+      if (error == serverRequired.message) error = null;
+      notifyListeners();
+    }
+  }
+
   final WorkspaceEngine _native;
   final List<_Snapshot> _undo = [], _redo = [];
   SceneObject? get selection => _selectedIds.length == 1
@@ -1160,15 +1286,22 @@ class StudioController extends ChangeNotifier {
     _slicer.cancel();
     unawaited(_work.close());
     network.dispose();
-    cloud.dispose();
     super.dispose();
   }
 
   Future<void> initialize({bool restoreSavedPrinter = false}) async {
     busy = true;
     try {
-      await cloud.restore();
+      await slicingServer.load();
       catalog = await PresetCatalog.load();
+      if (storeClient) {
+        await loadProfileFields();
+        PrinterProfile.loadServerPrinters(catalog!.machines);
+        printer = PrinterProfile.values.firstWhere(
+          (p) => p.id == printer.id,
+          orElse: () => PrinterProfile.values.first,
+        );
+      }
       if ((setupStore == null || connectionStore == null) &&
           (Platform.isIOS || Platform.isAndroid)) {
         final docs = await getApplicationDocumentsDirectory();
@@ -1254,8 +1387,14 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> savePrinterConnection(PrinterConnectionConfig config) =>
-      _changeConnection(printer.id, config);
+  Future<void> savePrinterConnection(PrinterConnectionConfig config) async {
+    if ((config.hostType == PrintHostType.bambuLan) != printer.isBambu) {
+      error = 'The print profile does not match the connected printer model.';
+      notifyListeners();
+      return;
+    }
+    await _changeConnection(printer.id, config);
+  }
 
   Future<void> clearPrinterConnection() => _changeConnection(printer.id, null);
 
@@ -1297,15 +1436,23 @@ class StudioController extends ChangeNotifier {
 
   Future<void> _loadProfile() async {
     await catalog?.loadForPrinter(printer.vendor);
-    baseProfile =
-        (jsonDecode(
-              await rootBundle.loadString('assets/profiles/${printer.id}.json'),
-            )
-            as Map<String, dynamic>);
+    baseProfile = await profileAsset('${printer.id}.json');
     _normalizeMultiColorProfile(initToolheads: true);
     processName = baseProfile['print_settings_id'] as String;
     filamentName =
         (baseProfile['filament_settings_id'] as List).first as String;
+    await _applyProfileSchema(checkCompatibility: true);
+  }
+
+  Future<void> _applyProfileSchema({bool checkCompatibility = false}) async {
+    if (checkCompatibility) catalog?.acceptedIds = null;
+    if (Platform.isIOS && needsSlicingServer) {
+      fields = [];
+      values = {};
+      filamentKeys = {};
+      processKeys = {};
+      return;
+    }
     if (Platform.isIOS || Platform.isAndroid) {
       final path = await _profileFile();
       final data = await _native.call({'operation': 'schema', 'profile': path});
@@ -1314,13 +1461,13 @@ class StudioController extends ChangeNotifier {
           .toSet();
       fields = (data['fields'] as List)
           .cast<Map<String, dynamic>>()
-          .where((f) => portableFields.contains(f['key']))
+          .where((f) => allowedProfileFields.contains(f['key']))
           .toList();
       processKeys = (data['processKeys'] as List? ?? []).cast<String>().toSet();
       values = portableSettings(
         Map<String, String>.from(data['values'] as Map),
       );
-      if (catalog != null) {
+      if (checkCompatibility && catalog != null) {
         final compatible = await _native.call({
           'operation': 'compatible_presets',
           'profile': path,
@@ -2235,23 +2382,8 @@ class StudioController extends ChangeNotifier {
   }
 
   Future<void> _refreshSchema() async {
-    if (!Platform.isIOS && !Platform.isAndroid) return;
     try {
-      final data = await _native.call({
-        'operation': 'schema',
-        'profile': await _profileFile(),
-      });
-      filamentKeys = (data['filamentKeys'] as List? ?? [])
-          .cast<String>()
-          .toSet();
-      fields = (data['fields'] as List)
-          .cast<Map<String, dynamic>>()
-          .where((f) => portableFields.contains(f['key']))
-          .toList();
-      processKeys = (data['processKeys'] as List? ?? []).cast<String>().toSet();
-      values = portableSettings(
-        Map<String, String>.from(data['values'] as Map),
-      );
+      await _applyProfileSchema();
       notifyListeners();
     } catch (e) {
       error = e.toString();
@@ -2931,7 +3063,9 @@ class StudioController extends ChangeNotifier {
       throw const FormatException('The project exceeds 600,000 triangles.');
     }
     if (objects.length >= _maxImportVolumes) {
-      throw const FormatException('The project contains too many volumes.');
+      throw const FormatException(
+        'Reduce the number of model volumes and try again.',
+      );
     }
   }
 
@@ -3960,7 +4094,7 @@ class StudioController extends ChangeNotifier {
           if (rawObjects.length + (tablet == null ? objects.length : 0) >
               _maxImportVolumes) {
             throw const FormatException(
-              'The project contains too many volumes.',
+              'Reduce the number of model volumes and try again.',
             );
           }
           var remainingTriangles =
@@ -4181,7 +4315,7 @@ class StudioController extends ChangeNotifier {
               : 'Geometry imported';
           notice =
               tablet == null && detected.is3mf && hasUnimportedDesktopFeatures
-              ? result['notice'] as String?
+              ? 'Face painting from the 3MF was skipped during import.'
               : null;
         } finally {
           if (await source.exists()) {
@@ -4209,6 +4343,11 @@ class StudioController extends ChangeNotifier {
 
   Future<void> _slicePlates(List<int> indices) async {
     if (busy || indices.isEmpty) return;
+    if (needsSlicingServer) {
+      error = serverRequired.message;
+      notifyListeners();
+      return;
+    }
     exitAssemblyView();
     final problems = [
       for (final i in indices)
@@ -4246,7 +4385,11 @@ class StudioController extends ChangeNotifier {
           var offset = 0;
           final parts = <Map<String, Object?>>[];
           for (final item in items) {
-            parts.add(item.metadata(offset));
+            final part = item.metadata(offset);
+            if (slicingServer.useRemote) {
+              part['settings'] = portableSettings(item.overrides);
+            }
+            parts.add(part);
             offset += item.mesh.triangleCount;
           }
           if (_cancel || _disposed) throw SlicingCancelled();
@@ -4287,17 +4430,23 @@ class StudioController extends ChangeNotifier {
                 ) ??
                 15,
             'supports': setting('enable_support') == '1',
-            'overrides': sliceOverrides,
+            'overrides': slicingServer.useRemote
+                ? portableSettings(sliceOverrides)
+                : sliceOverrides,
           };
           String? target;
           late final Toolpath preview;
           try {
+            // The iPad receives its preview with the G-code. Android can
+            // process the downloaded G-code locally in either slicing mode.
+            if (Platform.isIOS) target = '${dir.path}/preview-${_id()}.json';
             await _slicer.slice(vertices, profile, jsonEncode(data), path, (p) {
+              if (_disposed) return;
               progress = (completed + p) / indices.length;
               notifyListeners();
-            });
+            }, preview: target);
             if (_cancel || _disposed) throw SlicingCancelled();
-            target = await _previewFile(path);
+            target ??= await _previewFile(path);
             preview = await compute(_parsePreviewFile, target);
             if (_cancel || _disposed) throw SlicingCancelled();
             plateSlices[index] = PlateSlice(
@@ -4652,6 +4801,8 @@ class PrintJob {
   final Digest _digest;
   final bool _hostOnly;
   final bool _connectedLanOnly;
+  final XFile? _picked;
+  final String? _model;
   bool _used = false;
 
   PrintJob._(
@@ -4659,20 +4810,22 @@ class PrintJob {
     this._selection,
     this._digest,
     this._hostOnly,
-    this._connectedLanOnly,
-  );
+    this._connectedLanOnly, [
+    this._picked,
+    this._model,
+  ]);
 
   bool get isBambuLan => _selection.useLan;
   bool get imported => _selection.imported;
   bool get importedProjectProfile => _selection.importedProjectProfile;
   bool get requiresCompatibilityApproval => imported || importedProjectProfile;
-  String get printerPreset => _selection.profile.presetName;
+  String get printerPreset => _model ?? _selection.profile.presetName;
   String get process => _selection.process;
   String get materials => _selection.materials;
   String get layerHeight => _selection.layerHeight;
   String get fileName => imported
       ? _selection.importedName ?? 'Imported.gcode'
-      : '${_selection.project}.gcode${isBambuLan ? '.3mf' : ''}';
+      : '${_selection.project}.gcode';
   String get destination {
     final connection = _selection.connection;
     if (isBambuLan) {

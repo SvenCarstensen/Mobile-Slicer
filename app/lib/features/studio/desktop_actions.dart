@@ -368,7 +368,7 @@ class _LayerProfilePainter extends CustomPainter {
     canvas.drawPath(
       path,
       Paint()
-        ..color = orcaAccent
+        ..color = studioAccent
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );

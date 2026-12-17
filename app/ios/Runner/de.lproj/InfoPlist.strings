@@ -1,1 +1,1 @@
-"NSLocalNetworkUsageDescription" = "Verbinde dich direkt mit deinen 3D-Druckern im lokalen Netzwerk (Bambu Lab, Klipper/Moonraker, OctoPrint, PrusaLink, Duet und andere OrcaSlicer-Druckserver), um den Status und die Weboberfläche aufzurufen, Dateien hochzuladen und Drucke zu steuern.";
+"NSLocalNetworkUsageDescription" = "Über dein lokales Netzwerk werden Modelle und Einstellungen an deinen Slicing-Server gesendet. Die App verbindet sich für Status, Kamera, Dateiübertragung und Drucksteuerung direkt mit deinen 3D-Druckern.";

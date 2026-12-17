@@ -1,14 +1,7 @@
 "camera_connecting" = "Connexion à la caméra…";
 "camera_decode_failed" = "Impossible de décoder l’image de la caméra. Reconnectez-vous.";
-"camera_format_unavailable" = "Impossible de lire le format de la caméra.";
+"camera_format_unavailable" = "L’application ne peut pas afficher ce format vidéo.";
 "camera_interrupted" = "Connexion à la caméra interrompue. Reconnectez-vous.";
-"camera_open_failed" = "Impossible d’ouvrir la caméra. Vérifiez la diffusion en direct sur le réseau local, le code d’accès et le mode de la caméra.";
-"cloud_login_busy" = "La fenêtre de connexion est déjà ouverte";
-"cloud_login_cancel" = "Annuler";
-"cloud_login_check_connection" = "Vérifiez votre connexion Internet et réessayez.";
-"cloud_login_title" = "Se connecter au compte Bambu";
-"cloud_login_try_again" = "Réessayer";
-"cloud_login_unreachable" = "La page de connexion est inaccessible";
-"cloud_login_window" = "La fenêtre de connexion est indisponible";
+"camera_open_failed" = "La vidéo en direct n’a pas démarré. Vérifiez les paramètres de la caméra sur le réseau local, le type de flux et le code d’accès.";
 "viewport_accessibility" = "Plateau d’impression 3D. Touchez un objet et maintenez le doigt ou l’Apple Pencil dessus pour le déplacer. Touchez longuement une zone vide du plateau pour ouvrir son menu. Faites glisser brièvement pour pivoter et pincez pour zoomer.";
 "viewport_unavailable" = "Impossible d’initialiser la vue 3D.";

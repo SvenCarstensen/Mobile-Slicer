@@ -433,7 +433,7 @@ extension _DesktopToolbarDialogs on _StudioScreenState {
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: Color(0xffefeff0),
+                color: studioText,
               ),
             ),
           ),
@@ -480,7 +480,7 @@ extension _DesktopToolbarDialogs on _StudioScreenState {
                       obj.name,
                       style: const TextStyle(
                         fontWeight: FontWeight.w600,
-                        color: orcaAccent,
+                        color: studioAccent,
                       ),
                     ),
                     const SizedBox(height: 8),

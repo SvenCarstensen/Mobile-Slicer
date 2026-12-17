@@ -4,8 +4,10 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
+import 'slicing_server_settings.dart';
+import 'remote_engine.dart';
 
-/// Identical C ABI on iOS and Android. The platform build supplies the library.
+/// Local job bindings are used only on Android.
 class NativeBindings {
   late final DynamicLibrary library = Platform.isAndroid
       ? DynamicLibrary.open('libplate_bambu.so')
@@ -62,10 +64,32 @@ class NativeBindings {
 class SlicingCancelled implements Exception {}
 
 class SlicerEngine {
+  SlicerEngine({SlicingServerSettings? settings})
+    : _settings = settings ?? SlicingServerSettings.instance;
+  final SlicingServerSettings _settings;
   final NativeBindings _bindings = NativeBindings();
+  RemoteEngine? _remote;
+  bool _active = false;
+  bool _cancelled = false;
   Pointer<Void>? _job;
-  String get version => _bindings.version().toDartString();
+  String get version {
+    if (Platform.isIOS) {
+      throw StateError('The iPad app requires a slicing server.');
+    }
+    return _bindings.version().toDartString();
+  }
+
+  Future<String> engineVersion() async {
+    await _settings.load();
+    if (Platform.isIOS || _settings.useRemote) {
+      return RemoteEngine.probe(_settings.config ?? (throw serverRequired));
+    }
+    return version;
+  }
+
   void cancel() {
+    _cancelled = true;
+    _remote?.cancel();
     final job = _job;
     if (job != null) _bindings.cancel(job);
   }
@@ -75,9 +99,44 @@ class SlicerEngine {
     String profile,
     String options,
     String output,
+    void Function(double) onProgress, {
+    String? preview,
+  }) async {
+    if (_active) throw StateError('A slicing job is already running.');
+    _active = true;
+    _cancelled = false;
+    try {
+      await _settings.load();
+      if (_cancelled) throw SlicingCancelled();
+      if (Platform.isIOS || _settings.useRemote) {
+        final remote = _remote = RemoteEngine(
+          _settings.config ?? (throw serverRequired),
+        );
+        return await remote.slice(
+          vertices,
+          profile,
+          options,
+          output,
+          onProgress,
+          preview: preview,
+        );
+      }
+      return await _localSlice(vertices, profile, options, output, onProgress);
+    } on RemoteCancelled {
+      throw SlicingCancelled();
+    } finally {
+      _remote = null;
+      _active = false;
+    }
+  }
+
+  Future<String> _localSlice(
+    Float32List vertices,
+    String profile,
+    String options,
+    String output,
     void Function(double) onProgress,
   ) async {
-    if (_job != null) throw StateError('A slicing job is already running.');
     final job = _bindings.create();
     if (job == nullptr) throw StateError('Not enough memory.');
     _job = job;

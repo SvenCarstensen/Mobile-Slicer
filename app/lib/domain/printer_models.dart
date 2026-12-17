@@ -1,4 +1,5 @@
 import 'print_settings.dart';
+import '../store_client.dart';
 
 /// Groups the flat printer/nozzle preset catalog by manufacturer and printer model
 /// so users can select models and configure nozzle diameters per model.
@@ -77,7 +78,7 @@ class PrinterModelGroup {
   /// All printer models grouped from [PrinterProfile.values], sorted by
   /// vendor display name then model name.
   static List<PrinterModelGroup> all() =>
-      _cached ??= groupProfiles(PrinterProfile.values);
+      storeClient ? groupProfiles(PrinterProfile.values) : _cached ??= groupProfiles(PrinterProfile.values);
 
   static List<PrinterModelGroup> groupProfiles(List<PrinterProfile> profiles) {
     final buckets = <String, List<PrinterProfile>>{};

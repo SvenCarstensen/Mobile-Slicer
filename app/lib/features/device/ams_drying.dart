@@ -1,3 +1,4 @@
+import '../../services/bambu/printer_protocol.dart';
 import 'package:flutter/material.dart';
 import 'package:plate_studio/l10n/strings.dart';
 import 'device_message.dart';
@@ -5,6 +6,8 @@ import 'printer_controller.dart';
 
 class AmsDryingPanel extends StatelessWidget {
   final PrinterController printer;
+  bool get _blocked =>
+      printer.busy || PrinterProtocol.requiresSignedCommands(printer.telemetry);
   const AmsDryingPanel({super.key, required this.printer});
   static String statusLabel(int status) => switch (status) {
     0 => 'Off',
@@ -122,7 +125,7 @@ class AmsDryingPanel extends StatelessWidget {
         ),
       ),
     );
-    if (approved == true && printer.connected && !printer.busy) {
+    if (approved == true && printer.connected && !_blocked) {
       await printer.control({
         'action': 'amsDrying',
         'ams': dryer['id'],
@@ -183,7 +186,7 @@ class AmsDryingPanel extends StatelessWidget {
                       FilledButton.icon(
                         onPressed:
                             !printer.connected ||
-                                printer.busy ||
+                                _blocked ||
                                 dryer['startable'] != true
                             ? null
                             : () => start(context, dryer),
@@ -193,7 +196,7 @@ class AmsDryingPanel extends StatelessWidget {
                       OutlinedButton(
                         onPressed:
                             !printer.connected ||
-                                printer.busy ||
+                                _blocked ||
                                 dryer['supported'] != true ||
                                 dryer['status'] == 0
                             ? null

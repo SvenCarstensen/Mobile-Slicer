@@ -13,6 +13,13 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   final gcode = <String, String>{};
   binding.reportData = {'gcode': gcode};
+  Future<Directory> outputDirectory() async {
+    if (!Platform.isIOS) return getApplicationDocumentsDirectory();
+    final dir = await Directory.systemTemp.createTemp('remote-slicing-');
+    addTearDown(() => dir.delete(recursive: true));
+    return dir;
+  }
+
   testWidgets(
     '2.5.4 respects printer chamber capability and omits the bed formula on non-Bambu machines',
     (tester) async {
@@ -64,7 +71,7 @@ void main() {
     testWidgets('${printer.label} exports with its actual upstream profile', (
       tester,
     ) async {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await outputDirectory();
       final profile = File('${dir.path}/test-${printer.id}.json');
       await profile.writeAsString(
         await rootBundle.loadString('assets/profiles/${printer.id}.json'),
@@ -125,7 +132,7 @@ void main() {
   testWidgets('a missing profile fails without creating output', (
     tester,
   ) async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await outputDirectory();
     final output = '${dir.path}/invalid-profile.gcode';
     await expectLater(
       SlicerEngine().slice(
@@ -135,15 +142,15 @@ void main() {
         output,
         (_) {},
       ),
-      throwsStateError,
+      Platform.isIOS ? throwsA(isA<FileSystemException>()) : throwsStateError,
     );
     expect(File(output).existsSync(), isFalse);
   });
 
-  testWidgets('native cancellation returns cleanly without a final file', (
+  testWidgets('cancellation returns cleanly without a final file', (
     tester,
   ) async {
-    final dir = await getApplicationDocumentsDirectory();
+    final dir = await outputDirectory();
     final profile = File('${dir.path}/cancel-profile.json');
     await profile.writeAsString(
       await rootBundle.loadString('assets/profiles/p1s.json'),

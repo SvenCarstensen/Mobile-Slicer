@@ -10,29 +10,29 @@ import simd
 /// messages. Gesture phases are supplied directly, without synthetic OS input.
 @MainActor
 final class RunnerTests: XCTestCase {
-  func testLegacyCloudPrintKeychainCleanupPreservesAccountSession() throws {
+  func testRetiredBambuSessionCleanupPreservesOtherKeychainEntries() throws {
     let service = "org.community.plateStudio.test." + UUID().uuidString
     func query(_ account: String) -> [String: Any] {
       [kSecClass as String: kSecClassGenericPassword,
        kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
     defer {
-      for account in ["signing", "pending-job", "session"] {
+      for account in ["signing", "pending-job", "session", "unrelated"] {
         SecItemDelete(query(account) as CFDictionary)
       }
     }
-    for account in ["signing", "pending-job", "session"] {
+    for account in ["signing", "pending-job", "session", "unrelated"] {
       var item = query(account)
       item[kSecValueData as String] = Data("disposable-test-data".utf8)
       item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
       XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess)
     }
     // Cleanup is idempotent and removes only the retired feature's entries.
-    MobileServices.removeLegacyCloudPrintData(service: service)
-    MobileServices.removeLegacyCloudPrintData(service: service)
-    for account in ["signing", "pending-job", "session"] {
+    MobileServices.removeRetiredAccountData(service: service)
+    MobileServices.removeRetiredAccountData(service: service)
+    for account in ["signing", "pending-job", "session", "unrelated"] {
       XCTAssertEqual(SecItemCopyMatching(query(account) as CFDictionary, nil),
-                     account == "session" ? errSecSuccess : errSecItemNotFound)
+                     account == "unrelated" ? errSecSuccess : errSecItemNotFound)
     }
   }
 
@@ -153,6 +153,14 @@ final class RunnerTests: XCTestCase {
     renderer.selected = "p0"
     XCTAssertTrue(renderer.isSelectedObjectAt(s0,size:size))
     XCTAssertEqual(renderer.beginMove(s0,size:size), "p0")
+  }
+
+  func testProjectedPlateControlsMatchTheHostArtwork() throws {
+    let (_, renderer) = try viewport(ViewportMessenger())
+    renderer.lastProjection = simd_float4x4(columns: (
+      SIMD4(0.002,0,0,0), SIMD4(0,0,-0.002,0), SIMD4(0,-0.002,0,0), SIMD4(0,0,0.5,1)))
+    renderer.update(["bed": 200, "depth": 200, "plateCount": 4, "activePlate": 0], replaceMesh: false)
+    let size = CGSize(width: 1000, height: 1000)
     let controls = renderer.projectedPlateControls(size: size)
     let p0 = try XCTUnwrap(controls.first { $0.plate == 0 })
     let p1 = try XCTUnwrap(controls.first { $0.plate == 1 })
@@ -170,11 +178,31 @@ final class RunnerTests: XCTestCase {
     ])
     let ix0 = (p0.corners[0].x + p0.corners[1].x) / 2
     let ly0 = p0.corners[0].y + (3 * 52 + 20) / 248 * (p0.corners[2].y - p0.corners[0].y)
-    XCTAssertEqual(renderer.pickPlateAction(CGPoint(x: ix0, y: ly0), size: size), PlateActionHit(plate: 0, action: "lock"))
     let ix1 = (p1.corners[0].x + p1.corners[1].x) / 2
     let oy1 = p1.corners[0].y + (52 + 20) / 248 * (p1.corners[2].y - p1.corners[0].y)
-    XCTAssertNil(renderer.pickPlateAction(CGPoint(x: ix1, y: oy1), size: size, enabledOnly: true))
-    XCTAssertEqual(renderer.pickPlateAction(CGPoint(x: ix1, y: oy1), size: size, enabledOnly: false), PlateActionHit(plate: 1, action: "orient"))
+    let lock = CGPoint(x: ix0, y: ly0)
+    let disabledOrient = CGPoint(x: ix1, y: oy1)
+
+    // RunnerTests has independent compilation conditions. Check the assets of
+    // its actual host app to determine whether there should be native controls.
+    let atlas = FlutterDartProject.lookupKey(forAsset: "assets/icons/plate/plate_icons_atlas.png")
+    let atlasBundled = [Bundle.main, Bundle(for: PlateRenderer.self)].contains { bundle in
+      bundle.url(forResource: atlas, withExtension: nil) != nil ||
+        bundle.url(forResource: "plate_icons_atlas", withExtension: "png",
+                   subdirectory: "Frameworks/App.framework/flutter_assets/assets/icons/plate") != nil
+    }
+    XCTAssertNil(renderer.pickPlateAction(disabledOrient, size: size))
+    if atlasBundled {
+      XCTAssertNotNil(renderer.iconTexture)
+      XCTAssertEqual(renderer.pickPlateAction(lock, size: size), PlateActionHit(plate: 0, action: "lock"))
+      XCTAssertEqual(renderer.pickPlateAction(disabledOrient, size: size, enabledOnly: false),
+                     PlateActionHit(plate: 1, action: "orient"))
+    } else {
+      XCTAssertNil(renderer.iconTexture)
+      XCTAssertNil(renderer.pickPlateAction(lock, size: size))
+      XCTAssertNil(renderer.pickPlateAction(lock, size: size, enabledOnly: false))
+      XCTAssertNil(renderer.pickPlateAction(disabledOrient, size: size, enabledOnly: false))
+    }
   }
   func testPinDragOnTiltedPlaneSelectsOnlyThatPinAndCommitsOnce() throws {
     let messenger=ViewportMessenger(),press=ViewportPress()
@@ -798,7 +826,7 @@ extension RunnerTests {
     XCTAssertEqual(surface.status.frame, surface.bounds.insetBy(dx: 20, dy: 20))
     XCTAssertEqual(surface.status.text, "Connecting camera …")
     let jpeg = makeJPEG()
-    surface.accept(jpeg, jpeg: true)
+    XCTAssertTrue(surface.accept(jpeg, jpeg: true))
     let image = try XCTUnwrap(surface.picture.image)
     XCTAssertEqual(image.size.width, 4, accuracy: 0.5)
     XCTAssertEqual(surface.acceptedFrames, 1)
@@ -808,61 +836,60 @@ extension RunnerTests {
   func testInvalidJpegKeepsLastGoodPicture() throws {
     let surface = CameraSurface(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
     let jpeg = makeJPEG()
-    surface.accept(jpeg, jpeg: true)
+    XCTAssertTrue(surface.accept(jpeg, jpeg: true))
     let good = try XCTUnwrap(surface.picture.image)
-    surface.accept(Data([0xFF, 0xD8, 0xFF, 0xE0]), jpeg: true)
-    surface.accept(Data("not an image".utf8), jpeg: true)
+    XCTAssertFalse(surface.accept(Data([0xFF, 0xD8, 0xFF, 0xE0]), jpeg: true))
+    XCTAssertFalse(surface.accept(Data("not an image".utf8), jpeg: true))
     XCTAssertEqual(surface.acceptedFrames, 1, "invalid JPEG must not count")
     XCTAssertTrue(surface.picture.image === good, "last good picture must stay")
   }
 
   func testH264SamplesStoreExactParameterSetsOnly() {
     let surface = CameraSurface(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-    surface.accept(Data([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00]), jpeg: false)
-    surface.accept(Data([0xFF]), jpeg: false)
+    XCTAssertFalse(surface.accept(Data([0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00]), jpeg: false))
+    XCTAssertFalse(surface.accept(Data([0xFF]), jpeg: false))
     XCTAssertEqual(surface.sps, Data([0x67, 0x42, 0x00]))
     XCTAssertNil(surface.pps)
     XCTAssertNil(surface.format)
     XCTAssertEqual(surface.acceptedFrames, 0)
 
     let other = CameraSurface(frame: .zero)
-    other.accept(Data([0x00, 0x00, 0x01, 0x68, 0xCE]), jpeg: false)
+    XCTAssertFalse(other.accept(Data([0x00, 0x00, 0x01, 0x68, 0xCE]), jpeg: false))
     XCTAssertEqual(other.pps, Data([0x68, 0xCE]))
     XCTAssertNil(other.sps)
     XCTAssertNil(other.format)
     XCTAssertEqual(other.acceptedFrames, 0)
   }
 
-  func testCameraChannelReportsTheDecodedFrameAndStopsTheWorker() throws {
+  func testCameraChannelAcceptsFramesAndReleasesThePictureOnStop() throws {
     let messenger = ViewportMessenger()
     let factory = CameraViewportFactory(messenger: messenger)
     let view = try XCTUnwrap(factory.create(
       withFrame: CGRect(x: 0, y: 0, width: 240, height: 160),
-      viewIdentifier: 10, arguments: nil
+      viewIdentifier: 10, arguments: ["mode": "jpeg"]
     ) as? CameraViewport)
     let surface = try XCTUnwrap(view.view() as? CameraSurface)
-    surface.accept(makeJPEG(), jpeg: true)
     let handler = try XCTUnwrap(messenger.handler)
-    let request = FlutterMethodCall(methodName: "diagnostics", arguments: nil)
-    var response: Data?
-    handler(messenger.codec.encode(request)) { response = $0 }
-    let bytes = try XCTUnwrap(response)
-    let info = try XCTUnwrap(messenger.codec.decodeEnvelope(bytes) as? [String: Any])
+    func invoke(_ method: String, _ arguments: Any? = nil) throws -> Any? {
+      var response: Data?
+      let request = FlutterMethodCall(methodName: method, arguments: arguments)
+      handler(messenger.codec.encode(request)) { response = $0 }
+      return messenger.codec.decodeEnvelope(try XCTUnwrap(response))
+    }
+
+    let jpeg = FlutterStandardTypedData(bytes: makeJPEG())
+    XCTAssertEqual(try invoke("frame", jpeg) as? Bool, true)
+    let info = try XCTUnwrap(invoke("diagnostics") as? [String: Any])
     XCTAssertEqual(info["framesAccepted"] as? Int, 1)
     XCTAssertEqual(info["width"] as? Int, 4)
     XCTAssertEqual(info["height"] as? Int, 4)
     XCTAssertEqual(info["rendering"] as? Bool, true)
-    messenger.deliver("stop", [:] as [String: Any])
-    XCTAssertFalse(view.worker.active())
-  }
 
-  func testCameraWorkerStopsIdempotentlyBeforeOpeningAStream() {
-    let worker = CameraWorker()
-    XCTAssertTrue(worker.active())
-    worker.stop()
-    XCTAssertFalse(worker.active())
-    worker.stop()
-    XCTAssertFalse(worker.active())
+    _ = try invoke("stop")
+    _ = try invoke("stop")
+    XCTAssertEqual(try invoke("frame", jpeg) as? Bool, false)
+    XCTAssertEqual(surface.acceptedFrames, 1)
+    XCTAssertNil(surface.picture.image)
   }
 }
 

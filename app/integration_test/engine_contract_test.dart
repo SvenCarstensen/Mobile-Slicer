@@ -1,18 +1,22 @@
 import 'dart:convert';
-import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'dart:io';
-import 'package:flutter/services.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:plate_studio/domain/mesh.dart';
+import 'package:plate_studio/features/studio/studio_controller.dart';
+import 'package:plate_studio/services/profile_assets.dart';
+import 'package:plate_studio/services/remote_engine.dart';
 import 'package:plate_studio/services/slicer_engine.dart';
+import 'package:plate_studio/services/slicing_server_settings.dart';
 import 'package:plate_studio/services/workspace_engine.dart';
 
-void main() {
+void main({bool withRemote = false}) {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const api = WorkspaceEngine();
+  final skipWorkspace = Platform.isIOS && !withRemote;
 
-  testWidgets('the loaded app exports the complete Flutter C ABI', (_) async {
+  testWidgets('the loaded app exposes the C ABI for its build', (_) async {
     final library = NativeBindings().library;
     for (final name in const [
       'bs_job_create',
@@ -24,18 +28,35 @@ void main() {
       'bs_job_destroy',
       'bs_engine_version',
       'bs_workspace',
-      'bs_network',
-      'bs_cloud',
     ]) {
-      expect(library.providesSymbol(name), isTrue, reason: name);
+      expect(library.providesSymbol(name), !Platform.isIOS, reason: name);
     }
-    final sources = jsonDecode(
-      await rootBundle.loadString('assets/profiles/sources.json'),
-    );
-    final engine = SlicerEngine().version;
+    expect(library.providesSymbol('ms_ftp_context_new'), isTrue);
+    for (final name in const ['bs_network', 'bs_cloud', 'bs_camera_open']) {
+      expect(library.providesSymbol(name), isFalse, reason: name);
+    }
+  });
+
+  testWidgets('the default engine reports its version or requires setup', (
+    _,
+  ) async {
+    final settings = SlicingServerSettings.instance;
+    await settings.load();
+    if (!withRemote &&
+        (settings.config != null || settings.storageUnavailable)) {
+      markTestSkipped('Requires readable, empty slicing server settings.');
+      return;
+    }
+    final engine = SlicerEngine();
+    if (skipWorkspace) {
+      await expectLater(engine.engineVersion(), throwsA(same(serverRequired)));
+      return;
+    }
+    final sources = await profileAsset('sources.json');
     final revision = (sources['commit'] as String).substring(0, 8);
-    expect(engine, startsWith("OrcaSlicer ${sources['version']} ($revision)"));
-    expect(engine, endsWith('Mobile Slicer 0.4.2'));
+    final version = await engine.engineVersion();
+    expect(version, startsWith("OrcaSlicer ${sources['version']} ($revision)"));
+    expect(version, endsWith('Mobile Slicer 0.4.2'));
   });
 
   Future<Directory> fixture() async {
@@ -43,7 +64,7 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     await File(
       '${dir.path}/profile.json',
-    ).writeAsString(await rootBundle.loadString('assets/profiles/p1s.json'));
+    ).writeAsString(jsonEncode(await profileAsset('p1s.json')));
     return dir;
   }
 
@@ -89,7 +110,7 @@ void main() {
       expect(modifier['settings']['wall_loops'], '6');
       expect(modifier['parentId'], root['id']);
     }
-  });
+  }, skip: skipWorkspace);
 
   testWidgets(
     'exported tablet metadata omits private fields and share copies expire',
@@ -124,6 +145,7 @@ void main() {
       await controller.finishShare(saved);
       expect(File(saved).existsSync(), isFalse);
     },
+    skip: skipWorkspace,
   );
 
   testWidgets('a malformed workspace request does not poison the next call', (
@@ -132,13 +154,21 @@ void main() {
     final dir = await fixture();
     await expectLater(
       api.call({'operation': 'unsupported'}),
-      throwsA(
-        isA<StateError>().having(
-          (e) => e.message,
-          'message',
-          contains('Unknown workspace operation'),
-        ),
-      ),
+      withRemote
+          ? throwsA(
+              isA<RemoteEngineError>().having(
+                (e) => e.message,
+                'message',
+                'Unsupported slicing input.',
+              ),
+            )
+          : throwsA(
+              isA<StateError>().having(
+                (e) => e.message,
+                'message',
+                contains('Unknown workspace operation'),
+              ),
+            ),
     );
     final result = await api.call({
       'operation': 'validate_profile',
@@ -146,11 +176,17 @@ void main() {
     });
     expect(result['model'], contains('P1S'));
     expect(result['nozzles'], contains(.4));
-  });
+  }, skip: skipWorkspace);
 
   testWidgets('reject concurrent slices, cancel, then reuse the same engine', (
     _,
   ) async {
+    final settings = SlicingServerSettings.instance;
+    await settings.load();
+    if (settings.useRemote) {
+      markTestSkipped('Requires on-device slicing.');
+      return;
+    }
     final dir = await fixture();
     final engine = SlicerEngine();
     final vertices = MeshData.demo().transformed(1, 0, 256);
@@ -175,5 +211,5 @@ void main() {
       await output.readAsString(),
       contains('; generated by Mobile Slicer '),
     );
-  });
+  }, skip: Platform.isIOS);
 }

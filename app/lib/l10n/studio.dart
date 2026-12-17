@@ -43,6 +43,37 @@ const studioStrings = <String, List<String>>{
     'Exporter les plateaux terminés ({0})',
     'Exportar placas terminadas ({0})',
   ],
+  'Send G-code': ['G-Code senden', 'Envoyer le G-code', 'Enviar código G'],
+  'Review G-code transfer': [
+    'G-Code-Übertragung prüfen',
+    'Vérifier le transfert du G-code',
+    'Revisar el envío del código G',
+  ],
+  'Review G-code for {0}': [
+    'G-Code für {0} prüfen',
+    'Vérifier le G-code pour {0}',
+    'Revisar el código G para {0}',
+  ],
+  'Set up a Bambu printer for LAN transfer.': [
+    'Richte einen Bambu-Drucker für die Übertragung im LAN ein.',
+    'Configurez une imprimante Bambu pour le transfert sur le réseau local.',
+    'Configura una impresora Bambu para enviar archivos por la red local.',
+  ],
+  'Slice a plate or open G-code to send.': [
+    'Slice eine Platte oder öffne eine G-Code-Datei zum Senden.',
+    'Découpez un plateau ou ouvrez un fichier G-code à envoyer.',
+    'Lamina una placa o abre un archivo de código G para enviarlo.',
+  ],
+  'Open the uploaded file on the printer when you are ready.': [
+    'Öffne die übertragene Datei am Drucker, wenn alles bereit ist.',
+    'Ouvrez le fichier transféré sur l’imprimante quand tout est prêt.',
+    'Abre el archivo transferido en la impresora cuando todo esté listo.',
+  ],
+  'I checked that this G-code matches the destination printer, its nozzles, and the loaded materials.': [
+    'Ich habe geprüft, dass dieser G-Code zum gewählten Drucker, seinen Düsen und den geladenen Materialien passt.',
+    'J’ai vérifié que ce G-code correspond à l’imprimante choisie, à ses buses et aux matériaux chargés.',
+    'He comprobado que este código G es compatible con la impresora seleccionada, sus boquillas y los materiales cargados.',
+  ],
   'Send G-code to {0} and start print': [
     'G-Code an {0} senden und Druck starten',
     'Envoyer le G-code à {0} et imprimer',

@@ -17,3 +17,7 @@ slicer_crl.pem
 .env
 .env.*
 !.env.example
+/server/slicer_token
+
+# Local checkout left by earlier versions. Not a build dependency.
+/Vendor/OpenBambooNetworking/

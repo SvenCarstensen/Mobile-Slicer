@@ -1,21 +1,28 @@
 import 'dart:convert';
+import 'dart:io';
+import '../../store_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../l10n/language.dart';
 import '../../l10n/strings.dart';
 import '../../services/slicer_engine.dart';
+import 'slicing_server_preferences.dart';
+import 'studio_icon.dart';
 
-const appVersion = '0.4.2 (14)';
+const appVersion = '0.4.2 (17)';
 
-Future<void> showPreferences(BuildContext context, {bool info = false}) =>
-    showDialog<void>(
-      context: context,
-      builder: (_) => _Preferences(initialInfo: info),
-    );
+Future<void> showPreferences(
+  BuildContext context, {
+  bool info = false,
+  bool server = false,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => _Preferences(initialTab: server ? 1 : (info ? 2 : 0)),
+);
 
 class _Preferences extends StatefulWidget {
-  final bool initialInfo;
-  const _Preferences({required this.initialInfo});
+  final int initialTab;
+  const _Preferences({required this.initialTab});
   @override
   State<_Preferences> createState() => _PreferencesState();
 }
@@ -28,13 +35,16 @@ class _PreferencesState extends State<_Preferences> {
   Future<String> _engineVersion() async {
     // Prefer the loaded library. Even a failed engine initialization should
     // leave the packaged OrcaSlicer version available for support requests.
-    try {
-      final match = RegExp(
-        r'^OrcaSlicer ([^ ]+)',
-      ).firstMatch(SlicerEngine().version);
-      if (match != null) return match[1]!;
-    } on ArgumentError {
-      // The native library or version symbol could not be resolved.
+    if (storeClient) return '2.5.4';
+    if (!Platform.isIOS) {
+      try {
+        final match = RegExp(
+          r'^OrcaSlicer ([^ ]+)',
+        ).firstMatch(SlicerEngine().version);
+        if (match != null) return match[1]!;
+      } on ArgumentError {
+        // The native library or version symbol could not be resolved.
+      }
     }
     final source = await rootBundle.loadString('assets/profiles/sources.json');
     return jsonDecode(source)['version'] as String;
@@ -61,13 +71,13 @@ class _PreferencesState extends State<_Preferences> {
     final preference = LanguageScope.of(context);
     return Dialog(
       clipBehavior: Clip.antiAlias,
-      backgroundColor: const Color(0xff2d2d31),
+      backgroundColor: studioPanel,
       child: SizedBox(
         width: 490,
         height: 465,
         child: DefaultTabController(
-          length: 2,
-          initialIndex: widget.initialInfo ? 1 : 0,
+          length: 3,
+          initialIndex: widget.initialTab,
           child: Column(
             children: [
               Padding(
@@ -89,10 +99,16 @@ class _PreferencesState extends State<_Preferences> {
                 ),
               ),
               TabBar(
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
                 tabs: [
                   Tab(
                     key: const Key('preferences-language'),
                     text: context.tr('Language'),
+                  ),
+                  Tab(
+                    key: const Key('preferences-slicing-server'),
+                    text: context.tr('Slicing server'),
                   ),
                   Tab(
                     key: const Key('preferences-info'),
@@ -124,11 +140,11 @@ class _PreferencesState extends State<_Preferences> {
                             trailing: preference.value == code
                                 ? const Icon(
                                     Icons.check_rounded,
-                                    color: Color(0xff31d3bd),
+                                    color: studioAccent,
                                   )
                                 : null,
                             selected: preference.value == code,
-                            selectedColor: const Color(0xff31d3bd),
+                            selectedColor: studioAccent,
                             enabled: !saving,
                             onTap: () => choose(code),
                           ),
@@ -143,6 +159,7 @@ class _PreferencesState extends State<_Preferences> {
                           ),
                       ],
                     ),
+                    const SlicingServerPreferences(),
                     ListView(
                       padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
                       children: [
@@ -189,7 +206,7 @@ class _PreferencesState extends State<_Preferences> {
                             style: const TextStyle(
                               fontWeight: FontWeight.w600,
                               fontSize: 17,
-                              color: Color(0xff31d3bd),
+                              color: studioAccent,
                             ),
                           ),
                         ),
@@ -212,8 +229,9 @@ class _PreferencesState extends State<_Preferences> {
                             context: context,
                             applicationName: 'Mobile Slicer',
                             applicationVersion: appVersion,
-                            applicationLegalese:
-                                'OrcaSlicer / Bambu Studio / PrusaSlicer / Slic3r · AGPL-3.0',
+                            applicationLegalese: storeClient
+                                ? 'Mobile Slicer · MIT\nOrcaSlicer Server · AGPL-3.0'
+                                : 'Mobile Slicer Community · AGPL-3.0',
                           ),
                           icon: const Icon(
                             Icons.description_outlined,

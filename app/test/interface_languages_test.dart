@@ -116,4 +116,80 @@ void main() {
       );
     },
   );
+
+  test('setting text overrides cover both roles in every app language', () {
+    const keys = [
+      'default_nozzle_volume_type',
+      'extruder_ams_count',
+      'extruder_nozzle_stats',
+      'extruder_type',
+      'extruder_variant_list',
+      'filament_dev_value_count',
+      'filament_extruder_variant',
+      'filament_map_2',
+      'filament_map_mode',
+      'filament_self_index',
+      'fins_extrude_safe_temp',
+      'head_wrap_detect_zone',
+      'master_extruder_id',
+      'nozzle_volume_type',
+      'physical_extruder_map',
+      'print_extruder_id',
+      'print_extruder_variant',
+      'printer_extruder_id',
+      'printer_extruder_variant',
+    ];
+    const schemaText = 'Unrelated wording supplied by the server';
+    for (final key in keys) {
+      for (final role in SettingTextRole.values) {
+        final localized = {
+          for (final language in supportedLanguages)
+            translateSettingText(language, key, role, schemaText),
+        };
+        expect(
+          localized,
+          hasLength(supportedLanguages.length),
+          reason: '$key $role',
+        );
+        expect(localized, everyElement(isNotEmpty), reason: '$key $role');
+        expect(localized, isNot(contains(schemaText)), reason: '$key $role');
+      }
+    }
+    expect(
+      translateSettingText(
+        'en',
+        'nozzle_volume_type',
+        SettingTextRole.label,
+        schemaText,
+      ),
+      'Nozzle flow class',
+    );
+    expect(
+      translateSettingText(
+        'fr',
+        'nozzle_volume_type',
+        SettingTextRole.help,
+        schemaText,
+      ),
+      'Précise la classe de débit utilisée par chaque extrudeur.',
+    );
+  });
+
+  test('settings without overrides still use server labels and help', () async {
+    await loadSlicerStrings('de');
+    const help = 'New help supplied by the server';
+    expect(
+      translateSettingText(
+        'de',
+        'layer_height',
+        SettingTextRole.label,
+        'Layer height',
+      ),
+      translate('de', 'Layer height'),
+    );
+    expect(
+      translateSettingText('de', 'layer_height', SettingTextRole.help, help),
+      help,
+    );
+  });
 }

@@ -1,14 +1,7 @@
 "camera_connecting" = "Verbindung zur Kamera wird hergestellt …";
 "camera_decode_failed" = "Das Kamerabild konnte nicht dekodiert werden. Stelle die Verbindung erneut her.";
-"camera_format_unavailable" = "Das Kameraformat konnte nicht gelesen werden.";
+"camera_format_unavailable" = "Die App kann dieses Videoformat nicht anzeigen.";
 "camera_interrupted" = "Kameraverbindung unterbrochen. Stelle die Verbindung erneut her.";
-"camera_open_failed" = "Die Kamera konnte nicht geöffnet werden. Überprüfe die LAN-Liveansicht, den Zugangscode und den Kameramodus.";
-"cloud_login_busy" = "Die Anmeldung ist bereits geöffnet";
-"cloud_login_cancel" = "Abbrechen";
-"cloud_login_check_connection" = "Überprüfe deine Internetverbindung und versuche es erneut.";
-"cloud_login_title" = "Beim Bambu-Konto anmelden";
-"cloud_login_try_again" = "Erneut versuchen";
-"cloud_login_unreachable" = "Die Anmeldeseite ist nicht erreichbar";
-"cloud_login_window" = "Das Anmeldefenster ist nicht verfügbar";
+"camera_open_failed" = "Die Liveansicht konnte nicht starten. Prüfe die LAN-Kameraeinstellungen am Drucker, den gewählten Streamtyp und den Zugangscode.";
 "viewport_accessibility" = "3D-Druckplatte. Halte ein Objekt mit dem Finger oder dem Apple Pencil gedrückt, um es zu verschieben. Halte eine freie Stelle gedrückt, um das Druckplattenmenü zu öffnen. Ziehe kurz zum Drehen, und zoome mit zwei Fingern.";
 "viewport_unavailable" = "Die 3D-Ansicht konnte nicht initialisiert werden.";

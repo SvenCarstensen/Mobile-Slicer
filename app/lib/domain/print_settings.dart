@@ -133,7 +133,66 @@ class PrinterProfile {
     1,
     'Bambu Lab A1 mini 0.4 nozzle',
   );
-  static List<PrinterProfile> get values => _allPrinters;
+  static List<PrinterProfile>? _serverPrinters;
+  static List<PrinterProfile> get values => _serverPrinters ?? _allPrinters;
+
+  static void loadServerPrinters(List<Map<String, dynamic>> machines) {
+    if (machines.isEmpty || machines.length > 5000) {
+      throw const FormatException('Invalid printer catalog.');
+    }
+    final identifiers = <String>{};
+    final printers = machines
+        .map((record) {
+          final id = record['id'] as String;
+          if (!RegExp(r'^[A-Za-z0-9._-]{1,250}$').hasMatch(id) ||
+              !identifiers.add(id)) {
+            throw const FormatException('Invalid printer identifier.');
+          }
+          double length(String key) {
+            final n = (record[key] as num).toDouble();
+            if (!n.isFinite || n <= 0 || n > 10000) {
+              throw const FormatException('Invalid printer size.');
+            }
+            return n;
+          }
+
+          double coordinate(Object? value) {
+            final n = (value as num).toDouble();
+            if (!n.isFinite || n.abs() > 100000) {
+              throw const FormatException('Invalid printer geometry.');
+            }
+            return n;
+          }
+
+          final count = record['extruders'] as int;
+          final shape = record['bedShape'] as List;
+          if (count < 1 || count > 32 || shape.length > 4096) {
+            throw const FormatException('Invalid printer geometry.');
+          }
+          return PrinterProfile(
+            record['model'] as String,
+            id,
+            length('width'),
+            length('height'),
+            length('depth'),
+            length('nozzle'),
+            count,
+            record['name'] as String,
+            length('layerHeight'),
+            record['vendor'] as String,
+            coordinate(record['originX']),
+            coordinate(record['originY']),
+            [
+              for (final point in shape)
+                [coordinate(point[0]), coordinate(point[1])],
+            ],
+            record['gcodeFlavor'] as String,
+          );
+        })
+        .toList(growable: false);
+    _serverPrinters = List.unmodifiable(printers);
+  }
+
   @override
   bool operator ==(Object other) => other is PrinterProfile && other.id == id;
   @override

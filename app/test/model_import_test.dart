@@ -453,7 +453,10 @@ void main() {
         await controller.importFiles([xfile]);
 
         expect(controller.objects, hasLength(1));
-        expect(controller.error, 'Desktop 3MF notice');
+        expect(
+          controller.error,
+          'Face painting from the 3MF was skipped during import.',
+        );
       },
     );
   });

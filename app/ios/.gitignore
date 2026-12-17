@@ -32,3 +32,6 @@ Runner/GeneratedPluginRegistrant.*
 !default.mode2v3
 !default.pbxuser
 !default.perspectivev3
+
+# Platform-specific OpenSSL and FTPS archives built from source.
+/PrinterTLS/

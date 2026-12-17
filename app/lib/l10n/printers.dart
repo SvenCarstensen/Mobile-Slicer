@@ -111,10 +111,10 @@ const printersStrings = <String, List<String>>{
     'Configurer les imprimantes et les buses…',
     'Configurar impresoras y boquillas…',
   ],
-  '{0} presets · OrcaSlicer 2.5.4 + Bambu additions': [
-    '{0} Profile · OrcaSlicer 2.5.4 und Bambu-Ergänzungen',
-    '{0} profils · OrcaSlicer 2.5.4 et ajouts Bambu',
-    '{0} perfiles · OrcaSlicer 2.5.4 y añadidos de Bambu',
+  '{0} printer presets': [
+    '{0} Druckerprofile',
+    '{0} profils d’imprimante',
+    '{0} perfiles de impresora',
   ],
   'My printers ({0})': [
     'Meine Drucker ({0})',

@@ -23,7 +23,10 @@ void main() {
   ]) {
     testWidgets('printer package $id', (tester) async {
       final printer = PrinterProfile.values.firstWhere((p) => p.id == id);
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = Platform.isIOS
+          ? await Directory.systemTemp.createTemp('remote-package-')
+          : await getApplicationDocumentsDirectory();
+      if (Platform.isIOS) addTearDown(() => dir.delete(recursive: true));
       final profile = File('${dir.path}/$id.json');
       await profile.writeAsString(
         await rootBundle.loadString('assets/profiles/$id.json'),

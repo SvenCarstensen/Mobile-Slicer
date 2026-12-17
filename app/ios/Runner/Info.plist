@@ -8,7 +8,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect directly to your 3D printers on the local network (Bambu Lab, Klipper/Moonraker, OctoPrint, PrusaLink, Duet, and other OrcaSlicer print hosts) for status, web UI, file uploads, and print control.</string>
+	<string>Use your local network to send models and settings to your slicing server and connect directly to your 3D printers for status, camera, file uploads and print control.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleLocalizations</key>

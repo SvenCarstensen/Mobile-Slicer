@@ -3,6 +3,7 @@ import 'package:plate_studio/l10n/strings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'studio_icon.dart' show studioAccent, studioMutedText;
 import '../../domain/multicolor.dart';
 import '../../domain/plate_layout.dart';
 import '../../domain/toolpath.dart';
@@ -51,39 +52,46 @@ class _ToolpathViewState extends State<ToolpathView> {
       _lastToolpath = null;
       _usedExtruders = const [];
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.layers_outlined, size: 56, color: Colors.grey),
-            const SizedBox(height: 16),
-            Text(
-              c.plates.length > 1
-                  ? context.tr('{0} is not sliced yet', [
-                      context.plateName(c.plates[c.activePlate]),
-                    ])
-                  : context.tr('Slice a plate or open G-code'),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 12,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
-              children: [
-                if (c.plateObjects.any((o) => o.printable))
-                  FilledButton.icon(
-                    onPressed: c.busy ? null : c.slice,
-                    icon: const Icon(Icons.layers),
-                    label: Text(context.tr('Slice plate')),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.layers_outlined,
+                size: 42,
+                color: studioMutedText,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                c.plates.length > 1
+                    ? context.tr('{0} is not sliced yet', [
+                        context.plateName(c.plates[c.activePlate]),
+                      ])
+                    : context.tr('Slice a plate or open G-code'),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  if (c.plateObjects.any((o) => o.printable))
+                    FilledButton.icon(
+                      onPressed: c.busy ? null : c.slice,
+                      icon: const Icon(Icons.layers),
+                      label: Text(context.tr('Slice plate')),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: c.busy ? null : c.importGcode,
+                    icon: const Icon(Icons.folder_open),
+                    label: Text(context.tr('Open G-code')),
                   ),
-                OutlinedButton.icon(
-                  onPressed: c.busy ? null : c.importGcode,
-                  icon: const Icon(Icons.folder_open),
-                  label: Text(context.tr('Open G-code')),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -528,7 +536,7 @@ class _Paths extends CustomPainter {
       canvas.drawPath(bed, fillPaint);
       borderPaint
         ..color = isActive && plateCount > 1
-            ? const Color(0xff009688)
+            ? studioAccent
             : const Color(0xff5a5b62)
         ..strokeWidth = isActive && plateCount > 1 ? 1.6 : 1.0;
       canvas.drawPath(bed, borderPaint);

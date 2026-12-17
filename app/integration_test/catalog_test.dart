@@ -11,10 +11,20 @@ import 'package:plate_studio/services/workspace_engine.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  Directory? temporary;
+  setUpAll(() async {
+    if (Platform.isIOS) {
+      temporary = await Directory.systemTemp.createTemp('remote-catalog-');
+    }
+    dir = temporary ?? await getApplicationDocumentsDirectory();
+  });
+  tearDownAll(() async {
+    await temporary?.delete(recursive: true);
+  });
   testWidgets(
-    'all registered Orca machine presets load in the native engine',
+    'all registered Orca machine presets load in the active engine',
     (tester) async {
-      final dir = await getApplicationDocumentsDirectory();
       final issues = <String>[];
       final warnings = <String, dynamic>{};
       for (final printer in PrinterProfile.values) {
@@ -43,7 +53,7 @@ void main() {
       ).writeAsString(jsonEncode(warnings));
       expect(issues, isEmpty, reason: issues.join('\n'));
     },
-    timeout: const Timeout(Duration(minutes: 15)),
+    timeout: Timeout(Duration(minutes: Platform.isIOS ? 40 : 15)),
   );
   // Exercise every manufacturer plus distinct G-code dialects and bed origins.
   final selected = <String, PrinterProfile>{};
@@ -64,7 +74,6 @@ void main() {
   for (final printer
       in allProfiles ? PrinterProfile.values : selected.values.toSet()) {
     testWidgets('slices ${printer.presetName}', (tester) async {
-      final dir = await getApplicationDocumentsDirectory();
       final profile = File('${dir.path}/${printer.id}.json');
       await profile.writeAsString(
         await rootBundle.loadString('assets/profiles/${printer.id}.json'),
@@ -96,10 +105,9 @@ void main() {
       expect(text, contains(printer.label));
     }, timeout: const Timeout(Duration(minutes: 2)));
   }
-  testWidgets('native schema, project round-trip and toolpath preview', (
+  testWidgets('engine schema, project round-trip and toolpath preview', (
     tester,
   ) async {
-    final dir = await getApplicationDocumentsDirectory();
     final api = WorkspaceEngine();
     final schema = await api.call({
       'operation': 'schema',

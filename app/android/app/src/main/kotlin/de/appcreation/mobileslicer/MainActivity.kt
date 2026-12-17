@@ -19,11 +19,6 @@ class MainActivity : FlutterActivity() {
             Os.setenv("TMPDIR", cacheDir.absolutePath, true)
         } catch (_: Throwable) {
         }
-        try {
-            NativeBridge.ensureLoaded()
-        } catch (_: UnsatisfiedLinkError) {
-            // Allow Flutter UI tests or headless runs where the native engine library is absent.
-        }
         super.onCreate(savedInstanceState)
     }
 

@@ -1,12 +1,10 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/features/device/printer_controller.dart';
-import 'package:plate_studio/services/workspace_engine.dart';
+import 'package:plate_studio/services/bambu/lan.dart';
 
-class _FakeEngine extends WorkspaceEngine {
-  _FakeEngine({required this.behavior}) : super(entry: 'bs_network');
+class _FakeEngine extends BambuLan {
+  _FakeEngine({required this.behavior});
   final List<Map<String, Object?>> requests = [];
   final Future<Map<String, dynamic>> Function(Map<String, Object?> request)
   behavior;
@@ -23,23 +21,13 @@ class _TestPrinter extends PrinterController {
   final _FakeEngine fake;
 
   @override
-  WorkspaceEngine get api => fake;
+  BambuLan get api => fake;
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final (model, port) in [('X1 Carbon', '322'), ('P1S', '6000')]) {
     test('$model chooses the LAN stream and clears it on disconnect', () async {
-      final support = await Directory.systemTemp.createTemp('printer-test-');
-      addTearDown(() => support.delete(recursive: true));
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const paths = MethodChannel('plugins.flutter.io/path_provider');
-      messenger.setMockMethodCallHandler(paths, (call) async {
-        expect(call.method, 'getApplicationSupportDirectory');
-        return support.path;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
       final fake = _FakeEngine(
         behavior: (request) async =>
             request['operation'] == 'poll' ? {'connection': 'connected'} : {},
@@ -56,19 +44,15 @@ void main() {
       expect(printer.error, isNull);
       expect(printer.connected, isTrue);
       expect(fake.requests.first['host'], '127.0.0.1');
-      expect(fake.requests.first['ca'], '${support.path}/printer.cer');
-      expect(
-        await File('${support.path}/printer.cer').length(),
-        greaterThan(0),
-      );
+      expect(fake.requests.first.containsKey('ca'), isFalse);
       for (final (mode, expected) in [
         ('auto', port),
         ('mjpeg', '6000'),
         ('rtsps', '322'),
       ]) {
-        final uri = Uri.parse(printer.cameraParameters(mode)['url']!);
-        expect(uri.queryParameters['port'], expected);
-        expect(uri.queryParameters['device'], 'fixture');
+        expect(printer.cameraParameters(mode), {
+          'mode': expected == '322' ? 'rtsps' : 'jpeg',
+        });
       }
       if (model == 'P1S') {
         await printer.suspend();
@@ -90,6 +74,37 @@ void main() {
       expect(printer.connected, isFalse);
     });
   }
+
+  test(
+    'MQTT loss revokes credentials, files and the approved destination',
+    () async {
+      var online = true;
+      final fake = _FakeEngine(
+        behavior: (r) async => r['operation'] == 'poll'
+            ? {'connection': online ? 'connected' : 'disconnected'}
+            : {},
+      );
+      final printer = _TestPrinter(fake);
+      addTearDown(printer.dispose);
+      await printer.connect(
+        host: '127.0.0.1',
+        serial: 'TESTPRINTER',
+        code: '12345678',
+        printer: 'P1S',
+      );
+      expect(printer.printDestination, isNotNull);
+      expect(printer.message, 'Connected via Bambu Lab LAN.');
+      printer.files = [
+        {'name': 'test.3mf'},
+      ];
+      online = false;
+      await printer.poll();
+      expect(printer.cameraPassword, isEmpty);
+      expect(printer.files, isEmpty);
+      expect(printer.printDestination, isNull);
+      expect(fake.requests.last['operation'], 'disconnect');
+    },
+  );
 
   test('poll stores state, propagates error, and notifies', () async {
     final fake = _FakeEngine(
@@ -220,44 +235,62 @@ void main() {
     c.dispose();
   });
 
-  test('sendPrint upload-only marks success and sends options', () async {
+  test('sendPrint uploads G-code without printer command options', () async {
     final fake = _FakeEngine(behavior: (r) async => {'remote': 'job.gcode'});
     final c = _TestPrinter(fake);
-    await c.sendPrint(
-      '/tmp/a.gcode',
-      'part',
-      start: false,
-      amsMapping: [0, -1],
-      leveling: true,
-    );
-    final upload = fake.requests.single;
-    expect(upload['operation'], 'upload');
-    expect(upload['path'], '/tmp/a.gcode');
-    expect(upload['useAms'], isFalse); // mapping contains -1
-    expect(upload['bedLeveling'], isTrue);
+    addTearDown(c.dispose);
+    await c.sendPrint('/tmp/a.gcode', 'part', start: false);
+    expect(fake.requests.single, {
+      'operation': 'upload',
+      'path': '/tmp/a.gcode',
+      'name': 'part',
+    });
     expect(c.message, 'Upload print file');
-    c.dispose();
   });
 
-  test('sendPrint with start uploads then prints remote file', () async {
+  test('sendPrint with start rejects without calling the printer', () async {
+    final fake = _FakeEngine(behavior: (_) async => fail('No command allowed'));
+    final c = _TestPrinter(fake);
+    addTearDown(c.dispose);
+    await c.sendPrint('/tmp/a.gcode', 'part', start: true);
+    expect(fake.requests, isEmpty);
+    expect(c.error, contains('Start the print on the Bambu printer'));
+  });
+
+  test('refresh requests status only when connected and idle', () async {
+    final pending = Completer<Map<String, dynamic>>();
     final fake = _FakeEngine(
-      behavior: (r) async =>
-          r['operation'] == 'upload' ? {'remote': 'job.gcode'} : {},
+      behavior: (request) async {
+        if (request['operation'] == 'refresh_status') return pending.future;
+        return {
+          'connection': 'connected',
+          'telemetry': {
+            'info': {
+              'module': [
+                {'name': 'ota', 'sw_ver': '00.00.00.01'},
+              ],
+            },
+          },
+        };
+      },
     );
     final c = _TestPrinter(fake);
-    await c.sendPrint(
-      '/tmp/a.3mf',
-      'part',
-      start: true,
-      amsMapping: [1, 0],
-      leveling: false,
-    );
-    final printReq = fake.requests.last;
-    expect(printReq['operation'], 'print');
-    expect(printReq['remote'], 'job.gcode');
-    expect(printReq['useAms'], isTrue);
-    expect(printReq['amsMapping'], [1, 0]);
-    c.dispose();
+    addTearDown(c.dispose);
+    await c.refreshStatus();
+    expect(fake.requests, isEmpty);
+    c.state = {'connection': 'connected'};
+    final refreshing = c.refreshStatus();
+    await c.refreshStatus();
+    expect(c.busy, isTrue);
+    expect(fake.requests.map((r) => r['operation']), ['refresh_status']);
+    pending.complete({});
+    await refreshing;
+    expect(fake.requests.map((r) => r['operation']), [
+      'refresh_status',
+      'poll',
+    ]);
+    expect(c.state['telemetry']['info']['module'][0]['sw_ver'], '00.00.00.01');
+    expect(c.busy, isFalse);
   });
 
   test(
@@ -286,13 +319,7 @@ void main() {
     );
     final c = _TestPrinter(fake);
     addTearDown(c.dispose);
-    await c.sendPrint(
-      'part.3mf',
-      'part',
-      start: true,
-      amsMapping: [],
-      leveling: false,
-    );
+    await c.sendPrint('part.gcode', 'part', start: false);
     expect(fake.requests.single['operation'], 'upload');
     expect(c.error, contains('upload rejected'));
     expect(c.busy, isFalse);

@@ -1,47 +1,52 @@
+import 'package:plate_studio/services/bambu/lan.dart';
+import 'package:plate_studio/features/studio/printer_connection_dialog.dart';
+import 'package:plate_studio/domain/printer_connection.dart';
 import 'dart:convert';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:plate_studio/services/workspace_engine.dart';
 import 'network_fixture.dart';
 
-// Hermetic TLS peers bound only to loopback; no physical printer is contacted.
+// MQTT runs in-process. The FTPS peer is started with ftps_peer.py on the
+// host. For Android, reverse TCP ports 39090 and 39091 to the host.
 class FakePrinter {
   final context = SecurityContext()
     ..useCertificateChainBytes(utf8.encode(testCertificate))
     ..usePrivateKeyBytes(utf8.encode(testKey));
-  late SecureServerSocket mqtt, ftp;
-  SecurityContext? dataContext;
-  int rejectedTransferBytes = 0;
+  late SecureServerSocket mqtt;
   final sockets = <Socket>[];
-  final passive = <ServerSocket>[];
+  SecureSocket? active;
+  Future<void> report(String status) async {
+    active!.add(
+      packet(0x30, [
+        ...text('device/TESTPRINTER/report'),
+        ...utf8.encode(
+          jsonEncode({
+            'print': {'gcode_state': status, 'command': 'push_status'},
+          }),
+        ),
+      ]),
+    );
+    await active!.flush();
+  }
+
   final commands = <Map<String, dynamic>>[];
-  final uploads = <String, List<int>>{};
   Future<void> start() async {
     mqtt = await SecureServerSocket.bind(
       InternetAddress.loopbackIPv4,
       8883,
       context,
     );
-    ftp = await SecureServerSocket.bind(
-      InternetAddress.loopbackIPv4,
-      0,
-      context,
-    );
     mqtt.listen(_mqtt, onError: (_) {});
-    ftp.listen(_ftp, onError: (_) {});
   }
 
   Future<void> close() async {
     for (final s in sockets) {
       s.destroy();
     }
-    for (final s in passive) {
-      await s.close();
-    }
     await mqtt.close();
-    await ftp.close();
   }
 
   List<int> packet(int type, List<int> body) {
@@ -83,8 +88,14 @@ class FakePrinter {
         buffer = buffer.sublist(i + n);
         switch (type >> 4) {
           case 1:
-            socket.add([0x20, 2, 0, 0]);
+            final auth = [...text('bblp'), ...text('12345678')];
+            final accepted =
+                body.length >= auth.length &&
+                body.sublist(body.length - auth.length).join(',') ==
+                    auth.join(',');
+            socket.add([0x20, 2, 0, accepted ? 0 : 4]);
           case 8:
+            active = socket;
             socket.add([0x90, 3, body[0], body[1], 0]);
             socket.add(
               packet(0x30, [
@@ -118,10 +129,35 @@ class FakePrinter {
               socket.add([0x40, 2, body[pos], body[pos + 1]]);
               pos += 2;
             }
-            commands.add(
-              jsonDecode(utf8.decode(body.sublist(pos)))
-                  as Map<String, dynamic>,
-            );
+            final command =
+                jsonDecode(utf8.decode(body.sublist(pos)))
+                    as Map<String, dynamic>;
+            commands.add(command);
+            if (command['info']?['command'] == 'get_version') {
+              socket.add(
+                packet(0x30, [
+                  ...text('device/TESTPRINTER/report'),
+                  ...utf8.encode(
+                    jsonEncode({
+                      'info': {
+                        'command': 'get_version',
+                        'sequence_id': command['info']['sequence_id'],
+                        'result': 'success',
+                        'module': [
+                          {'name': 'ota', 'sw_ver': '00.00.00.01'},
+                        ],
+                      },
+                      'print': {
+                        'command': 'push_status',
+                        'hms': [
+                          {'attr': 1, 'code': 2},
+                        ],
+                      },
+                    }),
+                  ),
+                ]),
+              );
+            }
           case 12:
             socket.add([0xd0, 0]);
           case 14:
@@ -130,114 +166,32 @@ class FakePrinter {
       }
     }, onError: (_) {});
   }
-
-  void _ftp(SecureSocket socket) {
-    sockets.add(socket);
-    socket.write('220 Test printer\r\n');
-    Future<Socket>? data;
-    socket
-        .cast<List<int>>()
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen((line) async {
-          final command = line.split(' ').first;
-          final arg = line.length > command.length
-              ? line.substring(command.length + 1)
-              : '';
-          switch (command) {
-            case 'USER':
-              socket.write('331 Password required\r\n');
-            case 'PASS':
-              socket.write('230 Logged in\r\n');
-            case 'TYPE':
-            case 'PBSZ':
-            case 'PROT':
-              socket.write('200 OK\r\n');
-            case 'CWD':
-              socket.write('250 Directory changed\r\n');
-            case 'PASV':
-              final listener = await ServerSocket.bind(
-                InternetAddress.loopbackIPv4,
-                0,
-              );
-              passive.add(listener);
-              data = listener.first;
-              socket.write(
-                '227 Entering Passive Mode (127,0,0,1,${listener.port ~/ 256},${listener.port % 256})\r\n',
-              );
-            case 'STOR':
-              socket.write('150 Opening data\r\n');
-              await socket.flush();
-              final stream = await SecureSocket.secureServer(
-                await data!,
-                dataContext ?? context,
-              );
-              sockets.add(stream);
-              if (dataContext != null) {
-                try {
-                  await for (final bytes in stream) {
-                    rejectedTransferBytes += bytes.length;
-                  }
-                } on SocketException {
-                  // The client closed the unexpected peer before transferring data.
-                } finally {
-                  stream.destroy();
-                }
-                break;
-              }
-              uploads[arg] = await stream.fold<List<int>>(
-                [],
-                (all, bytes) => all..addAll(bytes),
-              );
-              stream.destroy();
-              socket.write('226 Transfer complete\r\n');
-            case 'LIST':
-              socket.write('150 Opening data\r\n');
-              await socket.flush();
-              final stream = await SecureSocket.secureServer(
-                await data!,
-                context,
-              );
-              sockets.add(stream);
-              stream.write(
-                '-rw-r--r-- 1 owner group 123 Dec 02 12:00 cube.gcode.3mf\r\n',
-              );
-              await stream.flush();
-              await stream.close();
-              socket.write('226 Transfer complete\r\n');
-            case 'QUIT':
-              socket.write('221 Goodbye\r\n');
-              await socket.flush();
-              socket.destroy();
-            default:
-              socket.write('502 Unsupported\r\n');
-          }
-        }, onError: (_) {});
-  }
 }
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  const api = WorkspaceEngine(entry: 'bs_network');
+  final api = BambuLan();
   testWidgets(
-    'OBN native TLS MQTT, telemetry, controls, FTPS and print command',
+    'TLS status, control, and authenticated G-code upload without print start',
     (tester) async {
       final printer = FakePrinter();
       await printer.start();
       final dir = await getTemporaryDirectory();
-      final cert = File('${dir.path}/test-printer.pem');
-      await cert.writeAsString('$testCertificate\n$otherPrinterCertificate');
+      final api = BambuLan.loopback(
+        trustedCertificates: utf8.encode(
+          '$testCertificate\n$otherPrinterCertificate',
+        ),
+        ftpPort: 39090,
+      );
       try {
         final version = await api.call({'operation': 'version'});
-        expect(version['name'], 'Open Bamboo Networking');
+        expect(version['name'], 'Mobile Slicer LAN');
         expect(version['tlsVerification'], true);
         await api.call({
           'operation': 'connect',
-          'ftpPort': printer.ftp.port,
           'host': '127.0.0.1',
           'serial': 'TESTPRINTER',
           'code': '12345678',
-          'ca': cert.path,
         });
         Map<String, dynamic> state = {};
         final end = DateTime.now().add(const Duration(seconds: 10));
@@ -252,6 +206,21 @@ void main() {
           state['telemetry']['print']['ams']['ams'][0]['tray'][0]['remain'],
           73,
         );
+        Future<void> update(String phase) async {
+          await printer.report(phase);
+          for (var i = 0; i < 80; i++) {
+            final response = await api.call({'operation': 'poll'});
+            if (response['telemetry']['print']['gcode_state'] == phase) return;
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+          fail('Status delta was not received');
+        }
+
+        await expectLater(
+          api.call({'operation': 'command', 'command': 'pause'}),
+          throwsStateError,
+        );
+        await update('RUNNING');
         await api.call({'operation': 'command', 'command': 'pause'});
         for (final control in <Map<String, Object?>>[
           {'action': 'light', 'enabled': true},
@@ -260,34 +229,114 @@ void main() {
           {'action': 'fan', 'index': 1, 'value': 50},
           {'action': 'calibration', 'option': 6},
         ]) {
+          if (control['action'] == 'calibration') await update('IDLE');
           await api.call({'operation': 'control', ...control});
         }
-        final file = File('${dir.path}/fixture.gcode.3mf');
-        final bytes = List<int>.generate(10000, (i) => i % 256);
+        await api.call({'operation': 'refresh_status'});
+        for (var i = 0; i < 80; i++) {
+          state = await api.call({'operation': 'poll'});
+          if (state['telemetry']['info']?['module'] != null) break;
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+        expect(
+          state['telemetry']['info']['module'][0]['sw_ver'],
+          '00.00.00.01',
+        );
+        expect(state['telemetry']['print']['hms'], [
+          {'attr': 1, 'code': 2},
+        ]);
+        expect(
+          printer.commands.where((p) => p['pushing']?['command'] == 'pushall'),
+          hasLength(2),
+        );
+        expect(
+          printer.commands.where((p) => p['info']?['command'] == 'get_version'),
+          hasLength(1),
+        );
+
+        final file = File('${dir.path}/fixture.gcode');
+        final bytes = utf8.encode('G90\n${'G1 X1 Y2 ; Fixture\n' * 550}');
         await file.writeAsBytes(bytes);
         final upload = await api.call({
           'operation': 'upload',
           'path': file.path,
           'name': 'Fixture cube',
         });
-        expect(printer.uploads.values.single, bytes);
         final repeated = await api.call({
           'operation': 'upload',
           'path': file.path,
           'name': 'Fixture cube',
         });
         expect(repeated['remote'], isNot(upload['remote']));
-        expect(printer.uploads.length, 2);
-        expect(printer.uploads.values.last, bytes);
         final files = await api.call({'operation': 'files'});
-        expect(files['files'][0]['name'], 'cube.gcode.3mf');
-        await api.call({
-          'operation': 'print',
-          'remote': upload['remote'],
-          'name': 'Fixture cube',
-          'useAms': true,
-          'amsMapping': [0],
+        expect(files['files'][0]['name'], 'cube.gcode');
+        final entries = {
+          for (final file in files['files'] as List)
+            file['name'] as String: file['size'] as int,
+        };
+        final digest = sha256.convert(bytes);
+        for (final remote in [upload['remote'], repeated['remote']]) {
+          expect(remote, endsWith('.gcode'));
+          expect(entries[remote], bytes.length);
+          expect(entries, containsPair('$remote.$digest.sha256', 0));
+        }
+        const timelapseName = 'Test timelapse.mp4';
+        await expectLater(
+          api.call({'operation': 'download_timelapse', 'name': timelapseName}),
+          throwsStateError,
+        );
+        final videos = await api.call({'operation': 'timelapses'});
+        expect(videos['timelapses'], [
+          {'name': timelapseName, 'size': 16},
+        ]);
+        await expectLater(
+          api.call({
+            'operation': 'download_timelapse',
+            'name': 'thumbnail/fake.mp4',
+          }),
+          throwsStateError,
+        );
+        final video = await api.call({
+          'operation': 'download_timelapse',
+          'name': timelapseName,
         });
+        final downloaded = video['file'] as File;
+        addTearDown(() => downloaded.parent.delete(recursive: true));
+        expect(downloaded.uri.pathSegments.last, timelapseName);
+        expect(await downloaded.readAsBytes(), [
+          0,
+          0,
+          0,
+          16,
+          102,
+          116,
+          121,
+          112,
+          105,
+          115,
+          111,
+          109,
+          0,
+          0,
+          0,
+          0,
+        ]);
+        await expectLater(
+          api.call({'operation': 'print', 'remote': upload['remote']}),
+          throwsStateError,
+        );
+        await expectLater(
+          api.call({
+            'operation': 'upload',
+            'path': '${file.path}.3mf',
+            'name': 'Rejected archive',
+          }),
+          throwsA(
+            predicate(
+              (Object error) => error.toString().contains('plain .gcode'),
+            ),
+          ),
+        );
         await Future<void>.delayed(const Duration(milliseconds: 200));
         expect(
           printer.commands.any((p) => p['print']?['command'] == 'pause'),
@@ -321,44 +370,43 @@ void main() {
           ),
           true,
         );
-        final print = printer.commands.firstWhere(
-          (p) => p['print']?['command'] == 'project_file',
-        )['print'];
-        expect(print['param'], 'Metadata/plate_1.gcode');
-        expect(print['ams_mapping'], [0]);
-        expect(print['url'], startsWith('ftp://'));
+        expect(
+          printer.commands.any(
+            (p) => const {
+              'project_file',
+              'gcode_file',
+            }.contains(p['print']?['command']),
+          ),
+          isFalse,
+        );
         // The control connection is valid and both leaves are trusted.
         // A fresh data session must still name this specific printer.
-        printer.dataContext = SecurityContext()
-          ..useCertificateChainBytes(utf8.encode(otherPrinterCertificate))
-          ..usePrivateKeyBytes(utf8.encode(testKey));
         await expectLater(
           api.call({
             'operation': 'upload',
             'path': file.path,
             'name': 'Different printer identity',
           }),
-          throwsA(
-            isA<StateError>().having(
-              (e) => e.message,
-              'error',
-              contains('identity verification failed'),
-            ),
-          ),
+          throwsA(isA<HandshakeException>()),
         );
-        expect(printer.rejectedTransferBytes, 0);
-        expect(printer.uploads.length, 2);
+        final afterRejection = await api.call({'operation': 'files'});
+        expect(
+          (afterRejection['files'] as List).singleWhere(
+            (entry) => entry['name'] == 'rejected-data',
+          )['size'],
+          0,
+        );
         await api.call({'operation': 'disconnect'});
         // A server whose certificate names a different serial must not connect.
-        await api.call({
-          'operation': 'connect',
-          'ftpPort': printer.ftp.port,
-          'host': '127.0.0.1',
-          'serial': 'WRONGSERIAL',
-          'code': '12345678',
-          'ca': cert.path,
-        });
-        await Future<void>.delayed(const Duration(seconds: 1));
+        await expectLater(
+          api.call({
+            'operation': 'connect',
+            'host': '127.0.0.1',
+            'serial': 'WRONGSERIAL',
+            'code': '12345678',
+          }),
+          throwsStateError,
+        );
         expect(
           (await api.call({'operation': 'poll'}))['connection'],
           isNot('connected'),
@@ -370,7 +418,46 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );
-  testWidgets('OBN discovery parser and command options', (tester) async {
+  testWidgets(
+    'Wi-Fi test verifies LAN authentication with a disposable session',
+    (_) async {
+      final printer = FakePrinter();
+      await printer.start();
+      try {
+        const config = PrinterConnectionConfig(
+          hostType: PrintHostType.bambuLan,
+          host: '127.0.0.1',
+          serialNumber: 'TESTPRINTER',
+          accessCode: '12345678',
+        );
+        BambuLan create() => BambuLan.loopback(
+          trustedCertificates: utf8.encode(testCertificate),
+          ftpPort: 39090,
+        );
+        final denied = await testPrinterWifiConnection(
+          config.copyWith(accessCode: '87654321'),
+          createLan: create,
+        );
+        expect(denied.ok, isFalse);
+        expect(denied.message, isNot(contains('87654321')));
+        expect(printer.commands, isEmpty);
+        final temporary = create();
+        final allowed = await testPrinterWifiConnection(
+          config,
+          createLan: () => temporary,
+        );
+        expect(allowed.ok, isTrue);
+        expect(
+          (await temporary.call({'operation': 'poll'}))['connection'],
+          'disconnected',
+        );
+        expect(printer.commands.single['pushing']['command'], 'pushall');
+      } finally {
+        await printer.close();
+      }
+    },
+  );
+  testWidgets('LAN discovery parser and command options', (tester) async {
     final discovered = await api.call({
       'operation': 'parse_discovery',
       'packet':
@@ -378,14 +465,10 @@ void main() {
     });
     expect(discovered['dev_id'], 'SERIAL123');
     expect(discovered['dev_name'], 'Office P1S');
-    final body = await api.call({
-      'operation': 'build_print_command',
-      'remote': '/sdcard/cube.gcode.3mf',
-      'useAms': false,
-      'bedLeveling': true,
-    });
-    expect(body['print']['use_ams'], false);
-    expect(body['print']['bed_leveling'], true);
+    await expectLater(
+      api.call({'operation': 'build_print_command', 'remote': 'cube.gcode'}),
+      throwsStateError,
+    );
     for (final invalid in <Map<String, Object?>>[
       {'action': 'temperature', 'heater': 'bed', 'value': 121},
       {'action': 'temperature', 'heater': 'nozzle', 'value': -1},

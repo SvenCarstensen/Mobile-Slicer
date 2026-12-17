@@ -32,31 +32,33 @@ Changing the bundle ID creates a separate installation. Existing app-container d
 
 ## English store metadata
 
+Draft for the independent client only. Earlier account and build records below are historical. Recheck all materials before submission.
+
 ### Subtitle
 
-Local 3D printing preparation
+3D print prep for iPad
 
 ### Promotional text
 
-Prepare models, slice locally and inspect 3D toolpaths on your iPad. A free, independent project based on OrcaSlicer, with optional Bambu printer connections over LAN.
+Prepare models and inspect 3D toolpaths on iPad. Connect your own Docker server to process models and slice with OrcaSlicer.
 
 ### Description
 
 Mobile Slicer is a free, independent iPad app for preparing 3D prints. It is not an official OrcaSlicer or Bambu Lab product and is not affiliated with or endorsed by either.
 
-Prepare models, slice locally and inspect toolpaths without a desktop companion or a slicing server. The interface is designed for touch and Apple Pencil on 11-inch and 13-inch Apple Silicon iPads.
+A self-hosted slicing server is required. Install the Mobile Slicer Docker service on a computer or server, then enter its address and access token in the app. The tablet sends model data and settings to your server for processing. The interface supports touch and Apple Pencil on 11-inch and 13-inch Apple Silicon iPads.
 
 PREPARE YOUR MODELS
 Import models and work with multiple objects and plates. Move, rotate and scale selections with handles directly in the 3D view. Use painting, modifier volumes, cut planes and connectors, then save your project as a 3MF file.
 
 SLICE AND PREVIEW ON IPAD
-Choose printer, filament and process presets based on OrcaSlicer. Generate G-code locally and inspect the result in a rotatable 3D preview. Two layer handles let you display a selected range of layers.
+Choose printer, filament and process presets based on OrcaSlicer. Generate G-code on your server and inspect the result in a rotatable 3D preview. Two layer handles let you display a selected range of layers.
 
 CONNECT TO YOUR PRINTER
-For compatible Bambu Lab printers, optional LAN features use Open Bamboo Networking for printer status, file transfer, print control, supported cameras and AMS tools. These features depend on the printer, firmware and network settings. Other printer families use G-code export; direct upload to their printer hosts is not included.
+Export your files or send plain G-code to a Bambu Lab printer over LAN. The app can monitor and control supported Bambu printers. Start a newly uploaded job on the printer. Compatible HTTP print hosts use their existing print workflows. Available features depend on printer firmware and host configuration.
 
-LOCAL WORK, OPTIONAL ACCOUNT
-Model editing, slicing and preview work without a cloud account. Optional Bambu account features provide linked-printer information and print history. Bambu Cloud print upload and print start are not included.
+YOUR OWN SERVER
+No cloud account is required. Use a trusted server and a secure connection. Server setup instructions are available through the support link.
 
 This initial release does not provide complete desktop feature parity. Printer presets are not a guarantee of compatibility with every hardware and firmware combination. Always review the selected printer and material settings and inspect the toolpath before printing.
 
@@ -64,7 +66,7 @@ Requires iPadOS 18 or later. The 0.4.2 interface supports English, German, Frenc
 
 ### Keywords
 
-3d,printing,slicer,gcode,stl,3mf,filament,toolpath,model,printer,offline,prepare
+3d,printing,slicer,gcode,stl,3mf,filament,toolpath,model,printer,docker,prepare
 
 ### Links and copyright
 
@@ -79,17 +81,17 @@ Requires iPadOS 18 or later. The 0.4.2 interface supports English, German, Frenc
 
 Contact: Sven Carstensen, mail@appcreation.de. The business phone published in the [company imprint](https://www.appcreation.de/#impressum) was used for the saved Beta App Review contact.
 
-No account or printer is required to review the core workflow. In Prepare, add a primitive cube or import an STL, slice the plate and open Preview. Rotate the bed and adjust both layer handles. Project import and export use the iPadOS file picker and share sheet. No desktop companion or executable download is required.
+Provide a dedicated, reachable HTTPS review server and a disposable access token in private review notes. Keep the instance running during review. Never commit credentials. In Settings, enter the URL and token, test and save. Select a printer, add a cube, slice the plate and rotate the layer preview. No physical printer is needed for this test.
 
-Optional printer features communicate with user-owned Bambu Lab printers over the local network using Open Bamboo Networking (MQTT over TLS, FTPS and supported camera protocols). They require a compatible printer, its serial number/IP address and LAN access code. Other printer families use G-code export. Optional Bambu account login is for linked-device information and history; the app does not create its own user accounts. Cloud print upload/start and private-key import have been removed.
+The app supports direct Bambu LAN connections and compatible HTTP print hosts. For the optional Bambu LAN demonstration in independent build 17, open **Bambu Lab LAN** before server setup and choose **Download certificates** or **Import file** before connecting. **Choose .gcode file** then offers a local file upload without starting a print. Printer TLS uses the verified roots inside the app. Slicing and preview can be evaluated with the review server alone. The server does not handle printer credentials. [Bambu LAN and certificate setup](printer-networking.md).
 
 The source is available at https://github.com/SvenCarstensen/Mobile-Slicer. Open-source notices are included in the app. Do not claim permission to use third-party trademarks beyond the actual evidence available.
 
 ## Screenshots
 
-Use the six original English app captures in `docs/images/01-prepare.png` through `06-delta-bed.png`. They are 2752 × 2064 landscape captures from the 13-inch iPad Pro (M5) Simulator. They are genuine UI captures; the disconnected device screen does not demonstrate a physical printer connection. Screenshot dimensions were checked on December 10, 2026. Verify Apple accepts them in the current upload interface.
+Use current captures of server onboarding, Prepare, and Preview when preparing build 17 metadata. The older company captures predate server setup and may show the former Bambu sign-in or other community-only functionality.
 
-## Local build verification
+## Historical local build verification
 
 - `flutter build ios --release --no-codesign` succeeded for `de.appcreation.orcaslicermobile`, version 0.4.0 (8), producing a 131.9 MB app.
 - All 73 Flutter unit/widget tests passed on Flutter 3.50.2 / Dart 3.14.2. Static analysis reports deprecation notices for the existing Flutter Material imports with this newer SDK. The SDK refreshed its pinned transitive packages and added generated-directory analyzer exclusions; these changes are included in the working tree.
@@ -100,17 +102,17 @@ Use the six original English app captures in `docs/images/01-prepare.png` throug
 
 ## Privacy-label preparation
 
-The optional account login is embedded in a WKWebView and limited to the Bambu sign-in flow. Apple states that data collected via web traffic must be declared unless the app enables open-web browsing. Consequently, do not select a blanket "Data Not Collected" label solely because AppCreation has no server. Complete the label against the Bambu sign-in/account flow and its current data practices before submission. Local-only models and direct printer traffic should be considered separately. No final privacy label has been saved or published for the new app.
+Review the data flows in [privacy information](privacy.md), including model uploads to a user-selected server, any review instance run by the publisher, and the optional public printer certificate download. Verify the disclosure for the actual deployment and approved binary.
 
 Reference: [Apple App Privacy Details](https://developer.apple.com/app-store/app-privacy-details/).
 
 ## Remaining release checks
 
 - Complete free pricing, screenshots, privacy disclosures and public review information before a later public release. The app record and the store drafts listed above are already saved.
-- Await Beta App Review approval for submitted build 9, then invite eligible testers and collect physical-device feedback. No public release submission is intended in this task.
+- Confirm the independent package passed all asset and binary checks. Provide a running test service for any new beta review.
 - Select a verified build only when a public release is explicitly requested later.
-- Preserve the accepted build 8 export-compliance answers: standard encryption beyond Apple's operating system and no distribution in France. Reassess for future binaries or territory changes. No ANSSI approval exists.
-- Confirm the App Privacy questionnaire against the optional Bambu account data flows. Local-only models and direct LAN communication must not be conflated with third-party cloud account processing.
+- Reassess encryption and territorial availability for the independent binary before submitting it.
+- Verify the App Privacy questionnaire against the actual independent build and hosting arrangement.
 - Validate on physical iPad/Apple Pencil and printer hardware before a public-release decision. Existing validation is automated and simulator-based.
 - Review any Apple-requested hardware demonstration or third-party rights material. Do not substitute simulator captures for a requested physical-device demonstration.
 

@@ -98,7 +98,7 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                 ],
               ),
               Text(
-                context.tr('{0} presets · OrcaSlicer 2.5.4 + Bambu additions', [
+                context.tr('{0} printer presets', [
                   PrinterProfile.values.length,
                 ]),
                 style: const TextStyle(color: Colors.white60),

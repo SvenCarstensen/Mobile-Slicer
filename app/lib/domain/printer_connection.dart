@@ -3,12 +3,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// Every network print-host type supported by OrcaSlicer 2.5.4 plus native
-/// Bambu Lab LAN (Open Bamboo Networking).
+/// Bambu Lab LAN (Mobile Slicer).
 enum PrintHostType {
   bambuLan(
     id: 'bambu_lan',
     label: 'Bambu Lab LAN',
-    description: 'Local MQTT/FTPS via Open Bamboo Networking',
+    description: 'Local MQTT and FTPS',
     testPath: '',
   ),
   moonraker(
@@ -282,6 +282,13 @@ class PrinterConnectionConfig {
     useWebUiInDeviceTab: useWebUiInDeviceTab ?? this.useWebUiInDeviceTab,
   );
 
+  static final _localPrinterName = RegExp(
+    r'^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:local|home\.arpa)$',
+    caseSensitive: false,
+  );
+  static final _bambuSerial = RegExp(r'^[A-Za-z0-9]{6,40}$');
+  static final _bambuAccessCode = RegExp(r'^[!-~]{8}$');
+
   /// Validates required connection fields before saving or testing.
   String? validate() {
     final trimmedHost = host.trim();
@@ -289,10 +296,15 @@ class PrinterConnectionConfig {
       return 'Enter a hostname, IP address, or URL.';
     }
     if (hostType == PrintHostType.bambuLan) {
-      if (serialNumber.trim().isEmpty) {
+      final address = InternetAddress.tryParse(trimmedHost);
+      final isLocal = address != null
+          ? _isLanAddress(address)
+          : _localPrinterName.hasMatch(trimmedHost);
+      if (!isLocal) return 'Use a local printer address.';
+      if (!_bambuSerial.hasMatch(serialNumber.trim())) {
         return 'Enter the printer serial number.';
       }
-      if (accessCode.trim().isEmpty) {
+      if (!_bambuAccessCode.hasMatch(accessCode.trim())) {
         return 'Enter the LAN access code.';
       }
       return null;
@@ -340,8 +352,9 @@ class PrinterConnectionConfig {
 
   bool get usesUserPassword => hostType.usesUserPasswordOnly || usesDigest;
 
-  /// Builds the host-specific endpoint URI used by the Test button.
+  /// Builds the host-specific HTTP endpoint URI used by the Test button.
   Uri? testUri() {
+    if (hostType == PrintHostType.bambuLan) return null;
     final base = normalizedBaseUri();
     if (base == null) return null;
     final path = hostType.testPath;
@@ -436,36 +449,12 @@ class ConnectionTestResult {
 typedef PrinterConnectionTester =
     Future<ConnectionTestResult> Function(PrinterConnectionConfig config);
 
-/// Default live Wi-Fi reachability test for both Bambu LAN (TCP/8883) and
-/// OrcaSlicer HTTP/HTTPS print hosts.
+/// Live connection test for HTTP and HTTPS print hosts.
 Future<ConnectionTestResult> testPrinterConnection(
   PrinterConnectionConfig config,
 ) async {
   final validation = config.validate();
   if (validation != null) return ConnectionTestResult(false, validation);
-
-  if (config.hostType == PrintHostType.bambuLan) {
-    final host = config.host.trim();
-    try {
-      final socket = await Socket.connect(
-        host,
-        8883,
-        timeout: const Duration(seconds: 5),
-      );
-      await socket.close();
-      return ConnectionTestResult(
-        true,
-        'Bambu Lab LAN port 8883 is reachable at $host. Save and connect in the Device tab.',
-      );
-    } on SocketException catch (e) {
-      return ConnectionTestResult(
-        false,
-        'Could not reach $host:8883 (${e.message}). Check Wi-Fi and LAN mode.',
-      );
-    } catch (e) {
-      return ConnectionTestResult(false, 'Connection test failed: $e');
-    }
-  }
 
   final uri = config.testUri();
   if (uri == null) {

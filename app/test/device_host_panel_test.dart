@@ -1,15 +1,19 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/print_settings.dart';
 import 'package:plate_studio/domain/printer_connection.dart';
+import 'package:plate_studio/features/device/device_panel.dart';
 import 'package:plate_studio/features/device/print_host_panel.dart';
+import 'package:plate_studio/features/device/printer_controller.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'package:plate_studio/main.dart';
 import 'package:plate_studio/platform/device_web_view.dart';
+import 'package:plate_studio/services/bambu/lan.dart';
 import 'package:plate_studio/services/print_host_client.dart';
 import 'package:plate_studio/services/printer_connection_store.dart';
 import 'package:plate_studio/services/workspace_engine.dart';
@@ -74,13 +78,54 @@ class _FakePrintHostClient extends PrintHostClient {
 
 class _PassthroughHttpOverrides extends HttpOverrides {}
 
+class _RecordingBambuLan extends BambuLan {
+  final uploads = <(String, String, String)>[];
+
+  @override
+  Future<Map<String, dynamic>> call(Map<String, Object?> request) async {
+    switch (request['operation']) {
+      case 'connect':
+      case 'cancel':
+      case 'disconnect':
+        return {};
+      case 'poll':
+        return {'connection': 'connected'};
+      case 'upload':
+        final artifact = File(request['path'] as String);
+        uploads.add((
+          request['name'] as String,
+          artifact.uri.pathSegments.last,
+          await artifact.readAsString(),
+        ));
+        return {};
+      default:
+        throw StateError(
+          'Unexpected Bambu LAN operation: ${request['operation']}',
+        );
+    }
+  }
+}
+
+class _LanPrinter extends PrinterController {
+  final _api = _RecordingBambuLan();
+
+  @override
+  _RecordingBambuLan get api => _api;
+}
+
+class _LanStudio extends StudioController {
+  final _network = _LanPrinter();
+
+  @override
+  _LanPrinter get network => _network;
+}
+
 class _PreviewEngine extends WorkspaceEngine {
   @override
   Future<Map<String, dynamic>> call(Map<String, Object?> request) async {
     expect(request['operation'], 'preview');
-    await File(request['output'] as String).writeAsString(
-      '{"layers":[],"seconds":0,"segments":0}',
-    );
+    await File(request['output'] as String)
+        .writeAsString('{"layers":[],"seconds":0,"segments":0}');
     return {};
   }
 }
@@ -90,20 +135,156 @@ Future<void> _tapPrintAction(WidgetTester tester, Finder button) async {
   await tester.runAsync(() => tester.tap(button));
 }
 
-Future<void> _waitForPrintAction(WidgetTester tester, bool Function() ready) async {
+Future<void> _waitForPrintAction(
+  WidgetTester tester,
+  bool Function() ready,
+) async {
   for (var attempt = 0; attempt < 100; attempt++) {
     await tester.pump(const Duration(milliseconds: 50));
     if (ready()) {
       await tester.pump(const Duration(milliseconds: 250));
       return;
     }
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
   }
   fail('Timed out waiting for the print action');
 }
 
+PrinterProfile get _httpPrinter =>
+    PrinterProfile.values.firstWhere((printer) => !printer.isBambu);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'Bambu rejects HTTP and uploads approved plain G-code over LAN',
+    () async {
+      final studio = _LanStudio();
+      final files = Directory.systemTemp.createTempSync('bambu-upload-test-');
+      addTearDown(studio.dispose);
+      addTearDown(() => files.deleteSync(recursive: true));
+      const pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(pathProvider, (_) async => files.path);
+      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+
+      final selected = File('${files.path}/fixture.gcode')
+        ..writeAsStringSync('; original');
+      studio
+        ..output = selected.path
+        ..printerConnections = {
+          studio.printer.id: const PrinterConnectionConfig(
+            hostType: PrintHostType.octoprint,
+            host: 'https://printer.example',
+          ),
+        };
+      expect(studio.activePrinterConnection, isNull);
+      expect(await studio.preparePrintJob(), isNull);
+
+      await studio.network.connect(
+        host: '192.0.2.1',
+        serial: 'TESTPRINTER',
+        code: 'fixturecode',
+        printer: 'Bambu Lab A1',
+      );
+      final file = XFile(selected.path);
+      expect(
+        await studio.prepareStandaloneGcode(
+          XFile('${files.path}/fixture.gcode.3mf'),
+        ),
+        isNull,
+      );
+      final stale = (await studio.prepareStandaloneGcode(file))!;
+      expect(stale.printerPreset, 'Bambu Lab A1');
+      expect(stale.fileName, 'fixture.gcode');
+      expect(stale.destination, contains('192.0.2.1 · TESTPRINTER'));
+      expect((await studio.printToNetwork(stale, start: false)).ok, isFalse);
+      selected.writeAsStringSync('; approved bytes');
+      expect(
+        (await studio.printToNetwork(
+          stale,
+          start: false,
+          acceptImported: true,
+        )).ok,
+        isFalse,
+      );
+      final approved = (await studio.prepareStandaloneGcode(file))!;
+      expect(
+        (await studio.printToNetwork(approved, acceptImported: true)).ok,
+        isFalse,
+      );
+      expect(studio.network.api.uploads, isEmpty);
+      expect(
+        (await studio.printToNetwork(
+          approved,
+          start: false,
+          acceptImported: true,
+        )).ok,
+        isTrue,
+      );
+      expect(studio.network.api.uploads, [
+        ('fixture.gcode', 'job.gcode', '; approved bytes'),
+      ]);
+    },
+  );
+
+  testWidgets(
+    'Bambu Device confirms a G-code upload with no print start action',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 1950);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final studio = _LanStudio();
+      final files = Directory.systemTemp.createTempSync('bambu-device-test-');
+      addTearDown(studio.dispose);
+      addTearDown(() => files.deleteSync(recursive: true));
+      studio
+        ..projectName = 'Calibration plate'
+        ..output = (File(
+          '${files.path}/fixture.gcode',
+        )..writeAsStringSync('; fixture')).path;
+      await studio.network.connect(
+        host: '192.0.2.1',
+        serial: 'TESTPRINTER',
+        code: 'fixturecode',
+        printer: studio.printer.label,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: DevicePanel(studio: studio)),
+        ),
+      );
+      expect(find.text('Start live view'), findsOneWidget);
+      expect(find.text('AMS'), findsOneWidget);
+      expect(find.text('Print plate'), findsNothing);
+      expect(find.text('Load printer files'), findsOneWidget);
+      await _tapPrintAction(
+        tester,
+        find.byKey(const Key('bambu-upload-gcode')),
+      );
+      final confirm = find.byKey(const Key('bambu-confirm-gcode-upload'));
+      await _waitForPrintAction(tester, () => confirm.evaluate().isNotEmpty);
+      expect(find.text('File: Calibration plate.gcode'), findsOneWidget);
+      expect(
+        find.text('The file will be saved without starting a print.'),
+        findsOneWidget,
+      );
+      expect(find.text('Start print'), findsNothing);
+      expect(studio.network.api.uploads, isEmpty);
+      await _tapPrintAction(tester, confirm);
+      await _waitForPrintAction(
+        tester,
+        () => studio.network.api.uploads.isNotEmpty && !studio.busy,
+      );
+      expect(studio.network.api.uploads, [
+        ('Calibration plate.gcode', 'job.gcode', '; fixture'),
+      ]);
+      await studio.network.disconnect();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   group('Print host actions', () {
     late _FakePrintHostClient client;
     late StudioController studio;
@@ -115,7 +296,9 @@ void main() {
       client = _FakePrintHostClient({});
       files = Directory.systemTemp.createTempSync('host-print-test-');
       final output = File('${files.path}/cube.gcode')..writeAsStringSync('; test job');
-      studio = StudioController(hostClient: client)..output = output.path;
+      studio = StudioController(hostClient: client)
+        ..printer = _httpPrinter
+        ..output = output.path;
     });
     tearDown(() {
       studio.dispose();
@@ -187,7 +370,7 @@ void main() {
       final importedStudio = StudioController(
         hostClient: client,
         workspaceEngine: _PreviewEngine(),
-      );
+      )..printer = _httpPrinter;
       addTearDown(importedStudio.dispose);
       importedStudio.printerConnections = {
         importedStudio.printer.id: const PrinterConnectionConfig(
@@ -667,7 +850,7 @@ void main() {
           });
 
           final store = _MemoryConnectionStore({
-            PrinterProfile.p1s.id: const PrinterConnectionConfig(
+            _httpPrinter.id: const PrinterConnectionConfig(
               hostType: PrintHostType.moonraker,
               host: 'http://192.168.1.50:7125',
               approvedHttpOrigin: 'http://192.168.1.50:7125',
@@ -682,6 +865,7 @@ void main() {
             hostClient: fakeClient,
           );
           await tester.runAsync(controller.initialize);
+          await tester.runAsync(() => controller.changePrinter(_httpPrinter));
           controller.setTab(2);
 
           await tester.pumpWidget(
@@ -699,9 +883,9 @@ void main() {
           expect(find.text('Klipper controls'), findsOneWidget);
           expect(find.byKey(const Key('host-action-firmware-restart')), findsOneWidget);
 
-          // Bambu Lab LAN & Cloud sections must NOT appear for a Klipper printer.
+          // Bambu Lab LAN sections must NOT appear for a Klipper printer.
           expect(
-            find.text('Bambu Lab LAN connection · Open Bamboo Networking'),
+            find.text('Bambu Lab LAN connection · Mobile Slicer'),
             findsNothing,
           );
           expect(find.text('LAN access code'), findsNothing);
@@ -760,11 +944,12 @@ void main() {
 
         // 1. Default Bambu Lab P1S with no custom connection -> Bambu Lab LAN page.
         expect(
-          find.text('Bambu Lab LAN connection · Open Bamboo Networking'),
+          find.text('Bambu Lab LAN connection · Mobile Slicer'),
           findsOneWidget,
         );
 
-        // 2. Configure PrusaLink on the active printer -> PrusaLink info page.
+        // 2. Configure PrusaLink for a non-Bambu printer.
+        await tester.runAsync(() => controller.changePrinter(_httpPrinter));
         await tester.runAsync(
           () => controller.savePrinterConnection(
             const PrinterConnectionConfig(
@@ -787,7 +972,7 @@ void main() {
           findsNothing,
         );
         expect(
-          find.text('Bambu Lab LAN connection · Open Bamboo Networking'),
+          find.text('Bambu Lab LAN connection · Mobile Slicer'),
           findsNothing,
         );
 
@@ -806,7 +991,9 @@ void main() {
         expect(find.text('SimplyPrint Panel'), findsWidgets);
 
         // 4. Switch to an unconfigured non-Bambu printer -> vendor-aware setup prompt.
-        final nonBambu = PrinterProfile.values.firstWhere((p) => !p.isBambu);
+        final nonBambu = PrinterProfile.values.firstWhere(
+          (p) => !p.isBambu && p.id != _httpPrinter.id,
+        );
         await tester.runAsync(() => controller.changePrinter(nonBambu));
         await tester.pumpAndSettle();
         expect(find.text('Connect this printer over Wi-Fi'), findsOneWidget);
@@ -815,7 +1002,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text('Bambu Lab LAN connection · Open Bamboo Networking'),
+          find.text('Bambu Lab LAN connection · Mobile Slicer'),
           findsNothing,
         );
         expect(tester.takeException(), isNull);
@@ -837,6 +1024,7 @@ void main() {
             hostClient: fakeClient,
           );
           await tester.runAsync(controller.initialize);
+          await tester.runAsync(() => controller.changePrinter(_httpPrinter));
           controller.setTab(3);
           await tester.pumpWidget(
             PlateStudioApp(controller: controller, showFirstRunWizard: false),

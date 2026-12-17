@@ -2,17 +2,8 @@
 <resources>
     <string name="camera_connecting">Connecting camera …</string>
     <string name="camera_decode_failed">Could not decode the camera image. Reconnect.</string>
-    <string name="camera_format_unavailable">Could not read the camera format.</string>
+    <string name="camera_format_unavailable">This video stream uses a format the app cannot display.</string>
     <string name="camera_interrupted">Camera connection interrupted. Reconnect.</string>
-    <string name="camera_open_failed">Could not open the camera. Check LAN live view, access code, and camera mode.</string>
-    <string name="cloud_login_busy">Sign-in is already open</string>
-    <string name="cloud_login_cancel">Cancel</string>
-    <string name="cloud_login_check_connection">Check your internet connection and try again.</string>
-    <string name="cloud_login_close">Close</string>
-    <string name="cloud_login_title">Sign in to Bambu account</string>
-    <string name="cloud_login_try_again">Try again</string>
-    <string name="cloud_login_unreachable">Sign-in is unreachable</string>
-    <string name="cloud_login_webview_required">Bambu sign-in requires a WebView with isolated website data and secure messaging.</string>
-    <string name="cloud_login_webview_update">Update Android System WebView</string>
+    <string name="camera_open_failed">Live view did not start. Check the printer’s LAN camera settings, selected stream type, and access code.</string>
     <string name="viewport_accessibility">3D build plate. Touch and hold an object with a finger or a stylus to move it. Touch and hold an empty area of the plate to open the plate menu. Drag briefly to rotate, and pinch to zoom.</string>
 </resources>

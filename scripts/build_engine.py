@@ -270,9 +270,9 @@ def main():
     # pool, polygon, spirit) used directly by the slicing sources.
     for include_dir in (SOURCES / "Boost/libs").rglob("include"):
         shutil.copytree(include_dir, prefix / "include", dirs_exist_ok=True)
-    # Orca's G-code hashing and the Bambu transport share the pinned OpenSSL build.
+    # The Android slicer uses OpenSSL for G-code hashing.
     if not (prefix / "include/openssl/ssl.h").exists():
-        run([TOOLS / "python3", ROOT / "scripts/build_network.py", "--sdk", args.sdk, "--jobs", args.jobs], env=env)
+        run([TOOLS / "python3", ROOT / "scripts/build_network.py", "--sdk", args.sdk, "--jobs", args.jobs, "--openssl-only"], env=env)
     run([TOOLS / "python3", ROOT / "scripts/prepare_sources.py"], env=env)
     with (logs / "engine.log").open("w") as log:
         run([TOOLS / "cmake", "-S", ROOT / "Core", "-B", base / "orca-engine", *common], env=env, log=log)

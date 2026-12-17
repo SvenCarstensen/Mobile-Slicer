@@ -14,7 +14,7 @@ import UIKit
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PlateViewport") {
-      mobileServices = MobileServices(messenger: registrar.messenger(), presenter: registrar.viewController)
+      mobileServices = MobileServices(messenger: registrar.messenger())
       registrar.register(CameraViewportFactory(messenger: registrar.messenger()), withId: "plate_studio/camera")
       registrar.register(MetalViewportFactory(messenger: registrar.messenger()), withId: "plate_studio/viewport")
       registrar.register(DeviceWebViewFactory(messenger: registrar.messenger()), withId: "plate_studio/webview")

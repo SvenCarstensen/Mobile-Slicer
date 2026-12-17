@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import AVFoundation
+import ImageIO
 
 final class CameraViewportFactory: NSObject, FlutterPlatformViewFactory {
     let messenger: FlutterBinaryMessenger
@@ -29,10 +30,19 @@ final class CameraSurface: UIView {
     func showStatus(_ key: String) {
         status.text = language.text(key)
     }
-    func accept(_ data: Data, jpeg: Bool) {
+    func accept(_ data: Data, jpeg: Bool) -> Bool {
+        guard !data.isEmpty, data.count <= 8 * 1024 * 1024 else { return false }
         if jpeg {
-            guard let image = UIImage(data: data) else { return }
-            picture.image = image; status.text = nil; acceptedFrames += 1; return
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0, width <= 4096, height <= 4096,
+                  let image = UIImage(data: data) else { return false }
+            picture.image = image
+            status.text = nil
+            acceptedFrames += 1
+            return true
         }
         let bytes = [UInt8](data)
         var starts: [(Int, Int)] = [], i = 0
@@ -43,6 +53,7 @@ final class CameraSurface: UIView {
             }; i += 1
         }
         var frame = Data()
+        var keyFrame = false
         for (index,start) in starts.enumerated() {
             let end = index+1 < starts.count ? starts[index+1].0 : bytes.count
             let begin = start.0+start.1
@@ -50,6 +61,7 @@ final class CameraSurface: UIView {
             let nal = Data(bytes[begin..<end]), type = bytes[begin] & 31
             if type == 7 { if sps != nal { sps = nal; format = nil }; continue }
             if type == 8 { if pps != nal { pps = nal; format = nil }; continue }
+            if type == 5 { keyFrame = true }
             var size = UInt32(nal.count).bigEndian
             withUnsafeBytes(of: &size) { frame.append(contentsOf: $0) }; frame.append(nal)
         }
@@ -60,74 +72,79 @@ final class CameraSurface: UIView {
                 CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault, parameterSetCount: 2, parameterSetPointers: pointers, parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &format)
             }}
         }
-        guard let format, !frame.isEmpty else { return }
+        guard let format, !frame.isEmpty else { return false }
+        let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+        guard dimensions.width > 0, dimensions.width <= 4096,
+              dimensions.height > 0, dimensions.height <= 4096 else { return false }
+        if video.status == .failed {
+            video.flush()
+            if !keyFrame { return false }
+        }
+        guard video.isReadyForMoreMediaData else { return false }
         var block: CMBlockBuffer?
-        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: frame.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: frame.count, flags: 0, blockBufferOut: &block) == noErr, let block else { return }
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: frame.count, blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0, dataLength: frame.count, flags: 0, blockBufferOut: &block) == noErr, let block else { return false }
         frame.withUnsafeBytes { p in _ = CMBlockBufferReplaceDataBytes(with: p.baseAddress!, blockBuffer: block, offsetIntoDestination: 0, dataLength: frame.count) }
         var sample: CMSampleBuffer?, size = frame.count
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { return }
+        guard CMSampleBufferCreateReady(allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: 1, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1, sampleSizeArray: &size, sampleBufferOut: &sample) == noErr, let sample else { return false }
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary] { attachments.first?[kCMSampleAttachmentKey_DisplayImmediately] = true }
-        if video.status == .failed { video.flush() }
-        video.enqueue(sample); acceptedFrames += 1
-        status.text = video.status == .failed ? language.text("camera_decode_failed") : nil
-    }
-}
-final class CameraWorker {
-    let lock = NSLock()
-    var stopped = false
-    var handle: UnsafeMutableRawPointer?
-    func stop() { lock.lock(); stopped = true; if let handle { bs_camera_cancel(handle) }; lock.unlock() }
-    func active() -> Bool { lock.lock(); defer { lock.unlock() }; return !stopped }
-    func start(url: String, ca: String, frame: @escaping (Data, Bool) -> Void, failed: @escaping (String) -> Void) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            guard self.active() else { return }
-            guard let handle = bs_camera_open(url, ca) else {
-                if self.active() {
-                    let error = String(cString: bs_camera_error())
-                    failed(error == "Could not read the camera format." ? "camera_format_unavailable" : "camera_open_failed")
-                }
-                return
-            }
-            self.lock.lock(); self.handle = handle; self.lock.unlock()
-            defer { self.lock.lock(); self.handle = nil; self.lock.unlock(); bs_camera_close(handle) }
-            while self.active() {
-                var bytes: UnsafePointer<UInt8>?, length: Int32 = 0, format: Int32 = 0
-                let result = bs_camera_read(handle, &bytes, &length, &format)
-                if result == 0, let bytes { frame(Data(bytes: bytes, count: Int(length)), format == 1) }
-                else if result != 2 { if self.active() { failed("camera_interrupted") }; break }
-                if result == 2 { Thread.sleep(forTimeInterval: 0.015) }
-            }
+        video.enqueue(sample)
+        if video.status == .failed {
+            showStatus("camera_decode_failed")
+            return false
         }
+        acceptedFrames += 1
+        status.text = nil
+        return true
     }
 }
 final class CameraViewport: NSObject, FlutterPlatformView {
-    let surface: CameraSurface, worker = CameraWorker()
+    let surface: CameraSurface
     let channel: FlutterMethodChannel
+    private let jpeg: Bool
+    private var stopped = false
+
     init(frame: CGRect, arguments: Any?, messenger: FlutterBinaryMessenger, id: Int64) {
         let args = arguments as? [String: Any] ?? [:]
+        jpeg = args["mode"] as? String == "jpeg"
         surface = CameraSurface(frame: frame, language: AppLanguage(code: args["language"] as? String))
         channel = FlutterMethodChannel(name: "plate_studio/camera/\(id)", binaryMessenger: messenger)
         super.init()
         channel.setMethodCallHandler { [weak self] call, result in
+            guard let self else { result(nil); return }
             switch call.method {
-            case "stop": self?.worker.stop(); result(nil)
+            case "frame":
+                guard !self.stopped, let data = call.arguments as? FlutterStandardTypedData else {
+                    result(false)
+                    return
+                }
+                result(self.surface.accept(data.data, jpeg: self.jpeg))
+            case "status":
+                let key = call.arguments as? String ?? ""
+                if !self.stopped, ["camera_open_failed", "camera_format_unavailable", "camera_interrupted", "camera_decode_failed"].contains(key) {
+                    self.surface.showStatus(key)
+                }
+                result(nil)
+            case "stop":
+                self.stopped = true
+                self.surface.video.flushAndRemoveImage()
+                self.surface.picture.image = nil
+                result(nil)
             case "diagnostics":
-                guard let surface = self?.surface else { result(nil); return }
-                let size = surface.picture.image?.size
-                let dimensions = surface.format.map { CMVideoFormatDescriptionGetDimensions($0) }
-                result(["framesAccepted":surface.acceptedFrames,"width":size.map { Int($0.width) } ?? Int(dimensions?.width ?? 0),"height":size.map { Int($0.height) } ?? Int(dimensions?.height ?? 0),"rendering":surface.picture.image != nil || surface.video.status == .rendering])
-            default: result(FlutterMethodNotImplemented)
+                let size = self.surface.picture.image?.size
+                let dimensions = self.surface.format.map { CMVideoFormatDescriptionGetDimensions($0) }
+                result([
+                    "framesAccepted": self.surface.acceptedFrames,
+                    "width": size.map { Int($0.width) } ?? Int(dimensions?.width ?? 0),
+                    "height": size.map { Int($0.height) } ?? Int(dimensions?.height ?? 0),
+                    "rendering": self.surface.picture.image != nil || self.surface.video.status == .rendering,
+                ])
+            default:
+                result(FlutterMethodNotImplemented)
             }
         }
-        if let url = args["url"] as? String, let ca = args["ca"] as? String {
-            worker.start(url: url, ca: ca, frame: { [weak self] data, jpeg in
-                let done = DispatchSemaphore(value: 0)
-                DispatchQueue.main.async { [weak self] in if self?.worker.active() == true { self?.surface.accept(data, jpeg: jpeg) }; done.signal() }
-                _ = done.wait(timeout: .now()+0.5)
-            }, failed: { [weak self] error in DispatchQueue.main.async { self?.surface.showStatus(error) } })
-        }
     }
+
     func view() -> UIView { surface }
-    deinit { worker.stop(); channel.setMethodCallHandler(nil) }
+    deinit { channel.setMethodCallHandler(nil) }
 }

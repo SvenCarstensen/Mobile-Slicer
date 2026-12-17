@@ -3,7 +3,10 @@ import '../device/device_message.dart';
 import 'package:flutter/material.dart';
 import '../../domain/print_settings.dart';
 import '../../domain/printer_connection.dart';
+import '../../services/bambu/lan.dart';
 import 'settings_panel.dart';
+import '../../store_client.dart';
+import '../device/printer_trust_setup.dart';
 
 class PrinterConnectionDialogResult {
   final PrinterConnectionConfig? config;
@@ -17,7 +20,7 @@ Future<PrinterConnectionDialogResult?> showPrinterConnectionDialog(
   required PrinterProfile printer,
   PrinterConnectionConfig? initial,
   PrintHostType? defaultHostType,
-  PrinterConnectionTester tester = testPrinterConnection,
+  PrinterConnectionTester tester = testPrinterWifiConnection,
 }) => showDialog<PrinterConnectionDialogResult>(
   context: context,
   builder: (_) => PrinterConnectionDialog(
@@ -28,8 +31,42 @@ Future<PrinterConnectionDialogResult?> showPrinterConnectionDialog(
   ),
 );
 
-/// Desktop-OrcaSlicer-style Physical Printer Wi-Fi / Network connection dialog
-/// supporting all 17 OrcaSlicer 2.5.4 print host types plus Bambu Lab LAN.
+/// Tests the selected Wi-Fi configuration using the same TLS and MQTT
+/// authentication as the Device tab, on a separate LAN connection.
+Future<ConnectionTestResult> testPrinterWifiConnection(
+  PrinterConnectionConfig config, {
+  BambuLan Function() createLan = BambuLan.new,
+}) async {
+  if (config.hostType != PrintHostType.bambuLan) {
+    return testPrinterConnection(config);
+  }
+  final validation = config.validate();
+  if (validation != null) return ConnectionTestResult(false, validation);
+
+  try {
+    final lan = createLan();
+    try {
+      await lan
+          .call({
+            'operation': 'connect',
+            'host': config.host.trim(),
+            'serial': config.serialNumber.trim(),
+            'code': config.accessCode.trim(),
+          })
+          .timeout(const Duration(seconds: 15));
+    } finally {
+      await lan.call({'operation': 'disconnect'});
+    }
+    return const ConnectionTestResult(true, 'Connected via Bambu Lab LAN.');
+  } catch (_) {
+    return const ConnectionTestResult(
+      false,
+      'Unable to connect. Check the IP address, serial number, access code, and local network permission.',
+    );
+  }
+}
+
+/// Configures Bambu Lab LAN or the print host for another printer vendor.
 class PrinterConnectionDialog extends StatefulWidget {
   final PrinterProfile printer;
   final PrinterConnectionConfig? initial;
@@ -41,7 +78,7 @@ class PrinterConnectionDialog extends StatefulWidget {
     required this.printer,
     this.initial,
     this.defaultHostType,
-    this.tester = testPrinterConnection,
+    this.tester = testPrinterWifiConnection,
   });
 
   @override
@@ -78,17 +115,25 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
   bool _testing = false;
   ConnectionTestResult? _testResult;
 
+  bool _allowsHostType(PrintHostType type) =>
+      widget.printer.isBambu == (type == PrintHostType.bambuLan);
+
   @override
   void initState() {
     super.initState();
-    final initial = widget.initial;
+    final saved = widget.initial;
+    final initial = saved != null && _allowsHostType(saved.hostType)
+        ? saved
+        : null;
+    final preferred = widget.defaultHostType;
     _hostType =
         initial?.hostType ??
-        widget.defaultHostType ??
-        PrintHostType.defaultForVendor(
-          widget.printer.vendor,
-          isBambu: widget.printer.isBambu,
-        );
+        (preferred != null && _allowsHostType(preferred)
+            ? preferred
+            : PrintHostType.defaultForVendor(
+                widget.printer.vendor,
+                isBambu: widget.printer.isBambu,
+              ));
     _authType = initial?.authType ?? PrintHostAuthType.apiKey;
     _useWebUiInDeviceTab = initial?.useWebUiInDeviceTab ?? false;
 
@@ -122,7 +167,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
   }
 
   void _onHostTypeChanged(PrintHostType? next) {
-    if (next == null || next == _hostType) return;
+    if (next == null || next == _hostType || !_allowsHostType(next)) return;
     setState(() {
       _hostType = next;
       _testResult = null;
@@ -255,10 +300,10 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
     };
 
     return Dialog(
-      backgroundColor: panelColor,
+      backgroundColor: studioPanel,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
-        side: const BorderSide(color: orcaInputBorder),
+        side: const BorderSide(color: studioOutline),
       ),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       child: ConstrainedBox(
@@ -271,7 +316,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
               padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
               child: Row(
                 children: [
-                  const Icon(Icons.wifi, color: orcaAccent, size: 24),
+                  const Icon(Icons.wifi, color: studioAccent, size: 24),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
@@ -305,35 +350,40 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                 ],
               ),
             ),
-            const Divider(height: 1, color: lineColor),
+            const Divider(height: 1, color: studioDivider),
             Flexible(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    DropdownButtonFormField<PrintHostType>(
-                      key: const Key('wifi-host-type'),
-                      initialValue: _hostType,
-                      isExpanded: true,
-                      menuMaxHeight: 420,
-                      decoration: InputDecoration(
-                        labelText: context.tr('Host Type'),
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.router_outlined),
-                      ),
-                      items: [
-                        for (final type in PrintHostType.values)
-                          DropdownMenuItem(
-                            value: type,
-                            child: Text(
-                              context.tr(type.label),
-                              overflow: TextOverflow.ellipsis,
+                    if (widget.printer.isBambu)
+                      Text(context.tr(PrintHostType.bambuLan.label))
+                    else
+                      DropdownButtonFormField<PrintHostType>(
+                        key: const Key('wifi-host-type'),
+                        initialValue: _hostType,
+                        isExpanded: true,
+                        menuMaxHeight: 420,
+                        decoration: InputDecoration(
+                          labelText: context.tr('Host Type'),
+                          border: OutlineInputBorder(),
+                          prefixIcon: Icon(Icons.router_outlined),
+                        ),
+                        items: [
+                          for (final type in PrintHostType.values.where(
+                            _allowsHostType,
+                          ))
+                            DropdownMenuItem(
+                              value: type,
+                              child: Text(
+                                context.tr(type.label),
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
-                      ],
-                      onChanged: _testing ? null : _onHostTypeChanged,
-                    ),
+                        ],
+                        onChanged: _testing ? null : _onHostTypeChanged,
+                      ),
                     const SizedBox(height: 6),
                     Text(
                       context.tr(_hostType.description),
@@ -412,10 +462,13 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                               }),
                       ),
                     if (_hostType == PrintHostType.bambuLan) ...[
+                      if (storeClient) const PrinterTrustSetup(),
                       const SizedBox(height: 14),
                       TextField(
                         key: const Key('wifi-serial-field'),
                         controller: _serial,
+                        readOnly: _testing,
+                        onChanged: (_) => setState(() => _testResult = null),
                         autocorrect: false,
                         decoration: InputDecoration(
                           labelText: context.tr('Serial number'),
@@ -427,6 +480,8 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                       TextField(
                         key: const Key('wifi-access-code-field'),
                         controller: _accessCode,
+                        readOnly: _testing,
+                        onChanged: (_) => setState(() => _testResult = null),
                         obscureText: _hideSecret,
                         autocorrect: false,
                         decoration: InputDecoration(
@@ -651,12 +706,12 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
                           color: _testResult!.ok
-                              ? const Color(0x33009688)
+                              ? studioSelection
                               : const Color(0x33ff9800),
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
                             color: _testResult!.ok
-                                ? orcaAccent
+                                ? studioAccent
                                 : Colors.orangeAccent,
                           ),
                         ),
@@ -669,7 +724,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                                   : Icons.warning_amber_rounded,
                               size: 18,
                               color: _testResult!.ok
-                                  ? orcaAccent
+                                  ? studioAccent
                                   : Colors.orangeAccent,
                             ),
                             const SizedBox(width: 10),
@@ -687,7 +742,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                 ),
               ),
             ),
-            const Divider(height: 1, color: lineColor),
+            const Divider(height: 1, color: studioDivider),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               child: Wrap(

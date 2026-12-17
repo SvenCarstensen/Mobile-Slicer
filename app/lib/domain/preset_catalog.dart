@@ -1,5 +1,4 @@
-import 'dart:convert';
-import 'package:flutter/services.dart';
+import '../services/profile_assets.dart';
 
 class PresetCatalog {
   final List<Map<String, dynamic>> machines, processes, filaments;
@@ -13,9 +12,7 @@ class PresetCatalog {
     this.vendors = const [],
   ]);
   static Future<PresetCatalog> load() async {
-    final j =
-        jsonDecode(await rootBundle.loadString('assets/profiles/catalog.json'))
-            as Map<String, dynamic>;
+    final j = await profileAsset('catalog.json');
     return PresetCatalog(
       (j['machines'] as List).cast(),
       (j['process'] as List? ?? []).cast(),
@@ -34,9 +31,7 @@ class PresetCatalog {
       (v) => v['vendor'] == vendor || v['vendor'] == 'OrcaFilamentLibrary',
     )) {
       final path = entry['path'] as String;
-      final data = _loaded[path] ??=
-          jsonDecode(await rootBundle.loadString('assets/profiles/$path'))
-              as Map<String, dynamic>;
+      final data = _loaded[path] ??= await profileAsset(path);
       processes.addAll((data['process'] as List).cast());
       filaments.addAll((data['filament'] as List).cast());
     }

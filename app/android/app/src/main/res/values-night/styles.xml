@@ -6,9 +6,5 @@
     <style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@color/orca_surface</item>
     </style>
-    <style name="CloudLoginTheme" parent="@android:style/Theme.DeviceDefault">
-        <item name="android:windowActionBar">true</item>
-        <item name="android:windowNoTitle">false</item>
-    </style>
     <color name="orca_surface">#2E2F34</color>
 </resources>

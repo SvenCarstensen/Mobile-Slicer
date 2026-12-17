@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Prepare the pinned OrcaSlicer engine without modifying the upstream checkout."""
+import argparse
 from pathlib import Path
 import re
 import shutil
@@ -13,7 +14,14 @@ def write_if_changed(path, content):
 root = Path(__file__).resolve().parents[1]
 upstream = root / 'Vendor/OrcaSlicer'
 destination = root / 'Build/orca-engine-source'
-commit = subprocess.check_output(['git', '-C', str(upstream), 'rev-parse', 'HEAD'], text=True).strip()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--upstream-commit', help='OrcaSlicer source revision for a checkout without Git metadata')
+args = parser.parse_args()
+commit = args.upstream_commit or subprocess.check_output(
+    ['git', '-C', str(upstream), 'rev-parse', 'HEAD'], text=True,
+).strip()
+if not re.fullmatch(r'[0-9a-f]{40}', commit):
+    parser.error('the OrcaSlicer source revision must be a full Git commit hash')
 marker = destination / '.upstream-commit'
 if not marker.exists() or marker.read_text() != commit:
     if destination.exists():
@@ -66,6 +74,14 @@ new = '''    if (pid != 0 && pid != ::getpid()) return {};
     if (_NSGetExecutablePath(pathbuf.data(), &size) != 0) return {};
     char* p = pathbuf.data();'''
 assert old in utils
+utils = utils.replace(old, new)
+old = 'static std::string g_resources_dir;'
+assert old in utils
+new = """#if defined(__linux__) && !defined(__ANDROID__)
+static std::string g_resources_dir = "/opt/engine/resources";
+#else
+static std::string g_resources_dir;
+#endif"""
 write_if_changed(destination / 'src/libslic3r/utils.cpp', utils.replace(old, new))
 
 hollowing = (upstream / 'src/libslic3r/SLA/Hollowing.cpp').read_text()
@@ -113,4 +129,4 @@ preset = (upstream/'src/libslic3r/Preset.cpp').read_text()
 needle = '    "temperature_vitrification", "reduce_fan_stop_start_freq"'
 assert needle in preset
 write_if_changed(destination/'src/libslic3r/Preset.cpp', preset.replace(needle,'    "fins_extrude_safe_temp",\n'+needle))
-print(f'Prepared OrcaSlicer {commit} for iPadOS')
+print(f'Prepared OrcaSlicer {commit}')

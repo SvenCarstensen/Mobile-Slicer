@@ -1,10 +1,11 @@
 import '../../l10n/strings.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'studio_icon.dart' show studioAccent;
 import '../../domain/print_settings.dart';
 import '../../domain/printer_models.dart';
 
-const _wizardAccent = Color(0xff009688);
+const _wizardAccent = studioAccent;
 const _wizardSurface = Color(0xff2e2f34);
 const _wizardHeader = Color(0xff24252a);
 const _wizardBorder = Color(0xff45464c);

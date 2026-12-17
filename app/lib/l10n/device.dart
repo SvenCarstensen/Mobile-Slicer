@@ -11,11 +11,6 @@ const deviceStrings = <String, List<String>>{
     "Clave de API configurada",
   ],
   "Active extruder": ["Aktiver Extruder", "Extrudeur actif", "Extrusor activo"],
-  "All printers": [
-    "Alle Drucker",
-    "Toutes les imprimantes",
-    "Todas las impresoras",
-  ],
   "Apply": ["Übernehmen", "Appliquer", "Aplicar"],
   "Apply to the current AMS operation?": [
     "Auf den laufenden AMS-Vorgang anwenden?",
@@ -39,12 +34,42 @@ const deviceStrings = <String, List<String>>{
     "Ventilador auxiliar",
   ],
   "Back": ["Zurück", "Retour", "Volver"],
-  "Bambu Lab LAN connection · Open Bamboo Networking": [
-    "Bambu Lab LAN-Verbindung · Open Bamboo Networking",
-    "Connexion LAN Bambu Lab · Open Bamboo Networking",
-    "Conexión LAN de Bambu Lab · Open Bamboo Networking",
+  "Bambu Lab LAN": ["Bambu Lab LAN", "Bambu Lab LAN", "Bambu Lab LAN"],
+  "The MQTT broker rejected the connection.": [
+    "MQTT-Verbindung abgelehnt. Prüfe den LAN-Zugangscode.",
+    "Connexion MQTT refusée. Vérifiez le code d’accès LAN.",
+    "Conexión MQTT rechazada. Comprueba el código de acceso LAN.",
   ],
-  "Bambu account": ["Bambu-Konto", "Compte Bambu", "Cuenta de Bambu"],
+  "The printer MQTT connection was lost.": [
+    "Die MQTT-Verbindung zum Drucker wurde unterbrochen.",
+    "La connexion MQTT à l’imprimante a été interrompue.",
+    "Se ha perdido la conexión MQTT con la impresora.",
+  ],
+  "The printer MQTT connection closed.": [
+    "Die MQTT-Verbindung zum Drucker wurde geschlossen.",
+    "La connexion MQTT à l’imprimante a été fermée.",
+    "Se ha cerrado la conexión MQTT con la impresora.",
+  ],
+  "Printer identity verification failed.": [
+    "Druckeridentität konnte nicht bestätigt werden. Prüfe die Seriennummer.",
+    "Impossible de vérifier l’identité de l’imprimante. Vérifiez le numéro de série.",
+    "No se pudo verificar la identidad de la impresora. Comprueba el número de serie.",
+  ],
+  "Printer trust anchors are missing.": [
+    "Zertifikate für die Druckerprüfung fehlen.",
+    "Les certificats de vérification de l’imprimante sont manquants.",
+    "Faltan certificados para verificar la impresora.",
+  ],
+  "A printer transfer is already active.": [
+    "Eine Dateiübertragung zum Drucker läuft bereits.",
+    "Un transfert vers l’imprimante est déjà en cours.",
+    "Ya hay una transferencia en curso con la impresora.",
+  ],
+  "Bambu Lab LAN connection · Mobile Slicer": [
+    "Bambu Lab LAN-Verbindung · Mobile Slicer",
+    "Connexion LAN Bambu Lab · Mobile Slicer",
+    "Conexión LAN de Bambu Lab · Mobile Slicer",
+  ],
   "Basic ({0})": ["Basic ({0})", "Basic ({0})", "Basic ({0})"],
   "Bed (°C)": ["Druckbett (°C)", "Plateau (°C)", "Cama (°C)"],
   "Bed leveling": [
@@ -88,12 +113,6 @@ const deviceStrings = <String, List<String>>{
     "Verbindung prüfen",
     "Vérifier la connexion",
     "Comprobar conexión",
-  ],
-  "China": ["China", "Chine", "China"],
-  "Cloud print history": [
-    "Cloud-Druckverlauf",
-    "Historique d’impression en ligne",
-    "Historial de impresión en la nube",
   ],
   "Configure AMS {0}": [
     "AMS {0} konfigurieren",
@@ -243,11 +262,6 @@ const deviceStrings = <String, List<String>>{
     "G-code importé",
     "Código G importado",
   ],
-  "Invalid target temperature.": [
-    "Ungültige Solltemperatur.",
-    "Température cible invalide.",
-    "Temperatura objetivo no válida.",
-  ],
   "Klipper & Moonraker details": [
     "Details zu Klipper und Moonraker",
     "Détails de Klipper et Moonraker",
@@ -281,11 +295,6 @@ const deviceStrings = <String, List<String>>{
     "Charger les fichiers de l’imprimante",
     "Cargar archivos de la impresora",
   ],
-  "Load printers": [
-    "Drucker laden",
-    "Charger les imprimantes",
-    "Cargar impresoras",
-  ],
   "Load {0}": ["{0} laden", "Charger {0}", "Cargar {0}"],
   "Ludicrous · 166 %": ["Extrem · 166 %", "Extrême · 166 %", "Extremo · 166 %"],
   "Material (e.g. PLA, PETG, PA-CF)": [
@@ -293,7 +302,6 @@ const deviceStrings = <String, List<String>>{
     "Matériau (p. ex. PLA, PETG, PA-CF)",
     "Material (p. ej., PLA, PETG, PA-CF)",
   ],
-  "Next page": ["Nächste Seite", "Page suivante", "Página siguiente"],
   "No AMS data received from the printer yet.": [
     "Der Drucker hat noch keine AMS-Daten gesendet.",
     "L’imprimante n’a pas encore envoyé de données AMS.",
@@ -303,11 +311,6 @@ const deviceStrings = <String, List<String>>{
     "Noch keine Daten zur AMS-Trocknung empfangen.",
     "Aucune donnée de séchage AMS reçue pour l’instant.",
     "Aún no se han recibido datos de secado del AMS.",
-  ],
-  "No print jobs found.": [
-    "Keine Druckaufträge gefunden.",
-    "Aucun travail d’impression trouvé.",
-    "No se encontraron trabajos de impresión.",
   ],
   "None": ["Keine", "Aucune", "Ninguna"],
   "Not set": ["Nicht eingerichtet", "Non configuré", "Sin configurar"],
@@ -320,7 +323,6 @@ const deviceStrings = <String, List<String>>{
     "Ventilador de capa",
   ],
   "Pause": ["Pausieren", "Mettre en pause", "Pausar"],
-  "Previous page": ["Vorherige Seite", "Page précédente", "Página anterior"],
   "Print": ["Drucken", "Imprimer", "Imprimir"],
   "Print job": ["Druckauftrag", "Travail d’impression", "Trabajo de impresión"],
   "Print plate": [
@@ -374,11 +376,6 @@ const deviceStrings = <String, List<String>>{
   ],
   "Resume": ["Fortsetzen", "Reprendre", "Reanudar"],
   "Retry": ["Erneut versuchen", "Réessayer", "Reintentar"],
-  "Retry sign-out": [
-    "Abmeldung erneut versuchen",
-    "Réessayer de se déconnecter",
-    "Reintentar el cierre de sesión",
-  ],
   "Send": ["Senden", "Envoyer", "Enviar"],
   "Send this command to the printer?": [
     "Diesen Befehl an den Drucker senden?",
@@ -400,17 +397,6 @@ const deviceStrings = <String, List<String>>{
     "Druckgeschwindigkeit einstellen",
     "Régler la vitesse d’impression",
     "Ajustar velocidad de impresión",
-  ],
-  "Sign in with Bambu Lab": [
-    "Bei Bambu Lab anmelden",
-    "Se connecter avec Bambu Lab",
-    "Iniciar sesión con Bambu Lab",
-  ],
-  "Sign out": ["Abmelden", "Se déconnecter", "Cerrar sesión"],
-  "Sign-in received. You can close this window.": [
-    "Anmeldung erhalten. Dieses Fenster kann geschlossen werden.",
-    "Connexion reçue. Vous pouvez fermer cette fenêtre.",
-    "Se recibió el inicio de sesión. Puedes cerrar esta ventana.",
   ],
   "Silent · 50 %": ["Leise · 50 %", "Silencieux · 50 %", "Silencioso · 50 %"],
   "Slice a build plate in “Prepare” first.": [
@@ -440,7 +426,6 @@ const deviceStrings = <String, List<String>>{
     "Lancer l’impression ?",
     "¿Iniciar impresión?",
   ],
-  "Status {0}": ["Status {0}", "État {0}", "Estado {0}"],
   "Stop drying": ["Trocknung beenden", "Arrêter le séchage", "Detener secado"],
   "Target temperature in °C": [
     "Solltemperatur in °C",
@@ -475,11 +460,6 @@ const deviceStrings = <String, List<String>>{
     "Subir e imprimir",
   ],
   "Upload only": ["Nur hochladen", "Téléverser uniquement", "Solo subir"],
-  "Use LAN credentials": [
-    "LAN-Zugangsdaten verwenden",
-    "Utiliser les identifiants LAN",
-    "Usar credenciales de LAN",
-  ],
   "Username ({0})": [
     "Benutzername ({0})",
     "Nom d’utilisateur ({0})",
@@ -528,15 +508,9 @@ const deviceStrings = <String, List<String>>{
     "{0} · Aucun hôte Wi-Fi configuré",
     "{0} · Sin servidor Wi-Fi configurado",
   ],
-  "{0} · {1} % · Nozzle {2} °C": [
-    "{0} · {1} % · Düse {2} °C",
-    "{0} · {1} % · Buse {2} °C",
-    "{0} · {1} % · Boquilla {2} °C",
-  ],
   "{0}h {1}m": ["{0} h {1} min", "{0} h {1} min", "{0} h {1} min"],
   "{0}m {1}s": ["{0} min {1} s", "{0} min {1} s", "{0} min {1} s"],
   "{0}s": ["{0} s", "{0} s", "{0} s"],
-  "{0}–{1} of {2}": ["{0}–{1} von {2}", "{0}–{1} sur {2}", "{0}–{1} de {2}"],
   "Connected": ["Verbunden", "Connecté", "Conectada"],
   "Connecting …": [
     "Verbindung wird hergestellt …",
@@ -549,10 +523,10 @@ const deviceStrings = <String, List<String>>{
     "Reconectando…",
   ],
   "Not connected": ["Nicht verbunden", "Non connecté", "Sin conexión"],
-  "Enable LAN mode on the printer. Current firmware also requires Developer Mode for control and print start. Find the IP address, serial number, and LAN access code on the printer.": [
-    "Aktiviere den LAN-Modus am Drucker. Aktuelle Firmware erfordert für die Steuerung und den Druckstart auch den Entwicklermodus. IP-Adresse, Seriennummer und LAN-Zugangscode findest du am Drucker.",
-    "Activez le mode LAN sur l’imprimante. Avec le micrologiciel actuel, activez aussi le mode développeur pour piloter l’imprimante et lancer des impressions. L’adresse IP, le numéro de série et le code d’accès LAN figurent sur l’imprimante.",
-    "Activa el modo LAN en la impresora. El firmware actual también requiere el modo de desarrollador para controlar la impresora e iniciar impresiones. Puedes consultar la dirección IP, el número de serie y el código de acceso LAN en la impresora.",
+  "Enable LAN mode on the printer. Current firmware also requires Developer Mode for control. Find the IP address, serial number, and LAN access code on the printer.": [
+    "Aktiviere den LAN-Modus am Drucker. Aktuelle Firmware erfordert für die Steuerung auch den Entwicklermodus. IP-Adresse, Seriennummer und LAN-Zugangscode findest du am Drucker.",
+    "Activez le mode LAN sur l’imprimante. Avec le micrologiciel actuel, activez aussi le mode développeur pour piloter l’imprimante. L’adresse IP, le numéro de série et le code d’accès LAN figurent sur l’imprimante.",
+    "Activa el modo LAN en la impresora. El firmware actual también requiere el modo de desarrollador para controlar la impresora. Puedes consultar la dirección IP, el número de serie y el código de acceso LAN en la impresora.",
   ],
   "The access code is kept in memory only for the current connection.": [
     "Der Zugangscode bleibt nur für die aktuelle Verbindung im Arbeitsspeicher.",
@@ -583,6 +557,16 @@ const deviceStrings = <String, List<String>>{
     "Druckdatei hochladen",
     "Téléverser le fichier d’impression",
     "Subir archivo de impresión",
+  ],
+  "Upload .gcode": [
+    ".gcode hochladen",
+    "Téléverser un fichier .gcode",
+    "Subir archivo .gcode",
+  ],
+  "Choose .gcode file": [
+    ".gcode-Datei auswählen",
+    "Choisir un fichier .gcode",
+    "Elegir un archivo .gcode",
   ],
   "Clear the build plate and load suitable filament. The job starts on the connected printer after the upload.": [
     "Räume die Druckplatte frei und lade geeignetes Filament. Der Auftrag startet nach dem Hochladen auf dem verbundenen Drucker.",
@@ -900,35 +884,9 @@ const deviceStrings = <String, List<String>>{
     "La disponibilité dépend du modèle et du micrologiciel. Vérifiez la réponse de l’imprimante.",
     "La disponibilidad depende del modelo y el firmware. Comprueba la respuesta de la impresora.",
   ],
-  "Sign in directly with Bambu Lab. Your session is stored in Android Keystore on this device.": [
-    "Melde dich direkt bei Bambu Lab an. Deine Sitzung wird im Android Keystore dieses Geräts gespeichert.",
-    "Connectez-vous directement auprès de Bambu Lab. Votre session est conservée dans le magasin de clés Android de cet appareil.",
-    "Inicia sesión directamente con Bambu Lab. Tu sesión se guarda en el almacén de claves de Android de este dispositivo.",
-  ],
-  "Sign in directly with Bambu Lab. Your session is stored in the keychain on this iPad.": [
-    "Melde dich direkt bei Bambu Lab an. Deine Sitzung wird im Schlüsselbund dieses iPads gespeichert.",
-    "Connectez-vous directement auprès de Bambu Lab. Votre session est conservée dans le trousseau de cet iPad.",
-    "Inicia sesión directamente con Bambu Lab. Tu sesión se guarda en el llavero de este iPad.",
-  ],
-  "Cloud connected": [
-    "Cloud verbunden",
-    "Connecté au cloud",
-    "Conectado a la nube",
-  ],
-  "Cloud disconnected": [
-    "Cloud getrennt",
-    "Déconnecté du cloud",
-    "Desconectado de la nube",
-  ],
   "Printing": ["Druck läuft", "Impression en cours", "Imprimiendo"],
   "Completed": ["Abgeschlossen", "Terminé", "Completado"],
   "Failed": ["Fehlgeschlagen", "Échec", "Fallido"],
-  "Print active": ["Druck aktiv", "Impression active", "Impresión activa"],
-  "Use the LAN connection for print transfer and live camera viewing.": [
-    "Nutze die LAN-Verbindung für die Druckübertragung und Kamera-Liveansicht.",
-    "Utilisez la connexion LAN pour transférer les impressions et voir la caméra en direct.",
-    "Usa la conexión LAN para transferir impresiones y ver la cámara en directo.",
-  ],
   "The printer heats the nozzle and moves the filament. Choose a temperature suitable for the material.": [
     "Der Drucker heizt die Düse auf und bewegt das Filament. Wähle eine Temperatur, die zum Material passt.",
     "L’imprimante chauffe la buse et déplace le filament. Choisissez une température adaptée au matériau.",
@@ -1357,10 +1315,10 @@ const deviceStrings = <String, List<String>>{
     "Interface web Elegoo",
     "Interfaz web de Elegoo",
   ],
-  "Local MQTT/FTPS via Open Bamboo Networking": [
-    "Lokales MQTT/FTPS über Open Bamboo Networking",
-    "MQTT/FTPS local via Open Bamboo Networking",
-    "MQTT/FTPS local mediante Open Bamboo Networking",
+  "Local MQTT and FTPS": [
+    "Lokales MQTT und FTPS",
+    "MQTT et FTPS locaux",
+    "MQTT y FTPS locales",
   ],
   "Klipper / Mainsail / Fluidd HTTP API": [
     "HTTP-API für Klipper / Mainsail / Fluidd",
@@ -1495,51 +1453,6 @@ const deviceStrings = <String, List<String>>{
     "Échec de l’opération",
     "Error en la operación",
   ],
-  "Could not finish signing out on this device. Try again.": [
-    "Die Abmeldung auf diesem Gerät konnte nicht abgeschlossen werden. Versuche es erneut.",
-    "Impossible de terminer la déconnexion sur cet appareil. Réessayez.",
-    "No se pudo completar el cierre de sesión en este dispositivo. Inténtalo de nuevo.",
-  ],
-  "The saved sign-in session could not be read.": [
-    "Die gespeicherte Anmeldesitzung konnte nicht gelesen werden.",
-    "Impossible de lire la session enregistrée.",
-    "No se pudo leer la sesión guardada.",
-  ],
-  "Unknown sign-in response": [
-    "Unbekannte Anmeldeantwort",
-    "Réponse de connexion inconnue",
-    "Respuesta de inicio de sesión desconocida",
-  ],
-  "Sign-in response does not contain a valid session": [
-    "Die Anmeldeantwort enthält keine gültige Sitzung",
-    "La réponse de connexion ne contient pas de session valide",
-    "La respuesta de inicio de sesión no contiene una sesión válida",
-  ],
-  "Sign in with Bambu Lab first.": [
-    "Melde dich zuerst bei Bambu Lab an.",
-    "Connectez-vous d’abord avec Bambu Lab.",
-    "Inicia sesión primero con Bambu Lab.",
-  ],
-  "Cloud connection interrupted.": [
-    "Cloud-Verbindung unterbrochen.",
-    "Connexion au cloud interrompue.",
-    "Conexión con la nube interrumpida.",
-  ],
-  "Could not sign out on this device. Try again.": [
-    "Die Abmeldung auf diesem Gerät ist fehlgeschlagen. Versuche es erneut.",
-    "Impossible de se déconnecter sur cet appareil. Réessayez.",
-    "No se pudo cerrar la sesión en este dispositivo. Inténtalo de nuevo.",
-  ],
-  "Signed out locally. The cloud could not confirm the session.": [
-    "Lokal abgemeldet. Die Cloud konnte die Sitzung nicht bestätigen.",
-    "Déconnexion locale effectuée. Le cloud n’a pas pu confirmer la session.",
-    "Se cerró la sesión local. La nube no pudo confirmar la sesión.",
-  ],
-  "Signed out locally. The cloud was unreachable.": [
-    "Lokal abgemeldet. Die Cloud war nicht erreichbar.",
-    "Déconnexion locale effectuée. Le cloud était inaccessible.",
-    "Se cerró la sesión local. No se pudo acceder a la nube.",
-  ],
   "The print file is unavailable.": [
     "Die Druckdatei ist nicht verfügbar.",
     "Le fichier d’impression est indisponible.",
@@ -1585,330 +1498,170 @@ const deviceStrings = <String, List<String>>{
     "Erreur de format : {0}",
     "Error de formato: {0}",
   ],
-  "Printer message: {0}": [
-    "Druckermeldung: {0}",
-    "Message de l’imprimante : {0}",
-    "Mensaje de la impresora: {0}",
+  "This AMS model or address cannot be controlled for drying.": [
+    "Bei diesem AMS-Modell oder dieser AMS-Adresse ist keine Trocknungssteuerung möglich.",
+    "La commande de séchage est indisponible pour ce modèle ou cette adresse AMS.",
+    "No se puede controlar el secado con este modelo o esta dirección de AMS.",
   ],
-  "No supported AMS dryer detected (AMS 2 Pro / AMS HT).": [
-    "Kein unterstützter AMS-Trockner erkannt (AMS 2 Pro / AMS HT).",
-    "Aucun sécheur AMS compatible détecté (AMS 2 Pro / AMS HT).",
-    "No se detectó ningún secador AMS compatible (AMS 2 Pro / AMS HT).",
+  "Remote drying is disabled or unsupported on this printer.": [
+    "Die Ferntrocknung ist bei diesem Drucker deaktiviert oder wird nicht unterstützt.",
+    "Le séchage à distance est désactivé ou non pris en charge sur cette imprimante.",
+    "Esta impresora tiene el secado remoto desactivado o no lo admite.",
   ],
-  "The printer firmware does not report remote drying control.": [
-    "Die Drucker-Firmware meldet keine Fernsteuerung für die Trocknung.",
-    "Le micrologiciel de l’imprimante ne signale pas de commande de séchage à distance.",
-    "El firmware de la impresora no indica que admita el control remoto del secado.",
+  "Waiting for the AMS to report its dryer status.": [
+    "Warte auf den Status des AMS-Trockners.",
+    "En attente de l’état du sécheur AMS.",
+    "Esperando el estado del secador del AMS.",
   ],
-  "Drying is active or not ready to start yet.": [
-    "Die Trocknung läuft bereits oder kann noch nicht gestartet werden.",
-    "Le séchage est en cours ou n’est pas encore prêt à démarrer.",
-    "El secado está en curso o aún no se puede iniciar.",
+  "Wait for the current printer operation to end before drying.": [
+    "Warte vor dem Trocknen, bis der Drucker seinen laufenden Vorgang beendet hat.",
+    "Attendez la fin de l’opération en cours avant de lancer le séchage.",
+    "Espera a que termine la operación en curso de la impresora antes de iniciar el secado.",
   ],
-  "Start drying only while the printer is idle.": [
-    "Starte die Trocknung nur, wenn der Drucker im Leerlauf ist.",
-    "Démarrez le séchage uniquement lorsque l’imprimante est au repos.",
-    "Inicia el secado solo cuando la impresora esté en espera.",
+  "The dryer must return to Off before a new cycle can start.": [
+    "Vor einem neuen Zyklus muss der Trockner wieder ausgeschaltet sein.",
+    "Le sécheur doit revenir à l’état Désactivé avant de lancer un nouveau cycle.",
+    "El secador debe volver al estado Apagado antes de iniciar otro ciclo.",
   ],
-  "AMS is being used for a print": [
-    "AMS wird für einen Druck verwendet",
-    "L’AMS est utilisé pour une impression",
-    "El AMS se está usando para imprimir",
+  "Another job has reserved this AMS.": [
+    "Ein anderer Auftrag belegt dieses AMS.",
+    "Une autre tâche utilise cet AMS.",
+    "Otra tarea tiene reservado este AMS.",
   ],
-  "Insufficient power supply": [
-    "Unzureichende Stromversorgung",
-    "Alimentation insuffisante",
-    "Alimentación insuficiente",
+  "The dryer needs more power to start.": [
+    "Zum Starten braucht der Trockner mehr Leistung.",
+    "Le sécheur a besoin de plus de puissance pour démarrer.",
+    "El secador necesita más potencia para arrancar.",
   ],
-  "AMS is busy": [
-    "AMS ist beschäftigt",
-    "L’AMS est occupé",
-    "El AMS está ocupado",
+  "Wait for the AMS to finish its current operation.": [
+    "Warte, bis das AMS seinen laufenden Vorgang beendet hat.",
+    "Attendez la fin de l’opération AMS en cours.",
+    "Espera a que el AMS termine la operación en curso.",
   ],
-  "Filament at the AMS outlet": [
-    "Filament am AMS-Ausgang",
-    "Filament à la sortie de l’AMS",
-    "Hay filamento en la salida del AMS",
+  "Clear the feed path at the AMS outlet.": [
+    "Mache den Filamentweg am AMS-Ausgang frei.",
+    "Dégagez le passage du filament à la sortie de l’AMS.",
+    "Despeja el paso de filamento a la salida del AMS.",
   ],
-  "Drying is starting": [
-    "Trocknung startet",
-    "Démarrage du séchage",
-    "Iniciando el secado",
+  "The dryer is preparing a cycle.": [
+    "Der Trockner bereitet einen Zyklus vor.",
+    "Le sécheur prépare un cycle.",
+    "El secador está preparando un ciclo.",
   ],
-  "Unavailable in 2D mode": [
-    "Im 2D-Modus nicht verfügbar",
-    "Indisponible en mode 2D",
-    "No disponible en modo 2D",
+  "Switch the printer out of 2D mode to use the dryer.": [
+    "Wechsle am Drucker aus dem 2D-Modus, um den Trockner zu verwenden.",
+    "Quittez le mode 2D de l’imprimante pour utiliser le sécheur.",
+    "Sal del modo 2D de la impresora para usar el secador.",
   ],
-  "Drying is already running": [
-    "Trocknung läuft bereits",
-    "Séchage déjà en cours",
-    "El secado ya está en curso",
+  "An AMS drying cycle is in progress.": [
+    "Ein AMS-Trocknungszyklus läuft.",
+    "Un cycle de séchage AMS est en cours.",
+    "Hay un ciclo de secado del AMS en curso.",
   ],
-  "Firmware update in progress": [
-    "Firmware wird aktualisiert",
-    "Mise à jour du micrologiciel en cours",
-    "Actualización del firmware en curso",
+  "Wait for the device to finish updating.": [
+    "Warte, bis das Gerät die Aktualisierung abgeschlossen hat.",
+    "Attendez la fin de la mise à jour de l’appareil.",
+    "Espera a que el dispositivo termine de actualizarse.",
   ],
-  "Connect an external AMS power supply": [
-    "Schließe ein externes AMS-Netzteil an",
-    "Branchez une alimentation externe à l’AMS",
-    "Conecta una fuente de alimentación externa al AMS",
+  "Plug the AMS into its own power adapter.": [
+    "Schließe das AMS an sein eigenes Netzteil an.",
+    "Branchez l’AMS à son propre bloc d’alimentation.",
+    "Conecta el AMS a su propio adaptador de corriente.",
   ],
-  "Drying is stopping": [
-    "Trocknung wird beendet",
-    "Arrêt du séchage en cours",
-    "Deteniendo el secado",
+  "Wait while the dryer shuts down.": [
+    "Warte, bis sich der Trockner ausgeschaltet hat.",
+    "Attendez l’arrêt du sécheur.",
+    "Espera a que el secador se apague.",
   ],
-  "Manually unload filament from the AMS outlet": [
-    "Entlade das Filament am AMS-Ausgang manuell",
-    "Retirez manuellement le filament à la sortie de l’AMS",
-    "Retira manualmente el filamento de la salida del AMS",
+  "Remove the filament from the AMS outlet by hand.": [
+    "Ziehe das Filament von Hand aus dem AMS-Ausgang.",
+    "Retirez à la main le filament de la sortie de l’AMS.",
+    "Retira a mano el filamento de la salida del AMS.",
   ],
-  "Unknown blocking reason": [
-    "Unbekannter Grund für die Sperre",
-    "Cause du blocage inconnue",
-    "Motivo del bloqueo desconocido",
+  "The printer refused drying without a recognized explanation.": [
+    "Der Drucker hat die Trocknung aus einem unbekannten Grund abgelehnt.",
+    "L’imprimante a refusé le séchage pour une raison inconnue.",
+    "La impresora rechazó el secado por un motivo desconocido.",
   ],
-  "Invalid AMS ID.": [
-    "Ungültige AMS-ID.",
-    "Identifiant AMS invalide.",
-    "Identificador de AMS no válido.",
+  "Use a whole-number temperature within the AMS limits and a duration of 1–72 hours.": [
+    "Gib eine ganze Temperatur innerhalb der AMS-Grenzwerte und eine Dauer von 1–72 Stunden ein.",
+    "Saisissez une température entière dans la plage de l’AMS et une durée de 1 à 72 heures.",
+    "Introduce una temperatura entera dentro de los límites del AMS y una duración de 1 a 72 horas.",
   ],
-  "No remote drying control detected for this AMS.": [
-    "Für dieses AMS wurde keine Fernsteuerung für die Trocknung erkannt.",
-    "Aucune commande de séchage à distance détectée pour cet AMS.",
-    "No se detectó control remoto del secado para este AMS.",
+  "Enter a material name using up to 32 letters, digits, spaces, hyphens, or underscores.": [
+    "Gib einen Materialnamen aus bis zu 32 Buchstaben, Ziffern, Leerzeichen, Binde- oder Unterstrichen ein.",
+    "Saisissez un nom de matériau de 32 caractères maximum avec des lettres, chiffres, espaces, traits d’union ou tirets bas.",
+    "Introduce un nombre de material de hasta 32 caracteres con letras, dígitos, espacios, guiones o guiones bajos.",
   ],
-  "Enter temperature and hours as whole numbers.": [
-    "Gib Temperatur und Stunden als ganze Zahlen ein.",
-    "Saisissez des nombres entiers pour la température et les heures.",
-    "Introduce la temperatura y las horas como números enteros.",
+  "Select an AMS from the printer’s current report.": [
+    "Wähle ein AMS aus der aktuellen Druckermeldung.",
+    "Sélectionnez un AMS dans le dernier rapport de l’imprimante.",
+    "Selecciona un AMS del informe actual de la impresora.",
   ],
-  "Temperature is outside the AMS range or duration is not between 1 and 72 hours.": [
-    "Die Temperatur liegt außerhalb des AMS-Bereichs oder die Dauer liegt nicht zwischen 1 und 72 Stunden.",
-    "La température est hors plage pour l’AMS ou la durée n’est pas comprise entre 1 et 72 heures.",
-    "La temperatura está fuera del rango del AMS o la duración no está entre 1 y 72 horas.",
+  "Connect to the printer first.": [
+    "Verbinde dich zuerst mit dem Drucker.",
+    "Connectez-vous d’abord à l’imprimante.",
+    "Conéctate primero a la impresora.",
   ],
-  "Invalid material name for drying.": [
-    "Ungültiger Materialname für die Trocknung.",
-    "Nom de matériau invalide pour le séchage.",
-    "Nombre de material no válido para el secado.",
+  "Select one of the four print speeds.": [
+    "Wähle eine der vier Druckgeschwindigkeiten.",
+    "Sélectionnez l’une des quatre vitesses d’impression.",
+    "Selecciona una de las cuatro velocidades de impresión.",
   ],
-  "Printer is not connected.": [
-    "Drucker ist nicht verbunden.",
-    "L’imprimante n’est pas connectée.",
-    "La impresora no está conectada.",
+  "Choose a temperature within the heater’s limits.": [
+    "Wähle eine Temperatur innerhalb des Heizbereichs.",
+    "Choisissez une température dans la plage de l’élément chauffant.",
+    "Elige una temperatura dentro de los límites del calentador.",
   ],
-  "Invalid IP address or serial number.": [
-    "Ungültige IP-Adresse oder Seriennummer.",
-    "Adresse IP ou numéro de série invalide.",
-    "Dirección IP o número de serie no válidos.",
+  "Select a fan and enter a speed from 0 to 100%.": [
+    "Wähle einen Lüfter und gib eine Drehzahl von 0 bis 100 % ein.",
+    "Sélectionnez un ventilateur et indiquez une vitesse de 0 à 100 %.",
+    "Selecciona un ventilador e indica una velocidad del 0 al 100 %.",
   ],
-  "Printer certificate is missing.": [
-    "Druckerzertifikat fehlt.",
-    "Le certificat de l’imprimante est manquant.",
-    "Falta el certificado de la impresora.",
+  "Select a supported calibration option.": [
+    "Wähle eine unterstützte Kalibrierungsoption.",
+    "Sélectionnez une option de calibrage prise en charge.",
+    "Selecciona una opción de calibración compatible.",
   ],
-  "Invalid FTPS port": [
-    "Ungültiger FTPS-Port",
-    "Port FTPS invalide",
-    "Puerto FTPS no válido",
+  "Select an available tray on a supported AMS.": [
+    "Wähle einen verfügbaren Steckplatz in einem unterstützten AMS.",
+    "Sélectionnez un emplacement disponible sur un AMS compatible.",
+    "Selecciona una ranura disponible en un AMS compatible.",
   ],
-  "Invalid print mode": [
-    "Ungültiger Druckmodus",
-    "Mode d’impression invalide",
-    "Modo de impresión no válido",
+  "Choose a filament-change temperature between 170 and 320 °C.": [
+    "Wähle für den Filamentwechsel eine Temperatur zwischen 170 und 320 °C.",
+    "Choisissez une température entre 170 et 320 °C pour changer le filament.",
+    "Elige una temperatura entre 170 y 320 °C para cambiar el filamento.",
   ],
-  "Invalid target temperature": [
-    "Ungültige Solltemperatur",
-    "Température cible invalide",
-    "Temperatura objetivo no válida",
+  "Select a supported extruder.": [
+    "Wähle einen unterstützten Extruder.",
+    "Sélectionnez un extrudeur compatible.",
+    "Selecciona un extrusor compatible.",
   ],
-  "Invalid fan setting": [
-    "Ungültige Lüftereinstellung",
-    "Réglage du ventilateur invalide",
-    "Ajuste del ventilador no válido",
+  "Choose a supported AMS action.": [
+    "Wähle eine unterstützte AMS-Aktion.",
+    "Choisissez une action AMS prise en charge.",
+    "Elige una acción compatible con el AMS.",
   ],
-  "Invalid calibration": [
-    "Ungültige Kalibrierung",
-    "Calibrage invalide",
-    "Calibración no válida",
+  "This printer control is unavailable.": [
+    "Diese Druckersteuerung ist nicht verfügbar.",
+    "Cette commande d’imprimante est indisponible.",
+    "Este control de la impresora no está disponible.",
   ],
-  "Invalid AMS slot. This AMS address format is not supported yet.": [
-    "Ungültiger AMS-Steckplatz. Dieses AMS-Adressformat wird noch nicht unterstützt.",
-    "Emplacement AMS invalide. Ce format d’adresse AMS n’est pas encore pris en charge.",
-    "Ranura de AMS no válida. Este formato de dirección del AMS aún no es compatible.",
+  "The printer announcement is unreadable.": [
+    "Die Druckermeldung im Netzwerk ist unlesbar.",
+    "L’annonce de l’imprimante est illisible.",
+    "No se puede leer el anuncio de la impresora.",
   ],
-  "Invalid filament change temperature (170–320 °C).": [
-    "Ungültige Filamentwechseltemperatur (170–320 °C).",
-    "Température de changement de filament invalide (170 à 320 °C).",
-    "Temperatura de cambio de filamento no válida (170–320 °C).",
-  ],
-  "Invalid extruder": [
-    "Ungültiger Extruder",
-    "Extrudeur invalide",
-    "Extrusor no válido",
-  ],
-  "Invalid AMS command": [
-    "Ungültiger AMS-Befehl",
-    "Commande AMS invalide",
-    "Comando de AMS no válido",
-  ],
-  "Unknown device control": [
-    "Unbekannte Geräteaktion",
-    "Commande d’appareil inconnue",
-    "Control del dispositivo desconocido",
-  ],
-  "Could not start printer discovery. Use the IP address.": [
-    "Druckersuche konnte nicht gestartet werden. Verwende die IP-Adresse.",
-    "Impossible de lancer la recherche d’imprimantes. Utilisez l’adresse IP.",
-    "No se pudo iniciar la búsqueda de impresoras. Usa la dirección IP.",
-  ],
-  "Invalid discovery packet": [
-    "Ungültiges Suchpaket",
-    "Paquet de découverte invalide",
-    "Paquete de detección no válido",
-  ],
-  "Unsupported printer command": [
-    "Nicht unterstützter Druckerbefehl",
-    "Commande d’imprimante non prise en charge",
-    "Comando de impresora no compatible",
-  ],
-  "Print file is missing or exceeds 512 MB.": [
-    "Die Druckdatei fehlt oder ist größer als 512 MB.",
-    "Le fichier d’impression est manquant ou dépasse 512 Mo.",
-    "Falta el archivo de impresión o supera los 512 MB.",
-  ],
-  "Transfer cancelled": [
-    "Übertragung abgebrochen",
-    "Transfert annulé",
-    "Transferencia cancelada",
-  ],
-  "Transfer was cancelled.": [
-    "Die Übertragung wurde abgebrochen.",
-    "Le transfert a été annulé.",
-    "Se canceló la transferencia.",
-  ],
-  "Unknown networking operation": [
-    "Unbekannter Netzwerkvorgang",
-    "Opération réseau inconnue",
-    "Operación de red desconocida",
+  "The requested printer command is unavailable.": [
+    "Der angeforderte Druckerbefehl ist nicht verfügbar.",
+    "La commande demandée est indisponible.",
+    "El comando solicitado no está disponible.",
   ],
   "Networking failed": [
     "Netzwerkverbindung fehlgeschlagen",
     "Erreur réseau",
     "Error de red",
-  ],
-  "Cloud sign-in failed (HTTP {0}). Sign in again.": [
-    "Cloud-Anmeldung fehlgeschlagen (HTTP {0}). Melde dich erneut an.",
-    "Échec de la connexion au cloud (HTTP {0}). Connectez-vous de nouveau.",
-    "Error al iniciar sesión en la nube (HTTP {0}). Vuelve a iniciar sesión.",
-  ],
-  "Could not load cloud profile (HTTP {0}).": [
-    "Cloud-Profil konnte nicht geladen werden (HTTP {0}).",
-    "Impossible de charger le profil cloud (HTTP {0}).",
-    "No se pudo cargar el perfil en la nube (HTTP {0}).",
-  ],
-  "Invalid history query.": [
-    "Ungültige Verlaufsabfrage.",
-    "Requête d’historique invalide.",
-    "Consulta del historial no válida.",
-  ],
-  "Could not load cloud print history (HTTP {0}).": [
-    "Cloud-Druckverlauf konnte nicht geladen werden (HTTP {0}).",
-    "Impossible de charger l’historique d’impression en ligne (HTTP {0}).",
-    "No se pudo cargar el historial de impresión en la nube (HTTP {0}).",
-  ],
-  "Invalid cloud print history.": [
-    "Ungültiger Cloud-Druckverlauf.",
-    "Historique d’impression en ligne invalide.",
-    "Historial de impresión en la nube no válido.",
-  ],
-  "Could not load cloud printer list (HTTP {0}).": [
-    "Cloud-Druckerliste konnte nicht geladen werden (HTTP {0}).",
-    "Impossible de charger la liste des imprimantes cloud (HTTP {0}).",
-    "No se pudo cargar la lista de impresoras en la nube (HTTP {0}).",
-  ],
-  "Could not start cloud MQTT.": [
-    "Cloud-MQTT konnte nicht gestartet werden.",
-    "Impossible de démarrer MQTT pour le cloud.",
-    "No se pudo iniciar MQTT para la nube.",
-  ],
-  "Unknown cloud operation": [
-    "Unbekannter Cloud-Vorgang",
-    "Opération cloud inconnue",
-    "Operación en la nube desconocida",
-  ],
-  "Cloud requests require verified HTTPS": [
-    "Cloud-Anfragen erfordern verifiziertes HTTPS",
-    "Les requêtes cloud exigent une connexion HTTPS vérifiée",
-    "Las solicitudes a la nube requieren HTTPS verificado",
-  ],
-  "Cloud transport interrupted": [
-    "Cloud-Übertragung unterbrochen",
-    "Transfert cloud interrompu",
-    "Transferencia con la nube interrumpida",
-  ],
-  "Cloud response exceeds 16 MB": [
-    "Cloud-Antwort ist größer als 16 MB",
-    "La réponse du cloud dépasse 16 Mo",
-    "La respuesta de la nube supera los 16 MB",
-  ],
-  "Could not open the camera. Check LAN live view, access code, and camera mode.": [
-    "Kamera konnte nicht geöffnet werden. Prüfe LAN-Liveansicht, Zugangscode und Kameramodus.",
-    "Impossible d’ouvrir la caméra. Vérifiez la vidéo en direct sur le LAN, le code d’accès et le mode de la caméra.",
-    "No se pudo abrir la cámara. Comprueba la vista en directo por LAN, el código de acceso y el modo de cámara.",
-  ],
-  "Could not read the camera format.": [
-    "Kameraformat konnte nicht gelesen werden.",
-    "Impossible de lire le format de la caméra.",
-    "No se pudo leer el formato de la cámara.",
-  ],
-  "Sign-in timed out. Try again.": [
-    "Zeitüberschreitung bei der Anmeldung. Versuche es erneut.",
-    "Délai de connexion dépassé. Réessayez.",
-    "Se agotó el tiempo de inicio de sesión. Inténtalo de nuevo.",
-  ],
-  "Sign-in is already open": [
-    "Anmeldung ist bereits geöffnet",
-    "La fenêtre de connexion est déjà ouverte",
-    "La ventana de inicio de sesión ya está abierta",
-  ],
-  "Sign-in window is unavailable": [
-    "Anmeldefenster ist nicht verfügbar",
-    "La fenêtre de connexion est indisponible",
-    "La ventana de inicio de sesión no está disponible",
-  ],
-  "The saved session still needs to be removed": [
-    "Die gespeicherte Sitzung muss noch gelöscht werden",
-    "La session enregistrée doit encore être supprimée",
-    "Aún hay que eliminar la sesión guardada",
-  ],
-  "Could not access the saved session": [
-    "Auf die gespeicherte Sitzung konnte nicht zugegriffen werden",
-    "Impossible d’accéder à la session enregistrée",
-    "No se pudo acceder a la sesión guardada",
-  ],
-  "Could not read credentials": [
-    "Zugangsdaten konnten nicht gelesen werden",
-    "Impossible de lire les identifiants",
-    "No se pudieron leer las credenciales",
-  ],
-  "Invalid session": [
-    "Ungültige Sitzung",
-    "Session invalide",
-    "Sesión no válida",
-  ],
-  "Could not securely save credentials": [
-    "Zugangsdaten konnten nicht sicher gespeichert werden",
-    "Impossible d’enregistrer les identifiants de façon sécurisée",
-    "No se pudieron guardar las credenciales de forma segura",
-  ],
-  "Could not start secure sign-out": [
-    "Sichere Abmeldung konnte nicht gestartet werden",
-    "Impossible de lancer la déconnexion sécurisée",
-    "No se pudo iniciar el cierre seguro de sesión",
   ],
   "Print files must not exceed 512 MB.": [
     "Druckdateien dürfen nicht größer als 512 MB sein.",

@@ -2,6 +2,14 @@
 
 This is an early development snapshot. See the [README](../README.md) and [desktop parity report](desktop-parity.md) for current capabilities and limitations. Project documentation is in English.
 
+## Slicing server
+
+The current development version requires a [self-hosted server](../server/README.md) on iPad. It runs OrcaSlicer for model import, engine-assisted editing, project operations and slicing. The independent iPad build also fetches the printer catalog when it starts. On Android, model editing stays on the tablet and slicing uses the local engine by default.
+
+Open **Settings → Slicing server**. On Android enable **Use a self-hosted slicing server**. Enter the HTTPS origin and access token from the server installer. Tap **Test connection**, then **Save**. A different origin requires re-entering the token. If connection fails, check the network, certificate, server version and token. Remote jobs do not fall back to local slicing. On Android switch the option off and save to return to the local engine.
+
+A remote server receives job files and print settings and generates the instructions sent to the printer. Use a server you trust. See [privacy](privacy.md). Printer passwords and the server token have separate settings.
+
 ## Language, credits and print settings
 
 Starting with 0.4.2, Mobile Slicer uses the primary device language on first launch. English, German, French and Spanish include regional variants. Other languages fall back to English. Use the gear in the title bar or **File → Settings → Language**. Select **Device language** to follow future system changes. A manual selection takes effect immediately, stays on this device and leaves the current project open. Names from imported files, vendor presets, printer responses and external websites can use their original language.
@@ -17,7 +25,7 @@ In **Prepare**, the **Process** section has five tabs for **Quality**, **Strengt
 
 Choose the printer button in Prepare to search by manufacturer, model or nozzle. The catalog contains all 1,201 registered OrcaSlicer 2.5.4 printer/nozzle presets plus eight Bambu H3C/P3C additions. Processes and materials load for the selected manufacturer. Round beds and printers with a centered origin are shown using their actual outline; the exported G-code uses the printer's physical coordinates.
 
-Select the intended nozzle, process, material and plate type before slicing. Profile presence does not imply a physical printer has been tested. Bambu profiles can create a printer package for the optional Open Bamboo Networking connection. Other printers currently export standard G-code for transfer using their usual workflow.
+Select the intended nozzle, process, material, and plate type before slicing. A profile identifies settings for the selected machine. Physical compatibility needs separate testing. The app sends plain `.gcode` to Bambu printers over LAN and uses the configured host workflow for other printers.
 
 Orca rejects objects with an empty first layer. If a tilted object only touches the bed at a point or edge, enable supports, orient it on a suitable face, or cut the bottom before slicing again. The app preserves the native check and shows its per-object explanation.
 
@@ -45,7 +53,7 @@ Touch and hold an empty plate area to open its menu: select/delete all, arrange,
 
 Under **Model tools**, **Adaptive layer heights** uses the original Bambu algorithm with quality/speed and smoothing controls. The saved curve is displayed and preserved in 3MF. Printer changes, rotation, scaling, and geometry changes remove affected curves; recalculate them for the new geometry. **Simplify model** uses the original quadric method and supports undo.
 
-To save a process preset, tap the save icon beside the process name. To save one filament’s effective settings, tap its pencil, then **Save custom preset**. Preset selection marks user presets and allows deletion. **Project** imports/exports the local library. Imports create independent copies. The library uses an app-specific JSON format and does not synchronize with the Bambu account.
+To save a process preset, tap the save icon beside the process name. To save one filament’s effective settings, tap its pencil, then **Save custom preset**. Preset selection marks user presets and allows deletion. **Project** imports/exports the local library. Imports create independent copies. The library stays on the tablet and exports in the app’s JSON format.
 
 **Slice all plates**, beside **Slice plate** and in Project, skips empty plates and creates separate G-code/3MF packages and previews. Preview includes a plate selector. Cancellation preserves completed plates; later scene/settings edits invalidate result mappings. **Export completed plates** opens the share sheet with individual packages and does not start a print.
 
@@ -71,32 +79,32 @@ The vertical slider has two handles. The lower handle selects the first visible 
 
 ## Direct printer communication
 
-Start with HTTPS. If a local host supports only unencrypted HTTP, enter its full local URL and explicitly approve that address. This approval covers one scheme, host and port. Recheck older configurations after updating. Use a numeric local IP address for the embedded HTTP web view. Credentials sent over plain HTTP can be read on the network. The Android sign-in window requires an up-to-date WebView with isolated profiles and support for origin-aware messages.
+All current tablet builds include [direct Bambu Lab LAN access](printer-networking.md), HTTP print hosts and file export.
+
+Start with HTTPS. If a local host supports only unencrypted HTTP, enter its full local URL and explicitly approve that address. This approval covers one scheme, host and port. Recheck older configurations after updating. Use a numeric local IP address for the embedded HTTP web view. Credentials sent over plain HTTP can be read on the network.
 
 Check the destination, file, printer, material and settings before approving a job. Imported G-code and profiles need a separate compatibility check. If the file or destination changes, review the job again. The app cannot verify the contents of files already stored on a remote printer from their names alone.
 
-The app statically links [Open Bamboo Networking](https://github.com/ClusterM/open-bamboo-networking), v2.4.1, commit `7292dc23c492fabc2874ce614690595ef430d779`. MQTT, FTPS, TLS verification, cloud authentication/session, MJPEG/RTSPS, SSDP parsing, and print-command generation come from OBN. HTTPS uses an Apple transport for OBN's original HTTP contract.
+On the independent iPad setup screen choose **Bambu Lab LAN** to use a printer before configuring a server. The temporary session provides live status, camera, controls, file listing, and upload of a file already available in Files.
 
-In Device, enter IP address, serial number, and LAN access code. Configure the reachable printer for LAN/Developer Mode as required by its firmware. OBN describes Developer Mode as required for unsigned LAN print commands on current firmware. LAN does not use private Bambu slicer credentials. The bundled **public** `printer.cer` verifies the printer CA and supplied serial number; TLS verification is not disabled.
+In **Device**, enter the model, local IP, serial number and eight-character LAN access code. In Wi-Fi settings, **Test** verifies printer identity and MQTT login before saving. Check LAN mode and [Developer Mode availability](https://blog.bambulab.com/updates-and-third-party-integration-with-bambu-connect/) for your firmware. The tablet verifies the printer’s certificate chain and serial number. The independent iPad build requires one-time in-app certificate setup before the first Bambu LAN connection. Community iPad and Android builds include the public roots. [Set up printer certificates](printer-networking.md#one-time-certificate-setup-on-the-independent-ipad-client).
 
-**Upload only** saves the sliced file. **Print plate** displays printer/profile, process, material, and filament sources before sending. A sent command is distinguished from the printer response. The access code stays in memory. Backgrounding disconnects and cancels uploads; an already-started print continues on the printer. Reconnect after returning.
+For Bambu in the workspace, slice with the matching profile or open compatible G-code. Choose **Send G-code** in the toolbar or **Upload .gcode** in **Device**. Review the file, destination, and settings. In the standalone iPad LAN screen, tap **Choose .gcode file** and pick the file from Files. Confirm that imported G-code was prepared for the selected printer and approve **Upload**. Bambu upload accepts plain `.gcode` files, including files generated on another device. `.3mf` and `.gcode.3mf` packages are rejected. Once the transfer completes, use **Load printer files** to locate the uploaded file and start it on the printer.
 
-Passive SSDP discovery exists at the native interface, but the UI uses manual addresses pending iOS multicast entitlement checks. Port-6000 file management and automatic AMS preset matching are not integrated.
+For supported HTTP hosts, the existing **Print** confirmation and start options remain available. Backgrounding disconnects Bambu LAN and cancels an active upload. A print already running stays under the printer’s control. Reconnect after returning.
 
-AMS includes load/unload with a temperature dialog and optional extruder, RFID rereading, reader settings, automatic spool switching, and current-operation controls. Load/unload, RFID, and reader settings are blocked during printing. Offline command checks cover AMS addresses 0–15 and slots 0–3. “Sent” does not confirm execution.
+Enter printer addresses manually. The app does not discover printers automatically. **Printer details** shows reported job and layer progress, speed, Wi-Fi signal, nozzle diameter, SD-card detection, chamber light, firmware module versions, and HMS or print error codes when available. Tap **Refresh status** to request a fresh status report and firmware versions. The app can pause, resume, or cancel an existing print when the reported state permits it. The app blocks controls if the printer reports that vendor-signed commands are required. [LAN features and firmware limits](printer-networking.md#lan-capability-matrix).
+
+AMS includes load/unload with a temperature dialog and optional extruder, RFID rereading, reader settings, automatic spool switching, and current-operation controls. Load/unload, RFID, and reader settings are blocked during printing. **Active filament** shows the reported AMS tray or external spool. Offline command checks cover AMS addresses 0–15 and slots 0–3. “Sent” does not confirm execution.
 
 Detected AMS 2 Pro (45–65 °C) and AMS HT (45–85 °C) support drying start/stop, material, duration (1–72 hours), and telemetry. Firmware capability and blocking reasons are checked before sending. Settings must suit every loaded filament and spool. Drying continues on the printer after the app closes. Rack dryers, spool rotation, and starting drying during printing remain unsupported. Physical hardware/firmware validation is pending.
 
-## Camera and account sign-in
+## LAN camera
 
 **Start live view** in the connected device panel starts the LAN camera. Automatic mode chooses MJPEG for P1/A1 and RTSPS for X1/X2/P2/P3/H2/H3; it can be overridden. TLS verifies printer CA and serial number. H.264 is rendered natively; permission for the iPad's own camera is unnecessary. Disconnecting or backgrounding closes the stream.
 
-Full screen and reception diagnostics are available. Recording/timelapse commands target storage on the printer; availability depends on model, media, and job. The cloud panel offers paginated print history with a device filter. These workflows still need real-device/account testing.
+Full screen and reception diagnostics are available. Recording and time-lapse commands use storage on the printer. Tap **Load timelapses** to list available MP4 and AVI clips. Tap **Save or share video** beside a clip to retrieve it and open the tablet’s share sheet. The original stays on the printer. Availability depends on the model, storage media, and current job. Physical camera and firmware checks remain open.
 
-**Sign in with Bambu Lab** opens the official login page in a dedicated web view without persistent web cookies. Password and two-factor authentication remain on that page. Native messages are accepted only from the main HTTPS frame on a Bambu domain. The system-browser callback is limited to `127.0.0.1`, a random path, and five minutes. A confirmed account profile is required before saving the session. Access/refresh tokens use iOS Keychain `WhenUnlockedThisDeviceOnly`, not project settings. After restart, use **Load printers** to reconnect to the cloud. Backgrounding disconnects cloud MQTT.
+## Updating from a build with Bambu account access
 
-### Printing uses LAN
-
-Bambu Cloud print upload and start have been removed. The cloud panel provides account sign-in, linked-printer status and print history. Select **Use LAN credentials** to copy a linked printer's serial/access code into the local connection form, enter its local IP address and connect. Use the LAN **Upload only** or **Upload and start print** workflow after slicing and checking the target printer and material settings.
-
-There is no slicer certificate/private-key import or cloud-print setup. Existing app-owned signing credentials and the old pending-cloud-job record are removed from Keychain when the updated app opens. Saved account sessions and original user-selected PEM files are not removed. Previously dispatched jobs, if any, are not cancelled by this update; check the printer directly.
+Bambu account sign-in, linked-printer status, and cloud history have been removed from both platforms. The app clears its old Bambu session data on launch. This local cleanup does not sign out or revoke a session at Bambu Lab. Open **Device** and enter the printer’s LAN details to check its current status.

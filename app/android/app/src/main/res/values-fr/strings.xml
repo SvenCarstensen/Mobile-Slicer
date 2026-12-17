@@ -2,17 +2,8 @@
 <resources>
     <string name="camera_connecting">Connexion à la caméra…</string>
     <string name="camera_decode_failed">Impossible de décoder l’image de la caméra. Reconnectez-vous.</string>
-    <string name="camera_format_unavailable">Impossible de lire le format de la caméra.</string>
+    <string name="camera_format_unavailable">L’application ne peut pas afficher ce format vidéo.</string>
     <string name="camera_interrupted">Connexion à la caméra interrompue. Reconnectez-vous.</string>
-    <string name="camera_open_failed">Impossible d’ouvrir la caméra. Vérifiez la diffusion en direct sur le réseau local, le code d’accès et le mode de la caméra.</string>
-    <string name="cloud_login_busy">La fenêtre de connexion est déjà ouverte</string>
-    <string name="cloud_login_cancel">Annuler</string>
-    <string name="cloud_login_check_connection">Vérifiez votre connexion Internet et réessayez.</string>
-    <string name="cloud_login_close">Fermer</string>
-    <string name="cloud_login_title">Se connecter au compte Bambu</string>
-    <string name="cloud_login_try_again">Réessayer</string>
-    <string name="cloud_login_unreachable">La page de connexion est inaccessible</string>
-    <string name="cloud_login_webview_required">La connexion à Bambu nécessite une WebView qui isole les données du site et sécurise les échanges.</string>
-    <string name="cloud_login_webview_update">Mettre à jour Android System WebView</string>
+    <string name="camera_open_failed">La vidéo en direct n’a pas démarré. Vérifiez les réglages réseau de la caméra, le type de flux sélectionné et le code d’accès.</string>
     <string name="viewport_accessibility">Plateau d’impression 3D. Touchez un objet et maintenez le doigt ou le stylet dessus pour le déplacer. Touchez longuement une zone vide du plateau pour ouvrir son menu. Faites glisser brièvement pour pivoter et pincez pour zoomer.</string>
 </resources>

@@ -248,11 +248,6 @@ const messagesStrings = <String, List<String>>{
     "Le modèle redimensionné touche une zone interdite du plateau. Ajustez l’échelle manuellement.",
     "El modelo ajustado toca una zona restringida de la base. Ajusta la escala manualmente.",
   ],
-  "The project contains too many volumes.": [
-    "Das Projekt enthält zu viele Volumen.",
-    "Le projet contient trop de volumes.",
-    "El proyecto contiene demasiados volúmenes.",
-  ],
   "Move the parent object to another plate.": [
     "Verschiebe das Hauptobjekt auf eine andere Platte.",
     "Déplacez l’objet parent vers un autre plateau.",
@@ -513,6 +508,11 @@ const messagesStrings = <String, List<String>>{
     "Saisissez un nom d’hôte, une adresse IP ou une URL.",
     "Introduce un nombre de host, una dirección IP o una URL.",
   ],
+  "Use a local printer address.": [
+    "Verwende eine lokale Druckeradresse.",
+    "Utilisez une adresse locale pour l’imprimante.",
+    "Usa una dirección local para la impresora.",
+  ],
   "Enter the printer serial number.": [
     "Gib die Seriennummer des Druckers ein.",
     "Saisissez le numéro de série de l’imprimante.",
@@ -557,16 +557,6 @@ const messagesStrings = <String, List<String>>{
     "Gib einen Benutzernamen für die HTTP-Digest-Authentifizierung ein.",
     "Saisissez un nom d’utilisateur pour l’authentification HTTP Digest.",
     "Introduce un nombre de usuario para la autenticación HTTP Digest.",
-  ],
-  "Bambu Lab LAN port 8883 is reachable at {0}. Save and connect in the Device tab.": [
-    "Der Bambu Lab LAN-Port 8883 ist unter {0} erreichbar. Speichere die Einstellungen und stelle im Tab „Gerät“ eine Verbindung her.",
-    "Le port LAN 8883 de Bambu Lab est accessible à l’adresse {0}. Enregistrez puis connectez-vous dans l’onglet Appareil.",
-    "El puerto 8883 de Bambu Lab en la red local está accesible en {0}. Guarda los ajustes y conéctate en la pestaña Dispositivo.",
-  ],
-  "Could not reach {0}:8883 ({1}). Check Wi-Fi and LAN mode.": [
-    "{0}:8883 ist nicht erreichbar ({1}). Prüfe das WLAN und den LAN-Modus.",
-    "Impossible de joindre {0}:8883 ({1}). Vérifiez le Wi-Fi et le mode LAN.",
-    "No se pudo acceder a {0}:8883 ({1}). Comprueba la red Wi-Fi y el modo LAN.",
   ],
   "Connection test failed: {0}": [
     "Verbindungstest fehlgeschlagen: {0}",
@@ -782,7 +772,44 @@ const messagesStrings = <String, List<String>>{
     "No se pudieron guardar los ajustes de la impresora de forma segura.",
   ],
 
-  // Errors reported by the native workspace and slicer adapters.
+  // Model and server diagnostics phrased for the app.
+  "Reduce the number of model volumes and try again.": [
+    "Verringere die Anzahl der Modellvolumen und versuche es erneut.",
+    "Réduisez le nombre de volumes du modèle et réessayez.",
+    "Reduce el número de volúmenes del modelo y vuelve a intentarlo.",
+  ],
+  "Face painting from the 3MF was skipped during import.": [
+    "Die Flächenbemalung der 3MF-Datei wurde beim Import ausgelassen.",
+    "La peinture par face du fichier 3MF a été ignorée à l’importation.",
+    "Se omitió el pintado por caras del archivo 3MF durante la importación.",
+  ],
+  "The slicing server could not open this model or project.": [
+    "Der Slicing-Server konnte dieses Modell oder Projekt nicht öffnen.",
+    "Le serveur de découpe n’a pas pu ouvrir ce modèle ou ce projet.",
+    "El servidor de laminado no pudo abrir este modelo o proyecto.",
+  ],
+  "The slicing server could not export the project.": [
+    "Der Slicing-Server konnte das Projekt nicht exportieren.",
+    "Le serveur de découpe n’a pas pu exporter le projet.",
+    "El servidor de laminado no pudo exportar el proyecto.",
+  ],
+  "The slicing server could not generate a preview.": [
+    "Der Slicing-Server konnte keine Vorschau erstellen.",
+    "Le serveur de découpe n’a pas pu générer d’aperçu.",
+    "El servidor de laminado no pudo generar una vista previa.",
+  ],
+  "The slicing server could not apply the requested model change.": [
+    "Der Slicing-Server konnte die gewünschte Modelländerung nicht anwenden.",
+    "Le serveur de découpe n’a pas pu appliquer la modification demandée au modèle.",
+    "El servidor de laminado no pudo aplicar el cambio solicitado al modelo.",
+  ],
+  "The slicing server could not read the printer settings.": [
+    "Der Slicing-Server konnte die Druckereinstellungen nicht lesen.",
+    "Le serveur de découpe n’a pas pu lire les réglages de l’imprimante.",
+    "El servidor de laminado no pudo leer los ajustes de la impresora.",
+  ],
+
+  // Other errors returned by the native workspace and slicer adapters.
   "Invalid layer height ranges.": [
     "Ungültige Schichthöhenbereiche.",
     "Plages de hauteur de couche invalides.",
@@ -792,11 +819,6 @@ const messagesStrings = <String, List<String>>{
     "Ungültiger Schichthöhenbereich.",
     "Plage de hauteur de couche invalide.",
     "Intervalo de altura de capa no válido.",
-  ],
-  "Layer height ranges must be ascending, non-overlapping, and positive.": [
-    "Schichthöhenbereiche müssen aufsteigend, positiv und überschneidungsfrei sein.",
-    "Les plages de hauteur de couche doivent être positives, croissantes et sans chevauchement.",
-    "Los intervalos de altura de capa deben ser positivos, ascendentes y sin solaparse.",
   ],
   "Invalid layer height profile.": [
     "Ungültiges Schichthöhenprofil.",
@@ -833,30 +855,10 @@ const messagesStrings = <String, List<String>>{
     "Lissage invalide.",
     "Suavizado no válido.",
   ],
-  "Input file is missing or exceeds the size limit.": [
-    "Die Eingabedatei fehlt oder überschreitet das Größenlimit.",
-    "Le fichier d’entrée est manquant ou dépasse la taille maximale.",
-    "Falta el archivo de entrada o supera el límite de tamaño.",
-  ],
   "Could not read the model archive.": [
     "Das Modellarchiv konnte nicht gelesen werden.",
     "Impossible de lire l’archive du modèle.",
     "No se pudo leer el archivo comprimido del modelo.",
-  ],
-  "The model archive contains too many entries.": [
-    "Das Modellarchiv enthält zu viele Einträge.",
-    "L’archive du modèle contient trop d’éléments.",
-    "El archivo comprimido del modelo contiene demasiados elementos.",
-  ],
-  "The model archive exceeds the expanded size limit.": [
-    "Das Modellarchiv überschreitet entpackt das Größenlimit.",
-    "La taille de l’archive du modèle après décompression dépasse la limite.",
-    "El tamaño del archivo del modelo descomprimido supera el límite.",
-  ],
-  "Missing or oversized tablet project asset": [
-    "Projektdatei für das Tablet fehlt oder ist zu groß",
-    "Fichier du projet tablette manquant ou trop volumineux",
-    "Falta un archivo del proyecto para tableta o su tamaño es excesivo",
   ],
   "Damaged tablet project asset": [
     "Projektdatei für das Tablet ist beschädigt",
@@ -868,11 +870,6 @@ const messagesStrings = <String, List<String>>{
     "Version du projet tablette non prise en charge",
     "Versión del proyecto para tableta no compatible",
   ],
-  "The tablet project contains too many volumes.": [
-    "Das Tablet-Projekt enthält zu viele Volumen.",
-    "Le projet tablette contient trop de volumes.",
-    "El proyecto para tableta contiene demasiados volúmenes.",
-  ],
   "Tablet project exceeds 100 MB": [
     "Das Tablet-Projekt ist größer als 100 MB",
     "Le projet tablette dépasse 100 Mo",
@@ -883,35 +880,15 @@ const messagesStrings = <String, List<String>>{
     "Maillage du projet tablette invalide.",
     "Malla del proyecto para tableta no válida.",
   ],
-  "The project exceeds 600,000 triangles; simplify it before importing.": [
-    "Das Projekt enthält mehr als 600.000 Dreiecke. Vereinfache es vor dem Import.",
-    "Le projet dépasse 600 000 triangles. Simplifiez-le avant l’importation.",
-    "El proyecto supera los 600.000 triángulos. Simplifícalo antes de importarlo.",
-  ],
   "Could not unpack tablet project": [
     "Tablet-Projekt konnte nicht entpackt werden",
     "Impossible de décompresser le projet tablette",
     "No se pudo descomprimir el proyecto para tableta",
   ],
-  "Could not save tablet project metadata": [
-    "Metadaten des Tablet-Projekts konnten nicht gespeichert werden",
-    "Impossible d’enregistrer les métadonnées du projet tablette",
-    "No se pudieron guardar los metadatos del proyecto para tableta",
-  ],
   "Could not read STEP file.": [
     "STEP-Datei konnte nicht gelesen werden.",
     "Impossible de lire le fichier STEP.",
     "No se pudo leer el archivo STEP.",
-  ],
-  "The model contains too many objects.": [
-    "Das Modell enthält zu viele Objekte.",
-    "Le modèle contient trop d’objets.",
-    "El modelo contiene demasiados objetos.",
-  ],
-  "The model contains too many volumes or instances.": [
-    "Das Modell enthält zu viele Volumen oder Instanzen.",
-    "Le modèle contient trop de volumes ou d’instances.",
-    "El modelo contiene demasiados volúmenes o instancias.",
   ],
   "Could not convert model": [
     "Modell konnte nicht konvertiert werden",
@@ -928,40 +905,15 @@ const messagesStrings = <String, List<String>>{
     "Impossible de lire le maillage local du projet",
     "No se pudo leer la malla local del proyecto",
   ],
-  "Desktop 3MF imported as geometry, multi-part volumes, and settings. Per-face painting is not yet imported; the original file is unchanged.": [
-    "Die Desktop-3MF-Datei wurde mit Geometrie, mehrteiligen Volumen und Einstellungen importiert. Die flächenweise Bemalung wird noch nicht importiert. Die Originaldatei bleibt unverändert.",
-    "Le fichier 3MF de bureau a été importé avec sa géométrie, ses volumes à plusieurs parties et ses paramètres. La peinture par face n’est pas encore importée. Le fichier d’origine est inchangé.",
-    "Se ha importado el archivo 3MF de escritorio con su geometría, los volúmenes de varias piezas y los ajustes. Aún no se importa el pintado por caras. El archivo original se conserva intacto.",
-  ],
-  "The toolpath exceeds the preview processing limit.": [
-    "Der Werkzeugweg überschreitet das Verarbeitungslimit der Vorschau.",
-    "La trajectoire dépasse la limite de traitement de l’aperçu.",
-    "La trayectoria supera el límite de procesamiento de la vista previa.",
-  ],
   "Invalid toolpath layer height.": [
     "Ungültige Schichthöhe im Werkzeugweg.",
     "Hauteur de couche de la trajectoire invalide.",
     "Altura de capa de la trayectoria no válida.",
   ],
-  "The toolpath contains too many layers.": [
-    "Der Werkzeugweg enthält zu viele Schichten.",
-    "La trajectoire contient trop de couches.",
-    "La trayectoria contiene demasiadas capas.",
-  ],
-  "Toolpath preview exceeds three million segments.": [
-    "Die Werkzeugwegvorschau enthält mehr als drei Millionen Segmente.",
-    "L’aperçu de la trajectoire dépasse trois millions de segments.",
-    "La vista previa de la trayectoria supera los tres millones de segmentos.",
-  ],
   "Could not write toolpath preview": [
     "Werkzeugwegvorschau konnte nicht gespeichert werden",
     "Impossible d’écrire l’aperçu de la trajectoire",
     "No se pudo guardar la vista previa de la trayectoria",
-  ],
-  "Automatic orientation requires a solid 3D model.": [
-    "Für die automatische Ausrichtung wird ein 3D-Volumenkörper benötigt.",
-    "L’orientation automatique nécessite un modèle 3D solide.",
-    "La orientación automática requiere un modelo 3D sólido.",
   ],
   "Invalid overhang angle.": [
     "Ungültiger Überhangwinkel.",
@@ -993,16 +945,6 @@ const messagesStrings = <String, List<String>>{
     "Contour du texte : {0}",
     "Contorno del texto: {0}",
   ],
-  "The font contains no extrudable outline.": [
-    "Die Schrift enthält keine extrudierbare Kontur.",
-    "La police ne contient aucun contour extrudable.",
-    "La fuente no contiene ningún contorno extruible.",
-  ],
-  "The target must be between 4 and the current triangle count.": [
-    "Der Zielwert muss mindestens 4 und kleiner als die aktuelle Dreieckszahl sein.",
-    "La valeur cible doit être d’au moins 4 et inférieure au nombre actuel de triangles.",
-    "El valor objetivo debe ser al menos 4 y menor que el número actual de triángulos.",
-  ],
   "Invalid cut plane.": [
     "Ungültige Schnittebene.",
     "Plan de coupe invalide.",
@@ -1012,16 +954,6 @@ const messagesStrings = <String, List<String>>{
     "Ungültige Verbinderachsen.",
     "Axes des connecteurs invalides.",
     "Ejes de los conectores no válidos.",
-  ],
-  "The connector axis must lie on the cut plane.": [
-    "Die Verbinderachse muss in der Schnittebene liegen.",
-    "L’axe du connecteur doit se trouver dans le plan de coupe.",
-    "El eje del conector debe estar en el plano de corte.",
-  ],
-  "The cut plane must be inside the object.": [
-    "Die Schnittebene muss innerhalb des Objekts liegen.",
-    "Le plan de coupe doit être à l’intérieur de l’objet.",
-    "El plano de corte debe estar dentro del objeto.",
   ],
   "Keep at least one cut half.": [
     "Behalte mindestens eine Schnitthälfte.",
@@ -1033,41 +965,6 @@ const messagesStrings = <String, List<String>>{
     "Type de connecteur inconnu.",
     "Tipo de conector desconocido.",
   ],
-  "Invalid dovetail: width 2–100 mm, height 1–30 mm, angle 30–80°, clearance up to 1 mm and below one quarter of the dimension; keep both halves.": [
-    "Ungültiger Schwalbenschwanz. Breite 2–100 mm, Höhe 1–30 mm, Winkel 30–80°, Spiel höchstens 1 mm und unter einem Viertel der Abmessung. Behalte beide Hälften.",
-    "Queue d’aronde invalide. Largeur de 2 à 100 mm, hauteur de 1 à 30 mm, angle de 30 à 80°, jeu de 1 mm maximum et inférieur au quart de la dimension. Conservez les deux moitiés.",
-    "Cola de milano no válida. Anchura de 2 a 100 mm, altura de 1 a 30 mm, ángulo de 30 a 80°, holgura de hasta 1 mm e inferior a un cuarto de la dimensión. Conserva las dos mitades.",
-  ],
-  "Dovetail cuts are limited to 300,000 triangles.": [
-    "Schwalbenschwanzschnitte sind auf 300.000 Dreiecke begrenzt.",
-    "Les découpes en queue d’aronde sont limitées à 300 000 triangles.",
-    "Los cortes de cola de milano se limitan a 300.000 triángulos.",
-  ],
-  "The dovetail does not fit entirely within the cut area. Reduce the width/height or change its position.": [
-    "Der Schwalbenschwanz passt nicht vollständig in den Schnittbereich. Verringere Breite oder Höhe oder ändere seine Position.",
-    "La queue d’aronde ne tient pas entièrement dans la zone de coupe. Réduisez sa largeur ou sa hauteur, ou déplacez-la.",
-    "La cola de milano no cabe por completo en la zona de corte. Reduce su anchura o su altura, o cambia su posición.",
-  ],
-  "The dovetail does not produce two connected cut halves.": [
-    "Der Schwalbenschwanz ergibt keine zwei verbundenen Schnitthälften.",
-    "La queue d’aronde ne produit pas deux moitiés de coupe reliées.",
-    "La cola de milano no produce dos mitades conectadas.",
-  ],
-  "The dovetail does not intersect supporting geometry in both halves.": [
-    "Der Schwalbenschwanz trifft nicht in beiden Hälften auf tragende Geometrie.",
-    "La queue d’aronde ne traverse pas de géométrie porteuse dans les deux moitiés.",
-    "La cola de milano no atraviesa la geometría de soporte en ambas mitades.",
-  ],
-  "Invalid connector. Both halves must be kept.": [
-    "Ungültiger Verbinder. Beide Hälften müssen erhalten bleiben.",
-    "Connecteur invalide. Conservez les deux moitiés.",
-    "Conector no válido. Debes conservar ambas mitades.",
-  ],
-  "Connectors are limited to 300,000 triangles.": [
-    "Für Verbinder gilt eine Obergrenze von 300.000 Dreiecken.",
-    "Les connecteurs sont limités à 300 000 triangles.",
-    "Los conectores se limitan a 300.000 triángulos.",
-  ],
   "Use 1 to 16 connector positions.": [
     "Verwende 1 bis 16 Verbinderpositionen.",
     "Utilisez de 1 à 16 positions de connecteur.",
@@ -1078,35 +975,15 @@ const messagesStrings = <String, List<String>>{
     "Position du connecteur invalide.",
     "Posición del conector no válida.",
   ],
-  "The connector does not extend far enough into both cut halves.": [
-    "Der Verbinder reicht nicht tief genug in beide Schnitthälften.",
-    "Le connecteur ne pénètre pas assez loin dans les deux moitiés.",
-    "El conector no penetra lo suficiente en ambas mitades del corte.",
-  ],
-  "Boolean operations are limited to 300,000 triangles.": [
-    "Boolesche Operationen sind auf 300.000 Dreiecke begrenzt.",
-    "Les opérations booléennes sont limitées à 300 000 triangles.",
-    "Las operaciones booleanas se limitan a 300.000 triángulos.",
-  ],
   "Unknown geometry operation": [
     "Unbekannte Geometrieoperation",
     "Opération de géométrie inconnue",
     "Operación de geometría desconocida",
   ],
-  "The result exceeds 600,000 triangles.": [
-    "Das Ergebnis enthält mehr als 600.000 Dreiecke.",
-    "Le résultat dépasse 600 000 triangles.",
-    "El resultado supera los 600.000 triángulos.",
-  ],
   "Geometry could not be saved.": [
     "Die Geometrie konnte nicht gespeichert werden.",
     "Impossible d’enregistrer la géométrie.",
     "No se pudo guardar la geometría.",
-  ],
-  "The operation produces no printable geometry.": [
-    "Der Vorgang erzeugt keine druckbare Geometrie.",
-    "L’opération ne produit aucune géométrie imprimable.",
-    "La operación no genera geometría imprimible.",
   ],
   "Unknown workspace operation": [
     "Unbekannter Arbeitsbereichsvorgang",
@@ -1162,11 +1039,6 @@ const messagesStrings = <String, List<String>>{
     "Exportdatei konnte nicht fertiggestellt werden",
     "Impossible de finaliser le fichier d’exportation",
     "No se pudo finalizar el archivo de exportación",
-  ],
-  "Could not create printer package (stage {0})": [
-    "Druckpaket konnte nicht erstellt werden (Schritt {0})",
-    "Impossible de créer le paquet d’impression (étape {0})",
-    "No se pudo crear el paquete de impresión (paso {0})",
   ],
   "Could not finish printer package": [
     "Druckpaket konnte nicht fertiggestellt werden",

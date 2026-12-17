@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/printer_connection.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'package:plate_studio/services/portable_settings.dart';
+import 'package:plate_studio/services/portable_fields.g.dart';
+import 'package:plate_studio/services/remote_engine.dart';
 import 'package:plate_studio/services/printer_connection_store.dart';
 import 'package:plate_studio/services/user_presets.dart';
 import 'package:plate_studio/services/work_files.dart';
@@ -33,6 +35,32 @@ class _Store extends PrinterConnectionStore {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'server field identifiers must exactly match the reviewed client set',
+    () {
+      final catalog =
+          jsonDecode(File('../server/fields.json').readAsStringSync())
+              as Map<String, dynamic>;
+      final approved = verifyProfileFields(catalog);
+      expect(approved, equals(portableFields));
+      expect(approved, contains('wall_loops'));
+      expect(() => approved.add('token'), throwsUnsupportedError);
+      for (final fields in [
+        null,
+        [],
+        [...approved, 'printhost_apikey'],
+        [...approved, 'wall_loops'],
+        approved.skip(1).toList(),
+        [1],
+      ]) {
+        expect(
+          () => verifyProfileFields({'fields': fields}),
+          throwsA(isA<RemoteEngineError>()),
+        );
+      }
+    },
+  );
 
   test('private desktop settings never round-trip into shared data', () {
     const unsafe = {
@@ -119,8 +147,10 @@ void main() {
       expect(c.error, contains('Unlock'));
       expect(c.baseProfile, isNotEmpty);
       const config = PrinterConnectionConfig(
-        hostType: PrintHostType.octoprint,
+        hostType: PrintHostType.bambuLan,
         host: 'new.local',
+        serialNumber: 'TESTPRINTER',
+        accessCode: 'testcode',
       );
       await c.savePrinterConnection(config);
       expect(c.activePrinterConnection, isNull);

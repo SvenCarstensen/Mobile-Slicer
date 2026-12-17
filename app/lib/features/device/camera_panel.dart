@@ -3,7 +3,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:plate_studio/l10n/strings.dart';
+import 'package:plate_studio/services/bambu/camera.dart';
 import 'printer_controller.dart';
+import '../../services/bambu/printer_protocol.dart';
 
 class CameraPanel extends StatefulWidget {
   final PrinterController printer;
@@ -18,31 +20,98 @@ class CameraPanel extends StatefulWidget {
 }
 
 class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
-  bool playing = false;
   String mode = 'auto';
   int revision = 0;
   String? diagnostics;
   MethodChannel? channel;
+  BambuCameraSession? session;
+  LanPrintDestination? destination;
+
+  bool get playing => session != null;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.printer.addListener(_printerChanged);
   }
 
-  Future<void> stopNative() async {
+  @override
+  void didUpdateWidget(CameraPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.printer != oldWidget.printer) {
+      oldWidget.printer.removeListener(_printerChanged);
+      widget.printer.addListener(_printerChanged);
+      _close();
+    }
+  }
+
+  void _printerChanged() {
+    if (playing && widget.printer.printDestination != destination) {
+      stop();
+    }
+    if (widget.fullscreen && mounted) setState(() {});
+  }
+
+  void _close() {
+    session?.close();
+    session = null;
+    final nativeView = channel;
+    channel = null;
+    if (nativeView != null) unawaited(_nativeStatus(nativeView, 'stop'));
+  }
+
+  Future<void> _nativeStatus(
+    MethodChannel view,
+    String method, [
+    String? key,
+  ]) async {
     try {
-      await channel?.invokeMethod<void>('stop');
+      await view.invokeMethod<void>(method, key);
     } on MissingPluginException {
-      // The platform view may already have been disposed by navigation.
+      // Navigation may already have disposed the view.
     } on PlatformException {
-      // Native disposal also stops the worker when the view is removed.
+      // The view releases its decoder during disposal.
+    }
+  }
+
+  void start() {
+    final printer = widget.printer;
+    final target = printer.printDestination;
+    final transport = switch (printer.cameraParameters(mode)['mode']) {
+      'jpeg' => BambuCameraMode.jpeg,
+      'rtsps' => BambuCameraMode.rtsps,
+      _ => null,
+    };
+    if (target == null || transport == null) return;
+    setState(() {
+      destination = target;
+      diagnostics = null;
+      revision++;
+      session = BambuCameraSession(
+        mode: transport,
+        connect: printer.openCameraSocket,
+        accessCode: printer.cameraPassword,
+      );
+    });
+  }
+
+  Future<void> _viewCreated(int id, BambuCameraSession camera) async {
+    if (session != camera) return;
+    final view = channel = MethodChannel('plate_studio/camera/$id');
+    try {
+      await camera.run(
+        (frame) async => await view.invokeMethod<bool>('frame', frame) ?? false,
+      );
+    } on BambuCameraFailure catch (failure) {
+      if (session == camera) {
+        await _nativeStatus(view, 'status', failure.statusKey);
+      }
     }
   }
 
   void stop() {
-    unawaited(stopNative());
-    channel = null;
-    if (mounted) setState(() => playing = false);
+    if (playing) setState(_close);
   }
 
   @override
@@ -53,8 +122,71 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(stopNative());
+    widget.printer.removeListener(_printerChanged);
+    _close();
     super.dispose();
+  }
+
+  Widget _preview(BuildContext context) {
+    final camera = session;
+    if (camera != null) {
+      final args = {
+        'mode': camera.mode.name,
+        'language': Localizations.localeOf(context).languageCode,
+      };
+      switch (defaultTargetPlatform) {
+        case TargetPlatform.iOS:
+          return UiKitView(
+            key: ValueKey(revision),
+            viewType: 'plate_studio/camera',
+            creationParams: args,
+            creationParamsCodec: const StandardMessageCodec(),
+            onPlatformViewCreated: (id) => unawaited(_viewCreated(id, camera)),
+          );
+        case TargetPlatform.android:
+          return AndroidView(
+            key: ValueKey(revision),
+            viewType: 'plate_studio/camera',
+            creationParams: args,
+            creationParamsCodec: const StandardMessageCodec(),
+            onPlatformViewCreated: (id) => unawaited(_viewCreated(id, camera)),
+          );
+        default:
+          break;
+      }
+    }
+    return const ColoredBox(
+      color: Colors.black,
+      child: Center(
+        child: Icon(
+          Icons.videocam_off_outlined,
+          size: 48,
+          color: Colors.white38,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _readDiagnostics() async {
+    final view = channel;
+    if (view == null) return;
+    try {
+      final data = await view.invokeMapMethod<String, dynamic>('diagnostics');
+      if (mounted && channel == view) {
+        setState(
+          () => diagnostics =
+              '${data?['width'] ?? 0} × ${data?['height'] ?? 0} · ${data?['framesAccepted'] ?? 0} frames received',
+        );
+      }
+    } on PlatformException {
+      if (mounted && channel == view) {
+        setState(() => diagnostics = 'Camera is unreachable.');
+      }
+    } on MissingPluginException {
+      if (mounted && channel == view) {
+        setState(() => diagnostics = 'Camera is unreachable.');
+      }
+    }
   }
 
   @override
@@ -77,8 +209,6 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
                   widget.fullscreen ? Icons.fullscreen_exit : Icons.fullscreen,
                 ),
                 onPressed: () async {
-                  await stopNative();
-                  if (!context.mounted) return;
                   stop();
                   if (widget.fullscreen) {
                     Navigator.pop(context);
@@ -120,49 +250,7 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
               ),
             ],
           ),
-          AspectRatio(
-            aspectRatio: 16 / 9,
-            child: playing && defaultTargetPlatform == TargetPlatform.iOS
-                ? UiKitView(
-                    key: ValueKey((
-                      revision,
-                      Localizations.localeOf(context).languageCode,
-                    )),
-                    viewType: 'plate_studio/camera',
-                    creationParams: {
-                      ...widget.printer.cameraParameters(mode),
-                      'language': Localizations.localeOf(context).languageCode,
-                    },
-                    creationParamsCodec: const StandardMessageCodec(),
-                    onPlatformViewCreated: (id) =>
-                        channel = MethodChannel('plate_studio/camera/$id'),
-                  )
-                : playing && defaultTargetPlatform == TargetPlatform.android
-                ? AndroidView(
-                    key: ValueKey((
-                      revision,
-                      Localizations.localeOf(context).languageCode,
-                    )),
-                    viewType: 'plate_studio/camera',
-                    creationParams: {
-                      ...widget.printer.cameraParameters(mode),
-                      'language': Localizations.localeOf(context).languageCode,
-                    },
-                    creationParamsCodec: const StandardMessageCodec(),
-                    onPlatformViewCreated: (id) =>
-                        channel = MethodChannel('plate_studio/camera/$id'),
-                  )
-                : const ColoredBox(
-                    color: Colors.black,
-                    child: Center(
-                      child: Icon(
-                        Icons.videocam_off_outlined,
-                        size: 48,
-                        color: Colors.white38,
-                      ),
-                    ),
-                  ),
-          ),
+          AspectRatio(aspectRatio: 16 / 9, child: _preview(context)),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -185,7 +273,12 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
                 ),
               ])
                 PopupMenuButton<bool>(
-                  enabled: widget.printer.connected && !widget.printer.busy,
+                  enabled:
+                      widget.printer.connected &&
+                      !widget.printer.busy &&
+                      !PrinterProtocol.requiresSignedCommands(
+                        widget.printer.telemetry,
+                      ),
                   tooltip: context.tr(item.$2),
                   onSelected: (v) =>
                       widget.printer.control({'action': item.$1, 'enabled': v}),
@@ -205,26 +298,7 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
                   ),
                 ),
               TextButton(
-                onPressed: !playing
-                    ? null
-                    : () async {
-                        try {
-                          final data = await channel
-                              ?.invokeMapMethod<String, dynamic>('diagnostics');
-                          if (mounted) {
-                            setState(
-                              () => diagnostics =
-                                  '${data?['width'] ?? 0} × ${data?['height'] ?? 0} · ${data?['framesAccepted'] ?? 0} frames received',
-                            );
-                          }
-                        } on PlatformException {
-                          if (mounted) {
-                            setState(
-                              () => diagnostics = 'Camera is unreachable.',
-                            );
-                          }
-                        }
-                      },
+                onPressed: !playing ? null : _readDiagnostics,
                 child: Text(context.tr('Connection information')),
               ),
             ],
@@ -242,14 +316,13 @@ class _CameraPanelState extends State<CameraPanel> with WidgetsBindingObserver {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.icon(
-                onPressed: !widget.printer.connected
-                    ? null
-                    : () => playing
-                          ? stop()
-                          : setState(() {
-                              playing = true;
-                              revision++;
-                            }),
+                onPressed: playing
+                    ? stop
+                    : widget.printer.connected &&
+                          (defaultTargetPlatform == TargetPlatform.iOS ||
+                              defaultTargetPlatform == TargetPlatform.android)
+                    ? start
+                    : null,
                 icon: Icon(playing ? Icons.stop : Icons.play_arrow),
                 label: Text(
                   context.tr(playing ? 'Stop camera' : 'Start live view'),

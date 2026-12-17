@@ -213,15 +213,4 @@ void main() {
       c.dispose();
     },
   );
-  testWidgets(
-    'native cloud auth rejects an empty ticket before contacting the service',
-    (tester) async {
-      await expectLater(
-        const WorkspaceEngine(
-          entry: 'bs_cloud',
-        ).call({'operation': 'ticket', 'ticket': '', 'region': 'GLOBAL'}),
-        throwsStateError,
-      );
-    },
-  );
 }

@@ -9,6 +9,7 @@ import android.graphics.SurfaceTexture
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.view.Gravity
 import android.view.Surface
@@ -38,7 +39,7 @@ class CameraViewportFactory(
 
 /**
  * Native Android camera platform view for LAN MJPEG and RTSPS/H.264 streams.
- * Uses Open Bamboo Networking via JNI and decodes H.264 frames with MediaCodec onto a TextureView.
+ * Accepts framed JPEG images and H.264 access units from Dart.
  */
 class CameraPlatformView(
     context: Context,
@@ -53,6 +54,7 @@ class CameraPlatformView(
     private val imageView = ImageView(context)
     private val statusView = TextView(context)
     private val parameters = args as? Map<*, *>
+    private val jpeg = parameters?.get("mode") == "jpeg"
     private val messages = AppLanguage.fromCode(parameters?.get("language") as? String).localizedContext(context)
     private val channel = MethodChannel(messenger, "plate_studio/camera/$viewId")
 
@@ -61,12 +63,12 @@ class CameraPlatformView(
     @Volatile private var streamWidth = 0
     @Volatile private var streamHeight = 0
     @Volatile private var rendering = false
-    @Volatile private var nativeHandle: Long = 0L
     @Volatile private var videoSurface: Surface? = null
 
     private val h264Decoder = H264Decoder()
-    private val handleLock = Any()
-    private var workerThread: Thread? = null
+    private val workerThread = HandlerThread("CameraDecoder").apply { start() }
+    private val decoderHandler = Handler(workerThread.looper)
+    private var framePending = false
 
     init {
         container.setBackgroundColor(Color.BLACK)
@@ -76,6 +78,7 @@ class CameraPlatformView(
         )
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                if (stopped.get() || jpeg) return
                 synchronized(h264Decoder) {
                     videoSurface?.release()
                     videoSurface = Surface(st)
@@ -94,6 +97,7 @@ class CameraPlatformView(
                     videoSurface?.release()
                     videoSurface = null
                 }
+                if (!jpeg) rendering = false
                 return true
             }
 
@@ -121,19 +125,50 @@ class CameraPlatformView(
 
         channel.setMethodCallHandler(this)
 
-        val url = parameters?.get("url") as? String
-        val ca = parameters?.get("ca") as? String
-        if (!url.isNullOrEmpty() && !ca.isNullOrEmpty()) {
-            startWorker(url, ca)
-        }
     }
 
     override fun getView(): View = container
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "frame" -> {
+                val frame = call.arguments as? ByteArray
+                if (frame == null || frame.isEmpty() || frame.size > 8 * 1024 * 1024 ||
+                    framePending || stopped.get()
+                ) {
+                    result.success(false)
+                    return
+                }
+                framePending = true
+                if (!decoderHandler.post {
+                    val accepted = try {
+                        !stopped.get() && if (jpeg) handleJpegFrame(frame) else handleH264Frame(frame)
+                    } catch (_: Exception) {
+                        postStatus(R.string.camera_decode_failed)
+                        false
+                    }
+                    mainHandler.post {
+                        framePending = false
+                        result.success(accepted && !stopped.get())
+                    }
+                }) {
+                    framePending = false
+                    result.success(false)
+                }
+            }
+            "status" -> {
+                val message = when (call.arguments as? String) {
+                    "camera_open_failed" -> R.string.camera_open_failed
+                    "camera_format_unavailable" -> R.string.camera_format_unavailable
+                    "camera_interrupted" -> R.string.camera_interrupted
+                    "camera_decode_failed" -> R.string.camera_decode_failed
+                    else -> null
+                }
+                if (message != null) postStatus(message)
+                result.success(null)
+            }
             "stop" -> {
-                stopWorker()
+                stopDecoder()
                 result.success(null)
             }
             "diagnostics" -> {
@@ -152,131 +187,52 @@ class CameraPlatformView(
 
     override fun dispose() {
         channel.setMethodCallHandler(null)
-        stopWorker()
+        stopDecoder()
+    }
+
+    private fun stopDecoder() {
+        if (!stopped.compareAndSet(false, true)) return
         synchronized(h264Decoder) {
-            h264Decoder.release()
+            h264Decoder.setSurface(null)
             videoSurface?.release()
             videoSurface = null
         }
+        workerThread.quitSafely()
+        imageView.setImageDrawable(null)
+        rendering = false
     }
 
-    private fun stopWorker() {
-        stopped.set(true)
-        synchronized(handleLock) {
-            if (nativeHandle != 0L) {
-                NativeBridge.cameraCancel(nativeHandle)
-            }
-        }
-    }
-
-    private fun startWorker(url: String, ca: String) {
-        workerThread = Thread({
-            try {
-                NativeBridge.ensureLoaded()
-                if (stopped.get()) return@Thread
-                val handle = NativeBridge.cameraOpen(url, ca)
-                if (handle == 0L) {
-                    if (!stopped.get()) {
-                        val message = when (NativeBridge.cameraError()) {
-                            "Could not read the camera format." -> R.string.camera_format_unavailable
-                            else -> R.string.camera_open_failed
-                        }
-                        postStatus(message)
-                    }
-                    return@Thread
-                }
-                synchronized(handleLock) {
-                    nativeHandle = handle
-                    if (stopped.get()) NativeBridge.cameraCancel(handle)
-                }
-                try {
-                    val meta = IntArray(2)
-                    while (!stopped.get()) {
-                        val data = NativeBridge.cameraRead(handle, meta)
-                        val rc = meta[0]
-                        val format = meta[1]
-                        if (rc == 0 && data != null) {
-                            if (format == 1) {
-                                handleJpegFrame(data)
-                            } else {
-                                handleH264Frame(data)
-                            }
-                        } else if (rc == 2) {
-                            synchronized(h264Decoder) {
-                                if (h264Decoder.drainPending()) {
-                                    onH264FrameRendered()
-                                }
-                            }
-                            try {
-                                Thread.sleep(15)
-                            } catch (_: InterruptedException) {
-                                break
-                            }
-                        } else {
-                            if (!stopped.get()) {
-                                postStatus(R.string.camera_interrupted)
-                            }
-                            break
-                        }
-                    }
-                } finally {
-                    synchronized(handleLock) {
-                        nativeHandle = 0L
-                    }
-                    NativeBridge.cameraClose(handle)
-                    synchronized(h264Decoder) {
-                        h264Decoder.release()
-                    }
-                }
-            } catch (_: Throwable) {
-                if (!stopped.get()) {
-                    postStatus(R.string.camera_interrupted)
-                }
-            }
-        }, "OrcaCameraWorker").apply {
-            isDaemon = true
-            start()
-        }
-    }
-
-    private fun handleJpegFrame(data: ByteArray) {
-        val bitmap: Bitmap = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return
-        streamWidth = bitmap.width
-        streamHeight = bitmap.height
-        rendering = true
-        framesAccepted.incrementAndGet()
+    private fun handleJpegFrame(data: ByteArray): Boolean {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        if (bounds.outWidth !in 1..4096 || bounds.outHeight !in 1..4096) return false
+        val bitmap: Bitmap = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return false
         mainHandler.post {
             if (!stopped.get()) {
+                streamWidth = bitmap.width
+                streamHeight = bitmap.height
+                rendering = true
+                framesAccepted.incrementAndGet()
                 imageView.visibility = View.VISIBLE
                 imageView.setImageBitmap(bitmap)
                 statusView.text = ""
             }
         }
+        return true
     }
 
-    private fun handleH264Frame(data: ByteArray) {
-        var accepted = false
-        var rendered = false
-        synchronized(h264Decoder) {
-            accepted = h264Decoder.accept(data)
-            rendered = h264Decoder.renderedAny
-        }
-        if (accepted) {
-            framesAccepted.incrementAndGet()
-            if (rendered) {
-                onH264FrameRendered()
-            }
-        } else if (h264Decoder.failed) {
-            postStatus(R.string.camera_decode_failed)
-        }
+    private fun handleH264Frame(data: ByteArray): Boolean = synchronized(h264Decoder) {
+        val accepted = h264Decoder.accept(data)
+        if (accepted) framesAccepted.incrementAndGet()
+        if (h264Decoder.renderedAny) onH264FrameRendered()
+        if (h264Decoder.failed) postStatus(R.string.camera_decode_failed)
+        accepted
     }
 
     private fun onH264FrameRendered() {
-        if (streamWidth > 0 && streamHeight > 0) {
-            rendering = true
-        }
         mainHandler.post {
-            if (!stopped.get()) {
+            if (!stopped.get() && streamWidth > 0 && streamHeight > 0) {
+                rendering = true
                 imageView.visibility = View.GONE
                 statusView.text = ""
             }
@@ -320,6 +276,7 @@ class CameraPlatformView(
         private var pps: ByteArray? = null
         private var configured = false
         private var ptsUs = 0L
+        private var needsKeyFrame = true
         @Volatile var failed = false
         @Volatile var renderedAny = false
 
@@ -333,6 +290,7 @@ class CameraPlatformView(
         fun release() {
             configured = false
             renderedAny = false
+            needsKeyFrame = true
             codec?.let { c ->
                 try {
                     c.stop()
@@ -366,6 +324,7 @@ class CameraPlatformView(
             }
             val frameOut = ByteArrayOutputStream()
             var paramsChanged = false
+            var keyFrame = false
             for (idx in starts.indices) {
                 val (pos, scLen) = starts[idx]
                 val begin = pos + scLen
@@ -387,6 +346,7 @@ class CameraPlatformView(
                     }
                     continue
                 }
+                if (nalType == 5) keyFrame = true
                 frameOut.write(0)
                 frameOut.write(0)
                 frameOut.write(0)
@@ -401,9 +361,10 @@ class CameraPlatformView(
             }
             val active = codec ?: return false
             val payload = frameOut.toByteArray()
-            if (payload.isEmpty()) return false
+            if (payload.isEmpty() || (needsKeyFrame && !keyFrame)) return false
             return try {
                 val inputIndex = active.dequeueInputBuffer(20_000)
+                var accepted = false
                 if (inputIndex >= 0) {
                     val buf = active.getInputBuffer(inputIndex)
                     if (buf != null && buf.capacity() >= payload.size) {
@@ -411,25 +372,18 @@ class CameraPlatformView(
                         buf.put(payload)
                         active.queueInputBuffer(inputIndex, 0, payload.size, ptsUs, 0)
                         ptsUs += 33_333L
+                        accepted = true
                     } else {
                         active.queueInputBuffer(inputIndex, 0, 0, 0, 0)
                     }
                 }
                 drainOutput(active, if (renderedAny) 0L else 10_000L)
                 failed = false
-                true
+                needsKeyFrame = !accepted
+                accepted
             } catch (_: Exception) {
                 failed = true
                 release()
-                false
-            }
-        }
-
-        fun drainPending(): Boolean {
-            val active = codec ?: return false
-            return try {
-                drainOutput(active, 0L)
-            } catch (_: Exception) {
                 false
             }
         }
@@ -450,9 +404,9 @@ class CameraPlatformView(
                 format.setByteBuffer("csd-0", ByteBuffer.wrap(csd0))
                 format.setByteBuffer("csd-1", ByteBuffer.wrap(csd1))
                 val c = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                codec = c
                 c.configure(format, s, null, 0)
                 c.start()
-                codec = c
                 configured = true
                 failed = false
             } catch (_: Exception) {

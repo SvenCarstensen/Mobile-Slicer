@@ -2,7 +2,17 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
-## 0.4.2 (14) — local release candidate
+## Unreleased independent iPad client 0.4.2 (17)
+
+Build 17 uses OpenSSL for local MQTT, FTPS, and camera connections. Bambu account sign-in, linked-printer status, and cloud history have been removed. On a fresh install, check **Bambu Lab LAN** before server setup. Verify the explicit certificate download or offline import. With a compatible local test printer, check **Refresh status** and upload an existing `.gcode` from Files using **Choose .gcode file**. Confirm that the upload does not start a print. Recheck encryption and privacy declarations against the archive chosen for submission. [Printer setup](printer-networking.md) · [Historical build 16 review](independent-ipad-review-16.md).
+
+Use the independent packaging instructions and provide App Review an isolated, running slicing server. Share access privately in review notes. Review the licensing, privacy, entitlements, and encryption declarations for the exact archive under review. [Packaging](../README.md#independent-ipad-build) · [Server setup](../server/README.md) · [Licensing](../LICENSING.md).
+
+## Historical local export 0.4.2 (15)
+
+The local Apple Distribution export passed the package and signature checks in [the independent client review](independent-ipad-review.md). No build 15 upload or TestFlight approval is recorded here. Keep the older development archives separate.
+
+## 0.4.2 (14) — development build
 
 [Release notes and test plan](releases/0.4.2.md) cover the updated OrcaSlicer engine, language settings, Advanced settings, secure migration and print review. The 11-inch iPad Pro simulator passed 1,268 integration tests and 33 native tests. Live sign-in was skipped. The 13-inch simulator showed the German first-run setup on a German system. The earlier local archive predates the printer and filament editor changes and the per-filament temperature fix. Rebuild and verify the archive before distributing this update.
 
@@ -108,7 +118,7 @@ This free, independent, unofficial closed beta is not offered in France. It uses
 
 ### Repeating the company upload
 
-Before uploading, run `python3 scripts/verify_ios_archive.py /path/to/MobileSlicer.xcarchive` from the repository root. This checks the arm64 exports in the final, stripped executable. A simulator test or a regular Release build alone misses the archive stripping step that broke preset loading in build 11 (issue #4). When adding a Dart FFI entry point, add its Mach-O name to `app/ios/Runner/FlutterFFI.exports` and rerun `scripts/configure_xcode.rb --link-engine` to update the linker flags.
+Before uploading, run `python3 scripts/verify_ios_archive.py /path/to/MobileSlicer.xcarchive` from the repository root. This checks the arm64 exports in the final, stripped executable. A simulator test or a regular Release build alone misses the archive stripping step that broke preset loading in build 11 (issue #4). When adding a Dart FFI entry point, add its Mach-O name to `app/ios/Runner/FlutterFFI.exports` and rerun `scripts/configure_xcode.rb` to update the linker flags.
 
 Build the release configuration with `flutter build ios --release --no-codesign`, then archive Runner for generic iOS with `CODE_SIGNING_ALLOWED=NO`. Keep archives and distribution logs in ignored `Build/` directories. Open the archive in Xcode Organizer, choose **Distribute App → Custom → App Store Connect → Upload**, select **AppCreation GmbH**, include symbols, disable version/build-number management, leave **TestFlight internal testing only** off, and choose automatic signing. Verify the team, bundle ID and build in the final summary before uploading.
 
@@ -151,7 +161,7 @@ For this beta, invite only testers outside France and confirm eligibility before
 
 Build **0.4.0 (7)** removes Bambu Cloud upload/start and signing-key import. Account sign-in, status, history and LAN printing remain. Validation passes: 73 Flutter tests, static analysis, eight focused simulator integration tests (one interactive-login test intentionally skipped), and a native Keychain cleanup test. Simulator and device networking libraries rebuild without the cloud-print/signing objects. The replacement TestFlight archive is signed and uploaded. Build 6 has been withdrawn; its review does not apply to build 7.
 
-## Beta description
+## Historical beta description for build 7
 
 Mobile Slicer is a free, independent, unofficial iPad slicer project. It is not made by, affiliated with, or endorsed by OrcaSlicer or Bambu Lab.
 
@@ -172,7 +182,7 @@ This beta is not available to testers in France. The saved export-compliance ans
 
 Feedback: mail@appcreation.de. Use TestFlight feedback or a GitHub issue for non-sensitive reports.
 
-## Review notes
+## Historical review notes for build 7
 
 No account or printer is required for the core app. Open Prepare, use Add primitive to add a cube (or import an STL), then Slice plate and open Preview. Rotate the bed and use the two layer handles. Project import/export uses the system file picker/share sheet. Device and cloud features are optional and require the reviewer's own compatible printer or Bambu account; no shared account is supplied. Bambu Cloud printing is not included; printer upload and start use LAN. No desktop application or external executable download is required for local slicing.
 

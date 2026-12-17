@@ -1,1 +1,1 @@
-"NSLocalNetworkUsageDescription" = "Connectez-vous directement à vos imprimantes 3D sur le réseau local (Bambu Lab, Klipper/Moonraker, OctoPrint, PrusaLink, Duet et autres serveurs d’impression OrcaSlicer) pour consulter leur état, accéder à leur interface web, transférer des fichiers et piloter l’impression.";
+"NSLocalNetworkUsageDescription" = "Le réseau local permet d’envoyer les modèles et les paramètres à votre serveur de découpe et de se connecter à vos imprimantes 3D pour suivre leur état, voir la caméra, transférer des fichiers et piloter l’impression.";

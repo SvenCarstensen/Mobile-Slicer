@@ -99,7 +99,7 @@ void main() {
       c.setTab(2);
       await tester.pumpAndSettle();
       expect(
-        find.text('Direct LAN connection · Open Bamboo Networking'),
+        find.text('Bambu Lab LAN connection · Mobile Slicer'),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

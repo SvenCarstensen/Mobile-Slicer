@@ -1,3 +1,4 @@
+import 'package:plate_studio/services/bambu/lan.dart';
 import 'dart:io';
 import 'package:plate_studio/domain/object_transform.dart';
 import 'package:file_selector/file_selector.dart';
@@ -205,7 +206,7 @@ void main() {
   testWidgets('AMS and camera protocol builders validate without connecting', (
     tester,
   ) async {
-    const api = WorkspaceEngine(entry: 'bs_network');
+    final api = BambuLan();
     final load = await api.call({
       'operation': 'build_control',
       'action': 'amsLoad',

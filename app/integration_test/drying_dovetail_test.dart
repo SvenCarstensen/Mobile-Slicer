@@ -1,3 +1,4 @@
+import 'package:plate_studio/services/bambu/lan.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:plate_studio/features/device/ams_drying.dart';
@@ -7,7 +8,6 @@ import 'package:integration_test/integration_test.dart';
 import 'package:plate_studio/domain/object_transform.dart';
 import 'package:plate_studio/domain/scene.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
-import 'package:plate_studio/services/workspace_engine.dart';
 
 class OfflineDryer extends PrinterController {
   final calls = <Map<String, dynamic>>[];
@@ -233,7 +233,7 @@ void main() {
   testWidgets(
     'drying capabilities and start stop commands use actual AMS telemetry',
     (tester) async {
-      const api = WorkspaceEngine(entry: 'bs_network');
+      final api = BambuLan();
       final telemetry = <String, dynamic>{
         'fun2': '00000020',
         'gcode_state': 'IDLE',

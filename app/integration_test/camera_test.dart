@@ -1,18 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:plate_studio/services/slicer_engine.dart';
-import 'dart:isolate';
-import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:path_provider/path_provider.dart';
-import 'network_fixture.dart';
+import 'package:plate_studio/services/bambu/camera.dart';
+import 'package:plate_studio/services/bambu/lan.dart';
 import 'camera_fixture.dart';
+import 'network_fixture.dart';
 
 List<Uint8List> nals(Uint8List data) {
   final starts = <List<int>>[];
@@ -37,78 +34,14 @@ List<Uint8List> nals(Uint8List data) {
   ];
 }
 
-Future<Uint8List> receiveCamera(String url, String ca) => Isolate.run(() {
-  final lib = NativeBindings().library;
-  final open = lib
-      .lookupFunction<
-        Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>),
-        Pointer<Void> Function(Pointer<Utf8>, Pointer<Utf8>)
-      >('bs_camera_open');
-  final read = lib
-      .lookupFunction<
-        Int32 Function(
-          Pointer<Void>,
-          Pointer<Pointer<Uint8>>,
-          Pointer<Int32>,
-          Pointer<Int32>,
-        ),
-        int Function(
-          Pointer<Void>,
-          Pointer<Pointer<Uint8>>,
-          Pointer<Int32>,
-          Pointer<Int32>,
-        )
-      >('bs_camera_read');
-  final close = lib
-      .lookupFunction<
-        Void Function(Pointer<Void>),
-        void Function(Pointer<Void>)
-      >('bs_camera_close');
-  final address = url.toNativeUtf8(), cert = ca.toNativeUtf8();
-  final handle = open(address, cert);
-  calloc.free(address);
-  calloc.free(cert);
-  if (handle == nullptr) {
-    final last = lib
-        .lookupFunction<Pointer<Utf8> Function(), Pointer<Utf8> Function()>(
-          'bs_camera_error',
-        );
-    throw StateError('Test camera: ${last().toDartString()}');
-  }
-  final bytes = calloc<Pointer<Uint8>>(),
-      length = calloc<Int32>(),
-      format = calloc<Int32>();
-  try {
-    final deadline = DateTime.now().add(const Duration(seconds: 10));
-    while (DateTime.now().isBefore(deadline)) {
-      final result = read(handle, bytes, length, format);
-      if (result == 0) {
-        return Uint8List.fromList(bytes.value.asTypedList(length.value));
-      }
-      if (result != 2) throw StateError('Camera stream ended');
-      sleep(const Duration(milliseconds: 15));
-    }
-    throw StateError('Camera timed out');
-  } finally {
-    close(handle);
-    calloc.free(bytes);
-    calloc.free(length);
-    calloc.free(format);
-  }
-});
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   for (final rtsp in [false, true]) {
     testWidgets(
       rtsp
-          ? 'OBN RTSPS H264 stream'
-          : 'OBN TLS MJPEG stream and certificate rejection',
+          ? 'LAN RTSPS H.264 stream and native rendering'
+          : 'LAN TLS JPEG stream and native rendering',
       (tester) async {
-        final dir = await getTemporaryDirectory(),
-            ca = File(
-              '${(await getTemporaryDirectory()).path}/camera-test-ca.pem',
-            );
-        await ca.writeAsString(testCertificate);
         final context = SecurityContext()
           ..useCertificateChainBytes(utf8.encode(testCertificate))
           ..usePrivateKeyBytes(utf8.encode(testKey));
@@ -218,27 +151,48 @@ void main() {
             },
           );
         }, onError: (_) {});
+        final mode = rtsp ? BambuCameraMode.rtsps : BambuCameraMode.jpeg;
+        Future<PrinterEndpoint> resolve(String identity) =>
+            PrinterEndpoint.resolve(
+              '127.0.0.1',
+              identity,
+              fixture: utf8.encode(testCertificate),
+            );
+        final endpoint = await resolve('TESTPRINTER');
+        int? requestedPort;
+        Object? connectionError;
+        Object? streamError;
+        final camera = BambuCameraSession(
+          mode: mode,
+          accessCode: 'fixture',
+          connect: (port) async {
+            requestedPort = port;
+            try {
+              return await endpoint.open(server.port);
+            } catch (error) {
+              connectionError = error;
+              rethrow;
+            }
+          },
+        );
+        Future<void>? feed;
         try {
-          final url = rtsp
-              ? 'bambu:///rtsps___127.0.0.1:${server.port}/streaming/live/1?user=bblp&passwd=fixture&device=TESTPRINTER'
-              : 'bambu:///local/127.0.0.1?port=${server.port}&user=bblp&passwd=fixture&device=TESTPRINTER';
-          final result = await receiveCamera(url, ca.path);
-          expect(authenticated, true);
-          if (rtsp) {
-            expect(nals(result).any((n) => (n[0] & 31) == 5), true);
-          } else {
-            expect(result, base64Decode(jpegFixture));
-          }
-          {
-            await expectLater(
-              receiveCamera(
-                url.replaceFirst('TESTPRINTER', 'WRONGPRINTER'),
-                ca.path,
-              ),
-              throwsStateError,
+          final wrongIdentity = await resolve('WRONGPRINTER');
+          await expectLater(wrongIdentity.open(server.port), throwsStateError);
+          Uint8List? received;
+          MethodChannel? viewChannel;
+          void viewCreated(int id) {
+            final view = viewChannel = MethodChannel('plate_studio/camera/$id');
+            feed = camera.run((frame) async {
+              received ??= frame;
+              return await view.invokeMethod<bool>('frame', frame) ?? false;
+            });
+            feed!.then<void>(
+              (_) {},
+              onError: (Object error) => streamError = error,
             );
           }
-          MethodChannel? viewChannel;
+
           await tester.pumpWidget(
             MaterialApp(
               home: Scaffold(
@@ -249,17 +203,15 @@ void main() {
                     child: defaultTargetPlatform == TargetPlatform.android
                         ? AndroidView(
                             viewType: 'plate_studio/camera',
-                            creationParams: {'url': url, 'ca': ca.path},
+                            creationParams: {'mode': mode.name},
                             creationParamsCodec: const StandardMessageCodec(),
-                            onPlatformViewCreated: (id) => viewChannel =
-                                MethodChannel('plate_studio/camera/$id'),
+                            onPlatformViewCreated: viewCreated,
                           )
                         : UiKitView(
                             viewType: 'plate_studio/camera',
-                            creationParams: {'url': url, 'ca': ca.path},
+                            creationParams: {'mode': mode.name},
                             creationParamsCodec: const StandardMessageCodec(),
-                            onPlatformViewCreated: (id) => viewChannel =
-                                MethodChannel('plate_studio/camera/$id'),
+                            onPlatformViewCreated: viewCreated,
                           ),
                   ),
                 ),
@@ -278,6 +230,22 @@ void main() {
                 {};
             if (diagnostics['rendering'] == true) break;
           }
+          expect(
+            received,
+            isNotNull,
+            reason:
+                'view created=${viewChannel != null}; requested port=$requestedPort; '
+                'connections=${sockets.length}; authenticated=$authenticated; '
+                'connection error=$connectionError; stream error=$streamError; '
+                'diagnostics=$diagnostics',
+          );
+          expect(requestedPort, mode.port);
+          if (rtsp) {
+            expect(nals(received!).map((nal) => nal[0] & 31), contains(5));
+          } else {
+            expect(received, base64Decode(jpegFixture));
+          }
+          expect(authenticated, true);
           expect(diagnostics['framesAccepted'], greaterThan(0));
           expect(diagnostics['rendering'], true);
           expect(diagnostics['width'], rtsp ? 128 : 76);
@@ -286,10 +254,13 @@ void main() {
             debugPrint('CAPTURE_NATIVE:camera-${rtsp ? 'h264' : 'mjpeg'}');
             await Future<void>.delayed(const Duration(seconds: 4));
           }
+          camera.close();
+          await feed;
           await viewChannel!.invokeMethod<void>('stop');
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pumpAndSettle();
         } finally {
+          camera.close();
           for (final t in timers) {
             t.cancel();
           }
@@ -298,7 +269,6 @@ void main() {
           }
           await server.close();
         }
-        expect(dir.existsSync(), true);
       },
       timeout: const Timeout(Duration(seconds: 45)),
     );

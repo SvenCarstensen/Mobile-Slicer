@@ -2,17 +2,8 @@
 <resources>
     <string name="camera_connecting">Conectando con la cámara…</string>
     <string name="camera_decode_failed">No se pudo decodificar la imagen de la cámara. Vuelve a conectarte.</string>
-    <string name="camera_format_unavailable">No se pudo leer el formato de la cámara.</string>
+    <string name="camera_format_unavailable">La aplicación no puede mostrar este formato de vídeo.</string>
     <string name="camera_interrupted">Se interrumpió la conexión con la cámara. Vuelve a conectarte.</string>
-    <string name="camera_open_failed">No se pudo abrir la cámara. Comprueba la vista en directo por LAN, el código de acceso y el modo de la cámara.</string>
-    <string name="cloud_login_busy">La ventana de inicio de sesión ya está abierta</string>
-    <string name="cloud_login_cancel">Cancelar</string>
-    <string name="cloud_login_check_connection">Comprueba tu conexión a Internet e inténtalo de nuevo.</string>
-    <string name="cloud_login_close">Cerrar</string>
-    <string name="cloud_login_title">Iniciar sesión en la cuenta de Bambu</string>
-    <string name="cloud_login_try_again">Reintentar</string>
-    <string name="cloud_login_unreachable">No se puede acceder a la página de inicio de sesión</string>
-    <string name="cloud_login_webview_required">Para iniciar sesión en Bambu se necesita una WebView que aísle los datos del sitio y permita el intercambio seguro de mensajes.</string>
-    <string name="cloud_login_webview_update">Actualizar Android System WebView</string>
+    <string name="camera_open_failed">La vista en directo no se inició. Comprueba los ajustes de la cámara en la red local, el tipo de transmisión seleccionado y el código de acceso.</string>
     <string name="viewport_accessibility">Placa de impresión 3D. Mantén pulsado un objeto con el dedo o el lápiz táctil para moverlo. Mantén pulsada una zona vacía para abrir el menú de la placa. Arrastra brevemente para girar y pellizca para hacer zoom.</string>
 </resources>

@@ -2,28 +2,35 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:plate_studio/l10n/strings.dart';
 import 'multicolor_dialogs.dart';
 import 'printer_connection_dialog.dart';
 import 'printer_picker.dart';
 import 'printer_setup_wizard.dart';
 import 'studio_controller.dart';
+import 'studio_icon.dart';
 import '../../domain/multicolor.dart';
 import '../../domain/printer_models.dart';
 import '../../services/expert_mode_preference.dart';
 
-const orcaAccent = Color(0xff009688),
-    orcaAccentDark = Color(0xff00675b),
-    orcaTitleBar = Color(0xff242428),
-    orcaTabBar = Color(0xff2d2d30),
-    panelColor = Color(0xff2d2d31),
-    orcaSectionBg = Color(0xff36363c),
-    orcaInputBg = Color(0xff242428),
-    orcaInputBorder = Color(0xff4a4a51),
-    orcaActiveFill = Color(0xff223c3c),
-    orcaModifiedColor = Color(0xffff8a3d),
-    lineColor = Color(0xff4c4c55);
+export 'studio_icon.dart'
+    show
+        studioAccent,
+        studioAccentSurface,
+        studioCanvas,
+        studioChrome,
+        studioPanel,
+        studioRaised,
+        studioField,
+        studioOutline,
+        studioDivider,
+        studioSelection,
+        studioText,
+        studioMutedText,
+        studioChanged,
+        studioErrorSurface;
+
+const orcaAccent = studioAccent;
 
 class SettingsPanel extends StatefulWidget {
   final StudioController controller;
@@ -161,7 +168,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         '${c.toolheadLabelForSlot(slot, compact: true)} (${PrinterModelGroup.formatNozzleDiameter(diameters[c.filamentExtruderMap[slot] - 1])})',
                         style: const TextStyle(
                           fontSize: 12,
-                          color: orcaAccent,
+                          color: studioAccent,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -229,11 +236,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
       onPressed: onPressed,
       icon: Opacity(
         opacity: onPressed == null ? 0.35 : 1.0,
-        child: SvgPicture.asset(
-          'assets/icons/filament/$asset.svg',
-          width: 16,
-          height: 16,
-        ),
+        child: studioIcon('filament', asset, size: 16),
       ),
     ),
   );
@@ -249,18 +252,14 @@ class _SettingsPanelState extends State<SettingsPanel> {
           margin: const EdgeInsets.only(top: 6),
           padding: const EdgeInsets.fromLTRB(10, 5, 8, 5),
           decoration: const BoxDecoration(
-            color: orcaSectionBg,
+            color: studioRaised,
             border: Border.symmetric(
               horizontal: BorderSide(color: Color(0xff232327)),
             ),
           ),
           child: Row(
             children: [
-              SvgPicture.asset(
-                'assets/icons/filament/filament.svg',
-                width: 16,
-                height: 16,
-              ),
+              studioIcon('filament', 'filament', size: 16),
               const SizedBox(width: 7),
               Expanded(
                 child: Text(
@@ -268,7 +267,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xffefeff0),
+                    color: studioText,
                   ),
                 ),
               ),
@@ -348,17 +347,13 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 child: Container(
                   height: 28,
                   decoration: BoxDecoration(
-                    border: Border.all(color: orcaInputBorder),
+                    border: Border.all(color: studioOutline),
                     borderRadius: BorderRadius.circular(3),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      SvgPicture.asset(
-                        'assets/icons/filament/add_filament.svg',
-                        width: 15,
-                        height: 15,
-                      ),
+                      studioIcon('filament', 'add_filament', size: 15),
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
@@ -387,7 +382,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     style: const TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
-                      color: Color(0xffb2b3b5),
+                      color: studioMutedText,
                     ),
                   ),
                 ),
@@ -505,7 +500,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
           child: Tooltip(
             message: tooltipText,
             child: Material(
-              color: orcaInputBg,
+              color: studioField,
               borderRadius: BorderRadius.circular(2),
               child: InkWell(
                 key: Key('filament-preset-$slot'),
@@ -521,7 +516,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   height: 26,
                   padding: const EdgeInsets.symmetric(horizontal: 5),
                   decoration: BoxDecoration(
-                    border: Border.all(color: orcaInputBorder),
+                    border: Border.all(color: studioOutline),
                     borderRadius: BorderRadius.circular(2),
                   ),
                   child: Row(
@@ -529,7 +524,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                       const Icon(
                         Icons.keyboard_arrow_down,
                         size: 13,
-                        color: Color(0xff9a9aa2),
+                        color: studioMutedText,
                       ),
                       const SizedBox(width: 3),
                       Expanded(
@@ -539,7 +534,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 11,
-                            color: Color(0xffefeff0),
+                            color: studioText,
                           ),
                         ),
                       ),
@@ -559,11 +554,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
             tooltip: context.tr('Edit filament {0}', [slot + 1]),
             padding: EdgeInsets.zero,
             onPressed: c.busy ? null : openEditor,
-            icon: SvgPicture.asset(
-              'assets/icons/filament/edit.svg',
-              width: 14,
-              height: 14,
-            ),
+            icon: studioIcon('filament', 'edit', size: 14),
           ),
         ),
       ],
@@ -738,8 +729,21 @@ class _SettingsPanelState extends State<SettingsPanel> {
     return 'Other';
   }
 
-  String _fieldLabel(Map<String, dynamic> field) =>
-      _fieldLabels[field['key']] ?? field['label'] as String;
+  String _fieldLabel(Map<String, dynamic> field, [String language = 'en']) =>
+      translateSettingText(
+        language,
+        field['key'] as String,
+        SettingTextRole.label,
+        _fieldLabels[field['key']] ?? field['label'] as String,
+      );
+
+  String _fieldHelp(Map<String, dynamic> field, [String language = 'en']) =>
+      translateSettingText(
+        language,
+        field['key'] as String,
+        SettingTextRole.help,
+        field['tooltip'] as String,
+      );
 
   bool _matchesSearch(
     BuildContext context,
@@ -747,10 +751,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
     String query,
   ) {
     if (query.isEmpty) return true;
-    final label = _fieldLabel(field);
-    final tooltip = field['tooltip'] as String;
-    return ('$label ${field['key']} $tooltip '
-            '${context.tr(label)} ${context.tr(tooltip)}')
+    final language = Localizations.maybeLocaleOf(context)?.languageCode ?? 'en';
+    return ('${_fieldLabel(field)} ${field['key']} ${_fieldHelp(field)} '
+            '${_fieldLabel(field, language)} ${_fieldHelp(field, language)}')
         .toLowerCase()
         .contains(query);
   }
@@ -796,7 +799,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     });
     final filtered = _visibleFields(matching, expertMode);
     return ColoredBox(
-      color: panelColor,
+      color: studioPanel,
       child: Column(
         children: [
           Expanded(
@@ -831,7 +834,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                               const Icon(
                                 Icons.keyboard_arrow_down,
                                 size: 16,
-                                color: Color(0xff9a9aa2),
+                                color: studioMutedText,
                               ),
                               const SizedBox(width: 6),
                               Expanded(
@@ -841,7 +844,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     fontSize: 12,
-                                    color: Color(0xffefeff0),
+                                    color: studioText,
                                   ),
                                 ),
                               ),
@@ -854,8 +857,8 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         width: 34,
                         height: 34,
                         decoration: BoxDecoration(
-                          color: orcaInputBg,
-                          border: Border.all(color: orcaInputBorder),
+                          color: studioField,
+                          border: Border.all(color: studioOutline),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: IconButton(
@@ -868,7 +871,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                           icon: const Icon(
                             Icons.edit_outlined,
                             size: 16,
-                            color: Color(0xffd0d0d5),
+                            color: studioText,
                           ),
                         ),
                       ),
@@ -878,12 +881,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         height: 34,
                         decoration: BoxDecoration(
                           color: c.activePrinterConnection != null
-                              ? orcaActiveFill
-                              : orcaInputBg,
+                              ? studioSelection
+                              : studioField,
                           border: Border.all(
                             color: c.activePrinterConnection != null
-                                ? orcaAccent
-                                : orcaInputBorder,
+                                ? studioAccent
+                                : studioOutline,
                           ),
                           borderRadius: BorderRadius.circular(4),
                         ),
@@ -896,8 +899,8 @@ class _SettingsPanelState extends State<SettingsPanel> {
                             Icons.wifi,
                             size: 18,
                             color: c.activePrinterConnection != null
-                                ? orcaAccent
-                                : const Color(0xffd0d0d5),
+                                ? studioAccent
+                                : studioText,
                           ),
                         ),
                       ),
@@ -916,7 +919,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                             fontSize: 11,
                             color: c.hasMixedNozzleSizes
                                 ? const Color(0xffffb74d)
-                                : const Color(0xff9a9aa2),
+                                : studioMutedText,
                           ),
                         ),
                       ),
@@ -937,12 +940,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
                               decoration: BoxDecoration(
                                 color: c.hasMixedNozzleSizes
                                     ? const Color(0xff4a2511)
-                                    : orcaInputBg,
+                                    : studioField,
                                 borderRadius: BorderRadius.circular(4),
                                 border: Border.all(
                                   color: c.hasMixedNozzleSizes
                                       ? const Color(0xffff9800)
-                                      : orcaInputBorder,
+                                      : studioOutline,
                                 ),
                               ),
                               child: Row(
@@ -963,7 +966,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                                       fontWeight: FontWeight.w600,
                                       color: c.hasMixedNozzleSizes
                                           ? const Color(0xffffcc80)
-                                          : const Color(0xffd0d0d5),
+                                          : studioText,
                                     ),
                                   ),
                                 ],
@@ -1081,7 +1084,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 11,
-                        color: orcaAccent,
+                        color: studioAccent,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -1100,15 +1103,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     height: 34,
                     child: TextField(
                       controller: _search,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xffefeff0),
-                      ),
+                      style: const TextStyle(fontSize: 12, color: studioText),
                       decoration: InputDecoration(
                         prefixIcon: const Icon(
                           Icons.search,
                           size: 16,
-                          color: Color(0xff9a9aa2),
+                          color: studioMutedText,
                         ),
                         prefixIconConstraints: const BoxConstraints(
                           minWidth: 32,
@@ -1133,7 +1133,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                         hintText: context.tr('Search settings'),
                         hintStyle: const TextStyle(
                           fontSize: 12,
-                          color: Color(0xff818183),
+                          color: studioMutedText,
                         ),
                       ),
                       onChanged: (_) => setState(() {}),
@@ -1166,7 +1166,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                               border: Border(
                                 bottom: BorderSide(
                                   color: t == category
-                                      ? orcaAccent
+                                      ? studioAccent
                                       : Colors.transparent,
                                   width: 2,
                                 ),
@@ -1182,7 +1182,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                                     : FontWeight.w500,
                                 color: t == category
                                     ? Colors.white
-                                    : const Color(0xff9a9aa2),
+                                    : studioMutedText,
                               ),
                             ),
                           ),
@@ -1208,19 +1208,16 @@ class _SettingsPanelState extends State<SettingsPanel> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: const BoxDecoration(
-              color: orcaTitleBar,
-              border: Border(top: BorderSide(color: Color(0xff3e3e45))),
+              color: studioChrome,
+              border: Border(top: BorderSide(color: studioDivider)),
             ),
             child: Row(
               children: [
-                const Icon(Icons.tune, size: 14, color: Color(0xff8e8e93)),
+                const Icon(Icons.tune, size: 14, color: studioMutedText),
                 const SizedBox(width: 6),
                 Text(
                   context.tr('{0} engine settings', [c.fields.length]),
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: Color(0xff8e8e93),
-                  ),
+                  style: const TextStyle(fontSize: 10, color: studioMutedText),
                 ),
               ],
             ),
@@ -1241,13 +1238,13 @@ class _SettingsPanelState extends State<SettingsPanel> {
         controlAffinity: ListTileControlAffinity.leading,
         contentPadding: const EdgeInsets.symmetric(horizontal: _processInset),
         activeThumbColor: Colors.white,
-        activeTrackColor: orcaAccent,
-        inactiveThumbColor: const Color(0xffd8d9d9),
-        inactiveTrackColor: orcaInputBg,
+        activeTrackColor: studioAccent,
+        inactiveThumbColor: studioText,
+        inactiveTrackColor: studioField,
         onChanged: _expertMode.setEnabled,
         title: Text(
           context.tr('Advanced settings'),
-          style: const TextStyle(fontSize: 12, color: Color(0xffb2b3b5)),
+          style: const TextStyle(fontSize: 12, color: studioMutedText),
         ),
       ),
     ),
@@ -1278,7 +1275,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   ? 'Turn on Advanced settings to search all settings.'
                   : 'Turn on Advanced settings to see more settings.',
             ),
-            style: const TextStyle(fontSize: 12, color: Color(0xffb2b3b5)),
+            style: const TextStyle(fontSize: 12, color: studioMutedText),
           ),
       ],
     ),
@@ -1388,7 +1385,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
         decoration: BoxDecoration(
-          color: active ? orcaAccentDark : Colors.transparent,
+          color: active ? studioAccentSurface : Colors.transparent,
           borderRadius: BorderRadius.circular(11),
         ),
         child: Text(
@@ -1398,7 +1395,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
             fontWeight: FontWeight.w600,
             color: onTap == null
                 ? Colors.white24
-                : (active ? Colors.white : const Color(0xff9a9aa2)),
+                : (active ? Colors.white : studioMutedText),
           ),
         ),
       ),
@@ -1406,9 +1403,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
     return Container(
       padding: const EdgeInsets.all(2),
       decoration: BoxDecoration(
-        color: orcaInputBg,
+        color: studioField,
         borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: orcaInputBorder),
+        border: Border.all(color: studioOutline),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1432,7 +1429,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     required Widget child,
   }) => Material(
     key: key,
-    color: orcaInputBg,
+    color: studioField,
     borderRadius: BorderRadius.circular(4),
     child: InkWell(
       onTap: onTap,
@@ -1441,7 +1438,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
         height: 34,
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          border: Border.all(color: orcaInputBorder),
+          border: Border.all(color: studioOutline),
           borderRadius: BorderRadius.circular(4),
         ),
         alignment: Alignment.centerLeft,
@@ -1459,14 +1456,12 @@ class _SettingsPanelState extends State<SettingsPanel> {
     margin: EdgeInsets.only(top: topMargin),
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
     decoration: const BoxDecoration(
-      color: orcaSectionBg,
-      border: Border.symmetric(
-        horizontal: BorderSide(color: Color(0xff42424a)),
-      ),
+      color: studioRaised,
+      border: Border.symmetric(horizontal: BorderSide(color: studioDivider)),
     ),
     child: Row(
       children: [
-        Icon(icon, size: 15, color: orcaAccent),
+        Icon(icon, size: 15, color: studioAccent),
         const SizedBox(width: 7),
         Expanded(
           child: Text(
@@ -1475,7 +1470,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
             style: const TextStyle(
               fontWeight: FontWeight.w600,
               fontSize: 12,
-              color: Color(0xffefeff0),
+              color: studioText,
             ),
           ),
         ),
@@ -1492,7 +1487,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
   }) {
     final badgeColor = filament && slot < c.filamentColors.length
         ? c.filamentColors[slot]
-        : orcaAccent;
+        : studioAccent;
     return Padding(
       padding: const EdgeInsets.fromLTRB(_processInset, 6, _processInset, 4),
       child: Row(
@@ -1528,7 +1523,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                   const Icon(
                     Icons.keyboard_arrow_down,
                     size: 16,
-                    color: Color(0xff9a9aa2),
+                    color: studioMutedText,
                   ),
                   const SizedBox(width: 5),
                   Expanded(
@@ -1536,10 +1531,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xffefeff0),
-                      ),
+                      style: const TextStyle(fontSize: 12, color: studioText),
                     ),
                   ),
                 ],
@@ -1558,7 +1550,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
               icon: const Icon(
                 Icons.save_outlined,
                 size: 16,
-                color: Color(0xffb2b3b5),
+                color: studioMutedText,
               ),
               onPressed: c.busy ? null : () => _savePreset(filament, slot),
             ),
@@ -1749,6 +1741,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     int? filamentSlot,
     double valueWidth = _defaultValueWidth,
   }) {
+    final language = Localizations.maybeLocaleOf(context)?.languageCode ?? 'en';
     final key = f['key'] as String;
     final fieldType = f['type'] as int;
     final isVector = (fieldType & 0x4000) != 0 || c.baseProfile[key] is List;
@@ -1776,17 +1769,15 @@ class _SettingsPanelState extends State<SettingsPanel> {
         children: [
           Expanded(
             child: Tooltip(
-              message: context.tr(f['tooltip'] as String),
+              message: _fieldHelp(f, language),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    context.tr(_fieldLabel(f)),
+                    _fieldLabel(f, language),
                     style: TextStyle(
                       fontSize: 12,
-                      color: modified
-                          ? orcaModifiedColor
-                          : const Color(0xffd6d6da),
+                      color: modified ? studioChanged : const Color(0xffd6d6da),
                     ),
                   ),
                   if (shared)
@@ -1794,7 +1785,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                       context.tr('Shared by all filaments'),
                       style: const TextStyle(
                         fontSize: 10,
-                        color: Color(0xffb2b3b5),
+                        color: studioMutedText,
                       ),
                     ),
                 ],
@@ -1822,7 +1813,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
             SizedBox(
               width: valueWidth,
               child: Material(
-                color: disabled ? const Color(0xff333337) : orcaInputBg,
+                color: disabled ? studioPanel : studioField,
                 borderRadius: BorderRadius.circular(3),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(3),
@@ -1845,7 +1836,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     padding: const EdgeInsets.symmetric(horizontal: 7),
                     decoration: BoxDecoration(
                       border: Border.all(
-                        color: modified ? orcaModifiedColor : orcaInputBorder,
+                        color: modified ? studioChanged : studioOutline,
                       ),
                       borderRadius: BorderRadius.circular(3),
                     ),
@@ -1855,7 +1846,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                           const Icon(
                             Icons.keyboard_arrow_down,
                             size: 13,
-                            color: Color(0xff9a9aa2),
+                            color: studioMutedText,
                           ),
                           const SizedBox(width: 3),
                         ],
@@ -1868,9 +1859,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 11,
-                              color: disabled
-                                  ? const Color(0xff818183)
-                                  : const Color(0xffefeff0),
+                              color: disabled ? studioMutedText : studioText,
                             ),
                           ),
                         ),
@@ -1880,7 +1869,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                             unit,
                             style: const TextStyle(
                               fontSize: 10,
-                              color: Color(0xff8e8e93),
+                              color: studioMutedText,
                             ),
                           ),
                         ],
@@ -1906,7 +1895,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     icon: const Icon(
                       Icons.undo,
                       size: 14,
-                      color: orcaModifiedColor,
+                      color: studioChanged,
                     ),
                   )
                 : null,
@@ -1923,6 +1912,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     int type, {
     required bool singleFilamentValue,
   }) {
+    final language = Localizations.maybeLocaleOf(context)?.languageCode ?? 'en';
     var draft = value;
     String? validation;
     final choices = (f['enumValues'] as List).cast<String>();
@@ -1962,7 +1952,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
-          title: Text(ctx.tr(_fieldLabel(f))),
+          title: Text(_fieldLabel(f, language)),
           content: SizedBox(
             width: 560,
             child: SingleChildScrollView(
@@ -1971,7 +1961,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    ctx.tr(f['tooltip'] as String),
+                    _fieldHelp(f, language),
                     style: const TextStyle(fontSize: 12, color: Colors.white60),
                   ),
                   const SizedBox(height: 18),

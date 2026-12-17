@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:plate_studio/domain/print_settings.dart';
 import 'package:plate_studio/features/studio/printer_picker.dart';
-import 'package:flutter/services.dart';
-import 'package:plate_studio/features/device/cloud_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
@@ -14,20 +12,6 @@ import 'package:plate_studio/l10n/language.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets('English documentation screenshots', (tester) async {
-    // Show the real signed-out screen without reading or changing saved credentials.
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(CloudController.mobile, (call) async {
-          if (call.method == "secureRead") {
-            return null;
-          }
-          throw MissingPluginException(
-            'No account operations in screenshot captures',
-          );
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(CloudController.mobile, null),
-    );
     final c = StudioController();
     await c.initialize();
     await c.geometryAction('cube', size: 70, height: 60);

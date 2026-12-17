@@ -1,9 +1,11 @@
-// FreeType glyph outline generator for Android extruded text geometry.
+// FreeType glyph outline generator for Android and Linux extruded text geometry.
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
@@ -57,6 +59,7 @@ std::string find_font_path() {
         if (f.good()) return override_font;
     }
     static const char* const candidates[] = {
+#ifdef __ANDROID__
         "/system/fonts/Roboto-Bold.ttf",
         "/system/fonts/RobotoStatic-Bold.ttf",
         "/system/fonts/DroidSans-Bold.ttf",
@@ -64,6 +67,10 @@ std::string find_font_path() {
         "/system/fonts/Roboto-Regular.ttf",
         "/system/fonts/RobotoStatic-Regular.ttf",
         "/system/fonts/DroidSans.ttf",
+#else
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+#endif
     };
     for (const char* path : candidates) {
         std::ifstream f(path);

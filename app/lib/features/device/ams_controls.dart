@@ -1,3 +1,4 @@
+import '../../services/bambu/printer_protocol.dart';
 import 'package:flutter/material.dart';
 import 'package:plate_studio/l10n/strings.dart';
 import 'printer_controller.dart';
@@ -5,6 +6,8 @@ import 'ams_drying.dart';
 
 class AmsControls extends StatelessWidget {
   final PrinterController printer;
+  bool get _blocked =>
+      printer.busy || PrinterProtocol.requiresSignedCommands(printer.telemetry);
   const AmsControls({super.key, required this.printer});
   bool get idle => ![
     'RUNNING',
@@ -93,7 +96,7 @@ class AmsControls extends StatelessWidget {
         ),
       ),
     );
-    if (accepted == true && printer.connected && !printer.busy && idle) {
+    if (accepted == true && printer.connected && !_blocked && idle) {
       await printer.control({
         'action': unload ? 'amsUnload' : 'amsLoad',
         'ams': tray['ams'],
@@ -190,21 +193,21 @@ class AmsControls extends StatelessWidget {
                       children: [
                         TextButton(
                           onPressed:
-                              printer.busy || !idle || (tray['ams'] as int) > 15
+                              _blocked || !idle || (tray['ams'] as int) > 15
                               ? null
                               : () => change(context, tray, false),
                           child: Text(context.tr('Load')),
                         ),
                         TextButton(
                           onPressed:
-                              printer.busy || !idle || (tray['ams'] as int) > 15
+                              _blocked || !idle || (tray['ams'] as int) > 15
                               ? null
                               : () => change(context, tray, true),
                           child: Text(context.tr('Unload')),
                         ),
                         TextButton(
                           onPressed:
-                              printer.busy || !idle || (tray['ams'] as int) > 15
+                              _blocked || !idle || (tray['ams'] as int) > 15
                               ? null
                               : () => printer.control({
                                   'action': 'amsRfid',
@@ -232,13 +235,13 @@ class AmsControls extends StatelessWidget {
                     .toSet()
                     .where((id) => id <= 15))
               TextButton(
-                onPressed: printer.busy || !idle
+                onPressed: _blocked || !idle
                     ? null
                     : () => settings(context, ams),
                 child: Text(context.tr('Configure AMS {0}', [ams + 1])),
               ),
             PopupMenuButton<bool>(
-              enabled: !printer.busy,
+              enabled: !_blocked,
               tooltip: context.tr('Automatic spool switching'),
               onSelected: (v) =>
                   printer.control({'action': 'amsBackup', 'enabled': v}),
@@ -263,7 +266,7 @@ class AmsControls extends StatelessWidget {
               ('abort', 'Cancel AMS operation'),
             ])
               TextButton(
-                onPressed: printer.busy
+                onPressed: _blocked
                     ? null
                     : () async {
                         final ok = await showDialog<bool>(

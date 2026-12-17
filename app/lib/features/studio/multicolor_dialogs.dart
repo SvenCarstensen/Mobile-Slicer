@@ -134,7 +134,7 @@ Future<void> showFilamentSlotDialog(
                                 color:
                                     FilamentPalette.toHex(selectedColor) ==
                                         swatch.hex
-                                    ? orcaAccent
+                                    ? studioAccent
                                     : Colors.white24,
                                 width:
                                     FilamentPalette.toHex(selectedColor) ==
@@ -299,7 +299,7 @@ Future<void> showFlushVolumesDialog(
               children: [
                 Text(
                   modeSummary,
-                  style: const TextStyle(fontSize: 12, color: orcaAccent),
+                  style: const TextStyle(fontSize: 12, color: studioAccent),
                 ),
                 const SizedBox(height: 12),
                 SwitchListTile(
@@ -922,12 +922,12 @@ Future<void> showMixedNozzlesDialog(
                             vertical: 8,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xff242428),
+                            color: studioChrome,
                             borderRadius: BorderRadius.circular(6),
                             border: Border.all(
                               color: diffFromDefault
                                   ? const Color(0xffff9800)
-                                  : const Color(0xff4a4a51),
+                                  : studioOutline,
                             ),
                           ),
                           child: Row(
@@ -1093,7 +1093,7 @@ Future<void> showMixedNozzlesDialog(
                           borderRadius: BorderRadius.circular(5),
                           side: BorderSide(
                             color: acknowledged
-                                ? const Color(0xff009688)
+                                ? studioAccent
                                 : const Color(0xffff9800),
                           ),
                         ),

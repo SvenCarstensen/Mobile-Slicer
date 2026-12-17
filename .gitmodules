@@ -1,9 +1,6 @@
 [submodule "Vendor/BambuStudio"]
 	path = Vendor/BambuStudio
 	url = https://github.com/bambulab/BambuStudio.git
-[submodule "Vendor/OpenBambooNetworking"]
-	path = Vendor/OpenBambooNetworking
-	url = https://github.com/ClusterM/open-bamboo-networking.git
 [submodule "Vendor/OrcaSlicer"]
 	path = Vendor/OrcaSlicer
 	url = https://github.com/OrcaSlicer/OrcaSlicer.git

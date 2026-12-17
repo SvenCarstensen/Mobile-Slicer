@@ -2,7 +2,7 @@ part of 'studio_screen.dart';
 
 extension _ModelEditing on _StudioScreenState {
   Widget _paintBar() => ColoredBox(
-    color: panelColor,
+    color: studioPanel,
     child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Padding(

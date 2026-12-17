@@ -25,7 +25,11 @@ class _DeviceControlsState extends State<DeviceControls> {
     final value = int.tryParse(field.text);
     if (value == null || value < 0 || value > (heater == 'bed' ? 120 : 350)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(context.tr('Invalid target temperature.'))),
+        SnackBar(
+          content: Text(
+            context.tr('Choose a temperature within the heater’s limits.'),
+          ),
+        ),
       );
       return;
     }

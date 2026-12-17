@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'l10n/language.dart';
+import 'store_client.dart';
+import 'features/studio/store_start.dart';
 import 'l10n/strings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'features/studio/settings_panel.dart';
 import 'features/studio/studio_screen.dart';
 import 'features/studio/studio_controller.dart';
 
@@ -11,20 +14,21 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks([
+      'Mobile Slicer client',
+    ], await rootBundle.loadString('assets/licenses/Mobile-Slicer-MIT.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'Material Icons by Google',
+    ], await rootBundle.loadString('assets/licenses/MaterialIcons.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'characters Unicode data',
+    ], await rootBundle.loadString('assets/licenses/Characters-Unicode.txt'));
+    yield LicenseEntryWithLineBreaks([
+      'OpenSSL and printer trust anchors',
+    ], await rootBundle.loadString('assets/licenses/PrinterTLS.txt'));
+    if (storeClient) return;
+    yield LicenseEntryWithLineBreaks([
       'OrcaSlicer / Bambu Studio / PrusaSlicer / Slic3r',
     ], await rootBundle.loadString('assets/licenses/OrcaSlicer-AGPL-3.0.txt'));
-    yield LicenseEntryWithLineBreaks(
-      ['Open Bamboo Networking — Alexey Cluster and contributors'],
-      await rootBundle.loadString(
-        'assets/licenses/OpenBambooNetworking-AGPL-3.0.txt',
-      ),
-    );
-    yield LicenseEntryWithLineBreaks(
-      ['OpenSSL / Eclipse Mosquitto / cJSON'],
-      await rootBundle.loadString(
-        'assets/licenses/Networking-Dependencies.txt',
-      ),
-    );
     yield LicenseEntryWithLineBreaks([
       'Native slicing dependencies',
     ], await rootBundle.loadString('assets/licenses/Native-Dependencies.txt'));
@@ -67,46 +71,58 @@ class PlateStudioApp extends StatelessWidget {
             useMaterial3: true,
             brightness: Brightness.dark,
             colorScheme: ColorScheme.fromSeed(
-              seedColor: const Color(0xff009688),
+              seedColor: studioAccent,
               brightness: Brightness.dark,
-              surface: const Color(0xff2d2d31),
-              primary: const Color(0xff009688),
+              primary: studioAccent,
+              onPrimary: studioChrome,
+              primaryContainer: studioAccentSurface,
+              onPrimaryContainer: studioText,
+              secondaryContainer: studioSelection,
+              onSecondaryContainer: studioText,
+              surface: studioPanel,
+              onSurface: studioText,
+              onSurfaceVariant: studioMutedText,
+              surfaceContainerLow: studioChrome,
+              surfaceContainer: studioPanel,
+              surfaceContainerHigh: studioRaised,
+              outline: studioOutline,
+              outlineVariant: studioDivider,
             ),
-            scaffoldBackgroundColor: const Color(0xff48484e),
-            dividerColor: const Color(0xff44444c),
+            scaffoldBackgroundColor: studioChrome,
+            dividerColor: studioDivider,
             fontFamily: defaultTargetPlatform == TargetPlatform.iOS
                 ? 'Helvetica Neue'
                 : null,
             dialogTheme: DialogThemeData(
-              backgroundColor: const Color(0xff2d2d31),
+              backgroundColor: studioRaised,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(8),
-                side: const BorderSide(color: Color(0xff4a4a51)),
+                side: const BorderSide(color: studioOutline),
               ),
             ),
             popupMenuTheme: PopupMenuThemeData(
-              color: const Color(0xff2d2d31),
+              color: studioRaised,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(6),
-                side: const BorderSide(color: Color(0xff4a4a51)),
+                side: const BorderSide(color: studioOutline),
               ),
             ),
             checkboxTheme: CheckboxThemeData(
               fillColor: WidgetStateProperty.resolveWith(
                 (s) => s.contains(WidgetState.selected)
-                    ? const Color(0xff009688)
-                    : const Color(0xff242428),
+                    ? studioAccent
+                    : studioField,
               ),
-              checkColor: const WidgetStatePropertyAll(Colors.white),
-              side: const BorderSide(color: Color(0xff5a5a63), width: 1.2),
+              checkColor: const WidgetStatePropertyAll(studioChrome),
+              side: const BorderSide(color: studioOutline, width: 1.2),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(3),
               ),
             ),
             filledButtonTheme: FilledButtonThemeData(
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xff00675b),
-                foregroundColor: Colors.white,
+                backgroundColor: studioAccentSurface,
+                foregroundColor: studioText,
                 minimumSize: const Size(44, 36),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
@@ -115,8 +131,8 @@ class PlateStudioApp extends StatelessWidget {
             ),
             outlinedButtonTheme: OutlinedButtonThemeData(
               style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xffefeff0),
-                side: const BorderSide(color: Color(0xff4a4a51)),
+                foregroundColor: studioText,
+                side: const BorderSide(color: studioOutline),
                 minimumSize: const Size(44, 36),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
@@ -125,18 +141,18 @@ class PlateStudioApp extends StatelessWidget {
             ),
             inputDecorationTheme: InputDecorationTheme(
               filled: true,
-              fillColor: const Color(0xff242428),
+              fillColor: studioField,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(4),
-                borderSide: const BorderSide(color: Color(0xff4a4a51)),
+                borderSide: const BorderSide(color: studioOutline),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(4),
-                borderSide: const BorderSide(color: Color(0xff4a4a51)),
+                borderSide: const BorderSide(color: studioOutline),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(4),
-                borderSide: const BorderSide(color: Color(0xff009688)),
+                borderSide: const BorderSide(color: studioAccent),
               ),
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 12,
@@ -144,10 +160,12 @@ class PlateStudioApp extends StatelessWidget {
               ),
             ),
           ),
-          home: StudioScreen(
-            controller: controller,
-            showFirstRunWizard: showFirstRunWizard,
-          ),
+          home: storeClient && controller == null
+              ? const StoreStart()
+              : StudioScreen(
+                  controller: controller,
+                  showFirstRunWizard: showFirstRunWizard,
+                ),
         ),
       ),
     );

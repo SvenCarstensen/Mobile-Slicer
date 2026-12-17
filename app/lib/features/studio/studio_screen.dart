@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:plate_studio/store_client.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../platform/model_viewport.dart';
 import '../../l10n/strings.dart';
@@ -11,11 +11,13 @@ import 'app_preferences.dart';
 import '../../domain/mesh.dart';
 import '../../domain/multicolor.dart';
 import '../../domain/object_transform.dart';
+import '../../domain/printer_connection.dart' show PrintHostType;
 import '../../domain/printer_models.dart';
 import 'studio_controller.dart';
 import 'settings_panel.dart';
 import 'printer_setup_wizard.dart';
 import 'plate_toolbar.dart';
+import 'studio_icon.dart';
 import 'print_job_details.dart';
 import 'toolpath_view.dart';
 import '../device/device_panel.dart';
@@ -63,6 +65,7 @@ class _StudioScreenState extends State<StudioScreen>
   bool objectsExpanded = true;
   bool plateMenuOpen = false;
   bool multipleSelection = false;
+  bool _reviewingDelivery = false;
   bool _wizardScheduled = false;
   bool _wizardOpen = false;
   List<PlateControlLayout> _plateControls = const [];
@@ -83,9 +86,23 @@ class _StudioScreenState extends State<StudioScreen>
     }
   }
 
+  Future<void> _preferences({bool info = false, bool server = false}) async {
+    if (c.busy) return;
+    final oldServer = c.slicingServer.config;
+    final wasRemote = c.slicingServer.useRemote;
+    await showPreferences(context, info: info, server: server);
+    if (!mounted) return;
+    if (server ||
+        oldServer != c.slicingServer.config ||
+        wasRemote != c.slicingServer.useRemote) {
+      await c.refreshSlicingServer();
+    }
+  }
+
   void _maybeTriggerFirstRunWizard() {
     if (!mounted ||
         !_autoShowFirstRunWizard ||
+        (c.needsSlicingServer && Platform.isIOS) ||
         _wizardScheduled ||
         _wizardOpen ||
         c.busy ||
@@ -130,10 +147,8 @@ class _StudioScreenState extends State<StudioScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) c.cloud.resume();
     if (state == AppLifecycleState.paused) {
       c.network.suspend();
-      c.cloud.suspend();
     }
   }
 
@@ -239,11 +254,41 @@ class _StudioScreenState extends State<StudioScreen>
               child: Column(
                 children: [
                   _titlebar(),
-                  _navigation(),
-                  if (c.error != null)
+                  if (!storeClient) _navigation(),
+                  if (c.needsSlicingServer && !c.busy)
+                    Material(
+                      color: studioAccentSurface,
+                      child: InkWell(
+                        key: const Key('setup-slicing-server'),
+                        onTap: () => _preferences(server: true),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.dns_outlined, size: 19),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  context.tr(
+                                    'Set up a slicing server in Settings.',
+                                  ),
+                                ),
+                              ),
+                              const Icon(Icons.chevron_right, size: 19),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (c.error != null &&
+                      !(c.needsSlicingServer &&
+                          c.error == 'Set up a slicing server in Settings.'))
                     Container(
                       width: double.infinity,
-                      color: const Color(0xff6a382e),
+                      color: studioErrorSurface,
                       padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
                       child: Row(
                         children: [
@@ -280,7 +325,7 @@ class _StudioScreenState extends State<StudioScreen>
                             if (editing && wide)
                               const VerticalDivider(
                                 width: 1,
-                                color: Color(0xff1e1e22),
+                                color: studioCanvas,
                               ),
                             Expanded(
                               child: switch (c.selectedTab) {
@@ -297,6 +342,7 @@ class _StudioScreenState extends State<StudioScreen>
                     ),
                   ),
                   _status(),
+                  if (storeClient) _workspaceDock(),
                 ],
               ),
             ),
@@ -306,12 +352,12 @@ class _StudioScreenState extends State<StudioScreen>
     ),
   );
   Widget _titlebar() => Container(
-    height: 40,
+    height: storeClient ? 54 : 40,
     decoration: const BoxDecoration(
-      color: orcaTitleBar,
-      border: Border(bottom: BorderSide(color: Color(0xff1a1a1d))),
+      color: studioChrome,
+      border: Border(bottom: BorderSide(color: studioCanvas)),
     ),
-    padding: const EdgeInsets.symmetric(horizontal: 6),
+    padding: const EdgeInsets.symmetric(horizontal: storeClient ? 12 : 6),
     child: Row(
       children: [
         PopupMenuButton<String>(
@@ -322,11 +368,11 @@ class _StudioScreenState extends State<StudioScreen>
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.menu, size: 17, color: Color(0xffd0d0d5)),
+                Icon(Icons.menu, size: 17, color: studioText),
                 SizedBox(width: 6),
                 Text(
                   context.tr('File'),
-                  style: TextStyle(fontSize: 12, color: Color(0xffefeff0)),
+                  style: TextStyle(fontSize: 12, color: studioText),
                 ),
               ],
             ),
@@ -346,9 +392,9 @@ class _StudioScreenState extends State<StudioScreen>
               case 'printers':
                 await _openPrinterSetupWizard(firstRun: false);
               case 'preferences':
-                await showPreferences(context);
+                await _preferences();
               case 'about':
-                await showPreferences(context, info: true);
+                await _preferences(info: true);
             }
           },
           itemBuilder: (_) => [
@@ -389,7 +435,7 @@ class _StudioScreenState extends State<StudioScreen>
           width: 1,
           height: 16,
           margin: const EdgeInsets.symmetric(horizontal: 4),
-          color: const Color(0xff3e3e45),
+          color: studioDivider,
         ),
         IconButton(
           tooltip: context.tr('Undo'),
@@ -407,14 +453,14 @@ class _StudioScreenState extends State<StudioScreen>
           width: 1,
           height: 16,
           margin: const EdgeInsets.symmetric(horizontal: 6),
-          color: const Color(0xff3e3e45),
+          color: studioDivider,
         ),
         ClipRRect(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(storeClient ? 8 : 4),
           child: Image.asset(
             'assets/icons/brand/mobile_slicer_icon.png',
-            width: 18,
-            height: 18,
+            width: storeClient ? 28 : 18,
+            height: storeClient ? 28 : 18,
           ),
         ),
         const SizedBox(width: 6),
@@ -423,19 +469,24 @@ class _StudioScreenState extends State<StudioScreen>
             'Mobile Slicer',
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: storeClient ? 15 : 12,
               fontWeight: FontWeight.w600,
-              color: Color(0xffd0d0d5),
+              color: studioText,
             ),
           ),
         ),
         if (MediaQuery.sizeOf(context).width > 700) ...[
           const Spacer(),
-          Text(
-            c.projectName == 'Untitled'
-                ? context.tr('Untitled')
-                : c.projectName,
-            style: const TextStyle(fontSize: 12, color: Color(0xff9a9aa2)),
+          Flexible(
+            flex: 2,
+            child: Text(
+              c.projectName == 'Untitled'
+                  ? context.tr('Untitled')
+                  : c.projectName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: studioMutedText),
+            ),
           ),
           const Spacer(),
         ] else
@@ -443,16 +494,105 @@ class _StudioScreenState extends State<StudioScreen>
         IconButton(
           key: const Key('app-preferences'),
           tooltip: context.tr('Settings'),
-          onPressed: () => showPreferences(context),
+          onPressed: c.busy ? null : () => _preferences(),
           icon: const Icon(Icons.settings_outlined, size: 19),
         ),
       ],
     ),
   );
+
+  Widget _workspaceDock() => Material(
+    color: studioChrome,
+    child: DecoratedBox(
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: studioDivider)),
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 608),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 5),
+            child: Row(
+              key: const Key('workspace-dock'),
+              children: [
+                for (final (tab, label, icon) in const [
+                  (3, 'Project', Icons.folder_open_outlined),
+                  (0, 'Prepare', Icons.view_in_ar_outlined),
+                  (1, 'Preview', Icons.layers_outlined),
+                  (2, 'Device', Icons.print_outlined),
+                  (4, 'Calibration', Icons.tune_rounded),
+                ]) ...[
+                  if (tab == 4)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 3),
+                      child: SizedBox(
+                        width: 1,
+                        height: 24,
+                        child: ColoredBox(color: studioDivider),
+                      ),
+                    ),
+                  Expanded(child: _workspaceDestination(tab, label, icon)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _workspaceDestination(int tab, String label, IconData icon) {
+    final selected = c.selectedTab == tab;
+    final title = context.tr(label);
+    final color = selected ? studioAccent : studioMutedText;
+    final radius = BorderRadius.circular(14);
+    return Semantics(
+      selected: selected,
+      child: Material(
+        color: selected ? studioSelection : Colors.transparent,
+        borderRadius: radius,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: () => c.setTab(tab),
+          child: Tooltip(
+            message: title,
+            excludeFromSemantics: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 40),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 20, color: color),
+                    const SizedBox(height: 3),
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _navigation() => Container(
     decoration: const BoxDecoration(
-      color: orcaTabBar,
-      border: Border(bottom: BorderSide(color: Color(0xff1e1e22))),
+      color: studioChrome,
+      border: Border(bottom: BorderSide(color: studioCanvas)),
     ),
     height: 44,
     child: Row(
@@ -476,12 +616,12 @@ class _StudioScreenState extends State<StudioScreen>
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       decoration: BoxDecoration(
                         color: c.selectedTab == i
-                            ? orcaAccentDark
+                            ? studioAccentSurface
                             : Colors.transparent,
                         border: Border(
                           bottom: BorderSide(
                             color: c.selectedTab == i
-                                ? orcaAccent
+                                ? studioAccent
                                 : Colors.transparent,
                             width: 2,
                           ),
@@ -494,7 +634,7 @@ class _StudioScreenState extends State<StudioScreen>
                             size: 17,
                             color: c.selectedTab == i
                                 ? Colors.white
-                                : const Color(0xffb2b3b5),
+                                : studioMutedText,
                           ),
                           const SizedBox(width: 7),
                           Text(
@@ -506,7 +646,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   : FontWeight.w500,
                               color: c.selectedTab == i
                                   ? Colors.white
-                                  : const Color(0xffc8c8cd),
+                                  : studioText,
                             ),
                           ),
                         ],
@@ -526,23 +666,43 @@ class _StudioScreenState extends State<StudioScreen>
     ),
   );
   Widget _sliceButtons() {
+    final height = storeClient ? 44.0 : 30.0;
     final canSlice = !c.busy && c.plateObjects.any((o) => o.printable);
     final canExport = c.output != null && !c.busy;
     final showPrint = c.hasNetworkPrinter;
-    final canPrint = c.canPrintToNetwork;
     final conn = c.activePrinterConnection;
+    final sendOnly = c.printer.isBambu;
+    final hasLan =
+        c.network.connected || conn?.hostType == PrintHostType.bambuLan;
+    final canPrint =
+        !_reviewingDelivery && c.canPrintToNetwork && (!sendOnly || hasLan);
     final targetLabel = c.network.connected
         ? '${c.printer.label} (Bambu Lab LAN)'
         : (conn != null ? '${conn.hostType.label} (${conn.host})' : 'printer');
+    final printHint = switch ((sendOnly, hasLan, canPrint)) {
+      (true, false, _) => context.tr(
+        'Set up a Bambu printer for LAN transfer.',
+      ),
+      (true, true, true) => context.tr('Review G-code for {0}', [targetLabel]),
+      (true, true, false) => context.tr(
+        'Slice a plate or open G-code to send.',
+      ),
+      (false, _, true) => context.tr('Send G-code to {0} and start print', [
+        targetLabel,
+      ]),
+      (false, _, false) => context.tr('Slice the plate first to print on {0}', [
+        targetLabel,
+      ]),
+    };
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (c.slicing || c.orienting)
           SizedBox(
-            height: 30,
+            height: height,
             child: OutlinedButton(
               style: OutlinedButton.styleFrom(
-                minimumSize: const Size(0, 30),
+                minimumSize: Size(0, height),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 shape: const StadiumBorder(),
               ),
@@ -552,19 +712,18 @@ class _StudioScreenState extends State<StudioScreen>
           )
         else
           SizedBox(
-            height: 30,
+            height: height,
             child: FilledButton.icon(
               style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 30),
+                minimumSize: Size(0, height),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                backgroundColor: canSlice
-                    ? orcaAccentDark
-                    : const Color(0xff3e3e45),
-                disabledBackgroundColor: const Color(0xff3e3e45),
-                disabledForegroundColor: const Color(0xff8e8e93),
+                backgroundColor: canSlice ? studioAccentSurface : studioDivider,
+                foregroundColor: studioText,
+                disabledBackgroundColor: studioDivider,
+                disabledForegroundColor: studioMutedText,
                 shape: StadiumBorder(
                   side: BorderSide(
-                    color: canSlice ? orcaAccent : orcaInputBorder,
+                    color: canSlice ? studioAccent : studioOutline,
                   ),
                 ),
               ),
@@ -577,8 +736,8 @@ class _StudioScreenState extends State<StudioScreen>
             ),
           ),
         SizedBox(
-          width: 28,
-          height: 30,
+          width: storeClient ? 44 : 28,
+          height: height,
           child: PopupMenuButton<String>(
             tooltip: context.tr('More slicing actions'),
             padding: EdgeInsets.zero,
@@ -608,16 +767,14 @@ class _StudioScreenState extends State<StudioScreen>
         ),
         const SizedBox(width: 6),
         SizedBox(
-          height: 30,
+          height: height,
           child: OutlinedButton.icon(
             key: const Key('topbar-export-button'),
             style: OutlinedButton.styleFrom(
-              minimumSize: const Size(0, 30),
+              minimumSize: Size(0, height),
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              backgroundColor: canExport
-                  ? orcaActiveFill
-                  : const Color(0xff36363c),
-              side: BorderSide(color: canExport ? orcaAccent : orcaInputBorder),
+              backgroundColor: canExport ? studioSelection : studioRaised,
+              side: BorderSide(color: canExport ? studioAccent : studioOutline),
               shape: const StadiumBorder(),
             ),
             onPressed: canExport
@@ -630,35 +787,33 @@ class _StudioScreenState extends State<StudioScreen>
         if (showPrint) ...[
           const SizedBox(width: 6),
           Tooltip(
-            message: canPrint
-                ? context.tr('Send G-code to {0} and start print', [
-                    targetLabel,
-                  ])
-                : context.tr('Slice the plate first to print on {0}', [
-                    targetLabel,
-                  ]),
+            message: printHint,
             child: SizedBox(
-              height: 30,
+              height: height,
               child: FilledButton.icon(
                 key: const Key('topbar-print-button'),
                 style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 30),
+                  minimumSize: Size(0, height),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   backgroundColor: canPrint
-                      ? orcaAccentDark
-                      : const Color(0xff3e3e45),
-                  disabledBackgroundColor: const Color(0xff3e3e45),
-                  disabledForegroundColor: const Color(0xff8e8e93),
+                      ? studioAccentSurface
+                      : studioDivider,
+                  foregroundColor: studioText,
+                  disabledBackgroundColor: studioDivider,
+                  disabledForegroundColor: studioMutedText,
                   shape: StadiumBorder(
                     side: BorderSide(
-                      color: canPrint ? orcaAccent : orcaInputBorder,
+                      color: canPrint ? studioAccent : studioOutline,
                     ),
                   ),
                 ),
-                onPressed: canPrint ? _confirmAndPrint : null,
-                icon: const Icon(Icons.print, size: 15),
+                onPressed: canPrint ? _reviewPrintDelivery : null,
+                icon: Icon(
+                  sendOnly ? Icons.upload_file : Icons.print,
+                  size: 15,
+                ),
                 label: Text(
-                  context.tr('Print'),
+                  context.tr(sendOnly ? 'Send G-code' : 'Print'),
                   style: TextStyle(fontSize: 12),
                 ),
               ),
@@ -669,10 +824,21 @@ class _StudioScreenState extends State<StudioScreen>
     );
   }
 
-  Future<void> _confirmAndPrint() async {
-    final conn = c.activePrinterConnection;
+  Future<void> _reviewPrintDelivery() async {
+    if (_reviewingDelivery) return;
+    setState(() => _reviewingDelivery = true);
+    try {
+      await _confirmPrintDelivery();
+    } finally {
+      if (mounted) setState(() => _reviewingDelivery = false);
+    }
+  }
 
-    if (!c.supportsDirectPrintUpload) {
+  Future<void> _confirmPrintDelivery() async {
+    final conn = c.activePrinterConnection;
+    final sendOnly = c.printer.isBambu;
+
+    if (!sendOnly && !c.supportsDirectPrintUpload) {
       if (!mounted) return;
       final openDevice = await showDialog<bool>(
         context: context,
@@ -704,7 +870,9 @@ class _StudioScreenState extends State<StudioScreen>
 
     final job = await c.preparePrintJob();
     if (!mounted) return;
-    if (job == null) {
+    if (job == null ||
+        job.isBambuLan != sendOnly ||
+        (sendOnly && !job.fileName.toLowerCase().endsWith('.gcode'))) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -717,26 +885,20 @@ class _StudioScreenState extends State<StudioScreen>
       );
       return;
     }
-    final isBambuLan = job.isBambuLan;
     final usedSlots = c.usedFilamentsOnActivePlate.toList()..sort();
     final colors = c.filamentColors;
     final diameters = c.nozzleDiameters;
-    final amsSlots = isBambuLan
-        ? AmsTrayMatcher.matchTrays(
-            filamentNames: c.filamentNames,
-            filamentColors: colors,
-            trays: c.network.trays,
-          )
-        : List<int>.filled(c.filamentNames.length, -1);
-    var leveling = true;
     var acceptedImported = false;
+    var acceptedDestination = false;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, set) => AlertDialog(
           key: const Key('print-confirm-dialog'),
-          title: Text(context.tr('Start print')),
+          title: Text(
+            context.tr(sendOnly ? 'Review G-code transfer' : 'Start print'),
+          ),
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
@@ -750,102 +912,8 @@ class _StudioScreenState extends State<StudioScreen>
                     onAcceptImported: (value) =>
                         set(() => acceptedImported = value),
                   ),
-                  if (isBambuLan && c.network.trays.isNotEmpty) ...[
-                    const SizedBox(height: 14),
-                    Text(
-                      context.tr('AMS filament mapping'),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    for (var f = 0; f < amsSlots.length; f++)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 22,
-                              height: 22,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: colors[f],
-                                borderRadius: BorderRadius.circular(3),
-                                border: Border.all(color: Colors.white24),
-                              ),
-                              child: Text(
-                                '${f + 1}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: FilamentPalette.contrastText(
-                                    colors[f],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: DropdownButtonFormField<int>(
-                                key: Key('print-ams-slot-$f'),
-                                initialValue: amsSlots[f],
-                                isExpanded: true,
-                                decoration: InputDecoration(
-                                  isDense: true,
-                                  labelText: c.isMultiExtruder
-                                      ? '${c.toolheadLabelForSlot(f, compact: true)} · ${c.filamentNames[f]}'
-                                      : c.filamentNames[f],
-                                ),
-                                items: [
-                                  DropdownMenuItem(
-                                    value: -1,
-                                    child: Text(context.tr('External spool')),
-                                  ),
-                                  for (final t in c.network.trays)
-                                    DropdownMenuItem(
-                                      value: t['slot'] as int,
-                                      child: Row(
-                                        children: [
-                                          Container(
-                                            width: 12,
-                                            height: 12,
-                                            decoration: BoxDecoration(
-                                              color: FilamentPalette.parseHex(
-                                                t['tray_color'] as String?,
-                                              ),
-                                              shape: BoxShape.circle,
-                                              border: Border.all(
-                                                color: Colors.white30,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Expanded(
-                                            child: Text(
-                                              '${t['label']} · ${t['tray_type'] ?? 'Unknown'}',
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                                onChanged: (v) =>
-                                    set(() => amsSlots[f] = v ?? -1),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    CheckboxListTile(
-                      value: leveling,
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(context.tr('Bed leveling')),
-                      onChanged: (v) => set(() => leveling = v ?? true),
-                    ),
-                  ] else if (c.isMultiExtruder || usedSlots.length > 1) ...[
+                  if (!sendOnly &&
+                      (c.isMultiExtruder || usedSlots.length > 1)) ...[
                     const SizedBox(height: 14),
                     Text(
                       c.isMultiExtruder
@@ -895,7 +963,7 @@ class _StudioScreenState extends State<StudioScreen>
                                 '${c.toolheadLabelForSlot(oneBased - 1, compact: true)} (${PrinterModelGroup.formatNozzleDiameter(diameters[c.filamentExtruderMap[oneBased - 1] - 1])})',
                                 style: const TextStyle(
                                   fontSize: 12,
-                                  color: orcaAccent,
+                                  color: studioAccent,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -955,13 +1023,32 @@ class _StudioScreenState extends State<StudioScreen>
                     ),
                   ],
                   const SizedBox(height: 12),
-                  Text(
-                    context.tr(
-                      'Clear the build plate and load the filament. Printing starts immediately after upload.',
+                  if (sendOnly) ...[
+                    Text(
+                      context.tr(
+                        'Open the uploaded file on the printer when you are ready.',
+                      ),
+                      style: const TextStyle(fontSize: 13),
                     ),
-
-                    style: TextStyle(fontSize: 13),
-                  ),
+                    CheckboxListTile(
+                      key: const Key('print-accept-lan-destination'),
+                      contentPadding: EdgeInsets.zero,
+                      value: acceptedDestination,
+                      onChanged: (value) =>
+                          set(() => acceptedDestination = value ?? false),
+                      title: Text(
+                        context.tr(
+                          'I checked that this G-code matches the destination printer, its nozzles, and the loaded materials.',
+                        ),
+                      ),
+                    ),
+                  ] else
+                    Text(
+                      context.tr(
+                        'Clear the build plate and load the filament. Printing starts immediately after upload.',
+                      ),
+                      style: const TextStyle(fontSize: 13),
+                    ),
                 ],
               ),
             ),
@@ -972,17 +1059,14 @@ class _StudioScreenState extends State<StudioScreen>
               child: Text(context.tr('Cancel')),
             ),
             FilledButton.icon(
-              key: const Key('print-confirm-start'),
+              key: Key(sendOnly ? 'print-confirm-send' : 'print-confirm-start'),
               onPressed:
                   (job.requiresCompatibilityApproval && !acceptedImported) ||
-                      (isBambuLan &&
-                          amsSlots.length > 1 &&
-                          c.network.trays.isNotEmpty &&
-                          amsSlots.any((s) => s < 0))
+                      (sendOnly && !acceptedDestination)
                   ? null
                   : () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.print, size: 16),
-              label: Text(context.tr('Start print')),
+              icon: Icon(sendOnly ? Icons.upload_file : Icons.print, size: 16),
+              label: Text(context.tr(sendOnly ? 'Send G-code' : 'Start print')),
             ),
           ],
         ),
@@ -992,11 +1076,8 @@ class _StudioScreenState extends State<StudioScreen>
 
     final result = await c.printToNetwork(
       job,
+      start: !sendOnly,
       acceptImported: acceptedImported,
-      amsMapping: isBambuLan && amsSlots.any((s) => s >= 0)
-          ? amsSlots
-          : const [],
-      leveling: leveling,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1016,7 +1097,7 @@ class _StudioScreenState extends State<StudioScreen>
     width: 1,
     height: 22,
     margin: const EdgeInsets.symmetric(horizontal: 5),
-    color: const Color(0xff5a5a62),
+    color: studioOutline,
   );
 
   Widget _svgTool(
@@ -1025,35 +1106,36 @@ class _StudioScreenState extends State<StudioScreen>
     VoidCallback? action, {
     bool selected = false,
   }) {
-    final enabled = action != null;
-    final svg = SvgPicture.asset(
-      'assets/icons/toolbar/$asset.svg',
-      width: 22,
-      height: 22,
-      colorFilter: selected
+    final icon = studioIcon(
+      'toolbar',
+      asset,
+      size: 22,
+      color: selected
           ? null
-          : ColorFilter.mode(
-              enabled ? const Color(0xffc6c6cc) : const Color(0xff626269),
-              BlendMode.srcIn,
-            ),
+          : action != null
+          ? const Color(0xffc6c6cc)
+          : const Color(0xff626269),
+      storeColor: selected ? studioAccent : null,
       excludeFromSemantics: true,
     );
     return Tooltip(
       message: context.tr(tooltip),
       child: Material(
-        color: selected ? const Color(0xff254341) : Colors.transparent,
+        color: selected ? studioSelection : Colors.transparent,
         borderRadius: BorderRadius.circular(3),
         child: InkWell(
           onTap: action,
           borderRadius: BorderRadius.circular(3),
-          child: SizedBox(width: 30, height: 34, child: Center(child: svg)),
+          child: SizedBox(
+            width: storeClient ? 44 : 30,
+            height: storeClient ? 44 : 34,
+            child: Center(child: icon),
+          ),
         ),
       ),
     );
   }
 
-  /// Desktop OrcaSlicer 2.5.4 top-center 25-icon Prepare canvas toolbar
-  /// (9 Main toolbar | 15 Gizmos | 1 Assembly View).
   Widget _canvasToolbar() {
     final hasSel = c.hasSelection && !c.busy;
     final singleSel = c.selection != null && !c.busy;
@@ -1066,176 +1148,241 @@ class _StudioScreenState extends State<StudioScreen>
         c.plateObjects.any(
           (o) => o.id != c.selection!.id && o.parentId == null,
         );
+    final addTool = _svgTool('add', 'Import', c.busy ? null : _importModels);
+    final addPlateTool = _svgTool(
+      'add_plate',
+      'Add plate',
+      c.busy ? null : c.addPlate,
+    );
+    final orientTool = _svgTool(
+      'orient',
+      'Auto orient',
+      c.canAutoOrient ? c.autoOrient : null,
+    );
+    final arrangeTool = _svgTool(
+      'arrange',
+      'Auto arrange',
+      c.busy || c.plateLocked || c.plateObjects.isEmpty ? null : c.arrange,
+    );
+    final instanceAddTool = _svgTool(
+      'instance_add',
+      'Add instance',
+      hasSel ? c.duplicate : null,
+    );
+    final instanceRemoveTool = _svgTool(
+      'instance_remove',
+      'Remove instance',
+      hasSel ? c.remove : null,
+    );
+    final splitObjectsTool = _svgTool(
+      'split_objects',
+      'Split to objects',
+      canSplit ? () => c.geometryAction('split') : null,
+    );
+    final splitPartsTool = _svgTool(
+      'split_parts',
+      'Split to parts',
+      canSplit ? () => c.geometryAction('split', splitAsParts: true) : null,
+    );
+    final variableLayerHeightTool = _svgTool(
+      'variable_layer_height',
+      'Variable layer height',
+      singleSel ? _variableLayerHeightDialog : null,
+    );
+    final moveTool = _svgTool(
+      'move',
+      'Move',
+      hasSel ? () => _selectTransform(TransformTool.move) : null,
+      selected: transformTool == TransformTool.move,
+    );
+    final rotateTool = _svgTool(
+      'rotate',
+      'Rotate',
+      hasSel ? () => _selectTransform(TransformTool.rotate) : null,
+      selected: transformTool == TransformTool.rotate,
+    );
+    final scaleTool = _svgTool(
+      'scale',
+      'Scale',
+      hasSel ? () => _selectTransform(TransformTool.scale) : null,
+      selected: transformTool == TransformTool.scale,
+    );
+    final layOnFaceTool = _svgTool(
+      'lay_on_face',
+      'Lay on face',
+      singleSel ? _layOnFaceDialog : null,
+    );
+    final cutTool = _svgTool(
+      'cut',
+      'Cut',
+      singleSel
+          ? () {
+              if (c.cutPlane != null) {
+                c.cancelCut();
+              } else {
+                _geometry('cut');
+              }
+            }
+          : null,
+      selected: c.cutPlane != null,
+    );
+    final meshBooleanTool = _svgTool(
+      'mesh_boolean',
+      'Mesh Boolean',
+      hasSecond ? _meshBooleanDialog : null,
+    );
+    final supportPaintTool = _svgTool(
+      'support_paint',
+      'Support painting',
+      singleSel ? () => _togglePaintTool('support') : null,
+      selected: c.paintTool == 'support',
+    );
+    final seamPaintTool = _svgTool(
+      'seam_paint',
+      'Seam painting',
+      singleSel ? () => _togglePaintTool('seam') : null,
+      selected: c.paintTool == 'seam',
+    );
+    final fuzzySkinPaintTool = _svgTool(
+      'fuzzy_skin_paint',
+      'Fuzzy skin painting',
+      singleSel ? () => _togglePaintTool('fuzzy') : null,
+      selected: c.paintTool == 'fuzzy',
+    );
+    final colorPaintTool = _svgTool(
+      'color_paint',
+      c.supportsMultiColor
+          ? 'Color painting'
+          : 'Color painting (single-color printer)',
+      singleSel && c.supportsMultiColor
+          ? () => _togglePaintTool('material')
+          : null,
+      selected: c.paintTool == 'material',
+    );
+    final textureDisplacementTool = _svgTool(
+      'texture_displacement',
+      'Texture displacement',
+      singleSel ? _textureDisplacementDialog : null,
+    );
+    final textShapeTool = _svgTool(
+      'text_shape',
+      'Text shape',
+      c.busy ? null : () => _geometry('text'),
+    );
+    final measureTool = _svgTool(
+      'measure',
+      'Measure',
+      singleSel ? _measureDialog : null,
+    );
+    final assembleTool = _svgTool(
+      'assemble',
+      'Assemble',
+      singleSel ? _assembleDialog : null,
+    );
+    final brimEarsTool = _svgTool(
+      'brim_ears',
+      'Brim ears',
+      singleSel ? _brimEarsDialog : null,
+    );
+    final assemblyViewTool = _svgTool(
+      'assembly_view',
+      'Assembly view',
+      c.canAssemblyView ? c.toggleAssemblyView : null,
+      selected: c.assemblyViewActive,
+    );
+
+    // Keep frequent touch actions in reach on narrow iPad windows.
+    final buttons = storeClient
+        ? <Widget>[
+            addTool,
+            textShapeTool,
+            addPlateTool,
+            _toolDivider(),
+            moveTool,
+            rotateTool,
+            scaleTool,
+            instanceAddTool,
+            instanceRemoveTool,
+            _toolDivider(),
+            arrangeTool,
+            orientTool,
+            layOnFaceTool,
+            measureTool,
+            _toolDivider(),
+            cutTool,
+            splitPartsTool,
+            splitObjectsTool,
+            meshBooleanTool,
+            assembleTool,
+            assemblyViewTool,
+            _toolDivider(),
+            colorPaintTool,
+            seamPaintTool,
+            supportPaintTool,
+            fuzzySkinPaintTool,
+            textureDisplacementTool,
+            _toolDivider(),
+            brimEarsTool,
+            variableLayerHeightTool,
+          ]
+        : <Widget>[
+            addTool,
+            addPlateTool,
+            orientTool,
+            arrangeTool,
+            instanceAddTool,
+            instanceRemoveTool,
+            splitObjectsTool,
+            splitPartsTool,
+            variableLayerHeightTool,
+            _toolDivider(),
+            moveTool,
+            rotateTool,
+            scaleTool,
+            layOnFaceTool,
+            cutTool,
+            meshBooleanTool,
+            supportPaintTool,
+            seamPaintTool,
+            fuzzySkinPaintTool,
+            colorPaintTool,
+            textureDisplacementTool,
+            textShapeTool,
+            measureTool,
+            assembleTool,
+            brimEarsTool,
+            _toolDivider(),
+            assemblyViewTool,
+          ];
     return Container(
       key: const Key('desktop-prepare-toolbar'),
-      height: 38,
+      height: storeClient ? 48 : 38,
       padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: const BoxDecoration(
-        color: Color(0xf038383e),
-        border: Border(
-          left: BorderSide(color: Color(0xff2a2a30)),
-          right: BorderSide(color: Color(0xff2a2a30)),
-          bottom: BorderSide(color: Color(0xff2a2a30)),
-        ),
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(4)),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x3a000000),
-            blurRadius: 6,
-            offset: Offset(0, 2),
-          ),
-        ],
-      ),
+      decoration: storeClient
+          ? BoxDecoration(
+              color: const Color(0xf523292e),
+              border: Border.all(color: const Color(0xff455057)),
+              borderRadius: BorderRadius.circular(14),
+            )
+          : const BoxDecoration(
+              color: Color(0xf038383e),
+              border: Border(
+                left: BorderSide(color: Color(0xff2a2a30)),
+                right: BorderSide(color: Color(0xff2a2a30)),
+                bottom: BorderSide(color: Color(0xff2a2a30)),
+              ),
+              borderRadius: BorderRadius.vertical(bottom: Radius.circular(4)),
+              boxShadow: [
+                BoxShadow(
+                  color: Color(0x3a000000),
+                  blurRadius: 6,
+                  offset: Offset(0, 2),
+                ),
+              ],
+            ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Group 1: Main toolbar (9 desktop OrcaSlicer icons)
-            _svgTool('add', 'Import', c.busy ? null : _importModels),
-            _svgTool('add_plate', 'Add plate', c.busy ? null : c.addPlate),
-            _svgTool(
-              'orient',
-              'Auto orient',
-              c.canAutoOrient ? c.autoOrient : null,
-            ),
-            _svgTool(
-              'arrange',
-              'Auto arrange',
-              c.busy || c.plateLocked || c.plateObjects.isEmpty
-                  ? null
-                  : c.arrange,
-            ),
-            _svgTool(
-              'instance_add',
-              'Add instance',
-              hasSel ? c.duplicate : null,
-            ),
-            _svgTool(
-              'instance_remove',
-              'Remove instance',
-              hasSel ? c.remove : null,
-            ),
-            _svgTool(
-              'split_objects',
-              'Split to objects',
-              canSplit ? () => c.geometryAction('split') : null,
-            ),
-            _svgTool(
-              'split_parts',
-              'Split to parts',
-              canSplit
-                  ? () => c.geometryAction('split', splitAsParts: true)
-                  : null,
-            ),
-            _svgTool(
-              'variable_layer_height',
-              'Variable layer height',
-              singleSel ? _variableLayerHeightDialog : null,
-            ),
-            _toolDivider(),
-            // Group 2: Gizmos toolbar (15 desktop OrcaSlicer icons)
-            _svgTool(
-              'move',
-              'Move',
-              hasSel ? () => _selectTransform(TransformTool.move) : null,
-              selected: transformTool == TransformTool.move,
-            ),
-            _svgTool(
-              'rotate',
-              'Rotate',
-              hasSel ? () => _selectTransform(TransformTool.rotate) : null,
-              selected: transformTool == TransformTool.rotate,
-            ),
-            _svgTool(
-              'scale',
-              'Scale',
-              hasSel ? () => _selectTransform(TransformTool.scale) : null,
-              selected: transformTool == TransformTool.scale,
-            ),
-            _svgTool(
-              'lay_on_face',
-              'Lay on face',
-              singleSel ? _layOnFaceDialog : null,
-            ),
-            _svgTool(
-              'cut',
-              'Cut',
-              singleSel
-                  ? () {
-                      if (c.cutPlane != null) {
-                        c.cancelCut();
-                      } else {
-                        _geometry('cut');
-                      }
-                    }
-                  : null,
-              selected: c.cutPlane != null,
-            ),
-            _svgTool(
-              'mesh_boolean',
-              'Mesh Boolean',
-              hasSecond ? _meshBooleanDialog : null,
-            ),
-            _svgTool(
-              'support_paint',
-              'Support painting',
-              singleSel ? () => _togglePaintTool('support') : null,
-              selected: c.paintTool == 'support',
-            ),
-            _svgTool(
-              'seam_paint',
-              'Seam painting',
-              singleSel ? () => _togglePaintTool('seam') : null,
-              selected: c.paintTool == 'seam',
-            ),
-            _svgTool(
-              'fuzzy_skin_paint',
-              'Fuzzy skin painting',
-              singleSel ? () => _togglePaintTool('fuzzy') : null,
-              selected: c.paintTool == 'fuzzy',
-            ),
-            _svgTool(
-              'color_paint',
-              c.supportsMultiColor
-                  ? 'Color painting'
-                  : 'Color painting (single-color printer)',
-              singleSel && c.supportsMultiColor
-                  ? () => _togglePaintTool('material')
-                  : null,
-              selected: c.paintTool == 'material',
-            ),
-            _svgTool(
-              'texture_displacement',
-              'Texture displacement',
-              singleSel ? _textureDisplacementDialog : null,
-            ),
-            _svgTool(
-              'text_shape',
-              'Text shape',
-              c.busy ? null : () => _geometry('text'),
-            ),
-            _svgTool('measure', 'Measure', singleSel ? _measureDialog : null),
-            _svgTool(
-              'assemble',
-              'Assemble',
-              singleSel ? _assembleDialog : null,
-            ),
-            _svgTool(
-              'brim_ears',
-              'Brim ears',
-              singleSel ? _brimEarsDialog : null,
-            ),
-            _toolDivider(),
-            // Group 3: Assembly view (1 desktop OrcaSlicer icon)
-            _svgTool(
-              'assembly_view',
-              'Assembly view',
-              c.canAssemblyView ? c.toggleAssemblyView : null,
-              selected: c.assemblyViewActive,
-            ),
-          ],
-        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: buttons),
       ),
     );
   }
@@ -1244,8 +1391,8 @@ class _StudioScreenState extends State<StudioScreen>
     height: 30,
     padding: const EdgeInsets.symmetric(horizontal: 3),
     decoration: BoxDecoration(
-      color: const Color(0xdd2d2d31),
-      border: Border.all(color: orcaInputBorder),
+      color: studioPanel.withValues(alpha: .92),
+      border: Border.all(color: studioOutline),
       borderRadius: BorderRadius.circular(5),
     ),
     child: Row(
@@ -1337,6 +1484,22 @@ class _StudioScreenState extends State<StudioScreen>
 
   Widget _prepare(bool narrow) => Column(
     children: [
+      if (storeClient)
+        ActivePlateBar(
+          plates: c.plates,
+          activePlate: c.activePlate,
+          locked: c.plateLocked,
+          onSelect: c.busy ? null : c.selectPlate,
+          onOrient: c.canAutoOrient ? c.autoOrient : null,
+          onArrange: c.busy || c.plateLocked || c.plateObjects.isEmpty
+              ? null
+              : c.arrange,
+          onLock: c.busy
+              ? null
+              : () => c.configurePlate(locked: !c.plateLocked),
+          onSettings: c.busy ? null : _plateSettings,
+          onRemove: c.busy || c.plates.length == 1 ? null : c.removePlate,
+        ),
       if (c.paintTool != 'none') _paintBar(),
       if (c.cutPlane != null) _cutBar(),
       if (c.assemblyViewActive)
@@ -1344,12 +1507,16 @@ class _StudioScreenState extends State<StudioScreen>
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: const BoxDecoration(
-            color: Color(0xff223c3c),
-            border: Border(bottom: BorderSide(color: orcaAccent)),
+            color: studioSelection,
+            border: Border(bottom: BorderSide(color: studioAccent)),
           ),
           child: Row(
             children: [
-              const Icon(Icons.extension_outlined, size: 15, color: orcaAccent),
+              const Icon(
+                Icons.extension_outlined,
+                size: 15,
+                color: studioAccent,
+              ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -1357,7 +1524,7 @@ class _StudioScreenState extends State<StudioScreen>
                     'Assembly view active · Parts are spread apart for inspection.',
                   ),
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: Color(0xffefeff0)),
+                  style: TextStyle(fontSize: 11, color: studioText),
                 ),
               ),
               TextButton(
@@ -1379,8 +1546,8 @@ class _StudioScreenState extends State<StudioScreen>
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: const BoxDecoration(
-            color: Color(0xff29292e),
-            border: Border(bottom: BorderSide(color: Color(0xff3e3e45))),
+            color: studioPanel,
+            border: Border(bottom: BorderSide(color: studioDivider)),
           ),
           child: Row(
             children: [
@@ -1406,10 +1573,7 @@ class _StudioScreenState extends State<StudioScreen>
                                 ),
                       },
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xffc8c8cd),
-                  ),
+                  style: const TextStyle(fontSize: 11, color: studioText),
                 ),
               ),
               _tool(
@@ -1454,9 +1618,9 @@ class _StudioScreenState extends State<StudioScreen>
                   l.plate == c.activePlate &&
                   PlateToolbar.isVisible(l, viewportSize),
             );
-            // On iOS/Android, plate icons always stay strictly on the 3D build-plate
-            // plane; only headless non-mobile tests use the screen-edge fallback.
-            final showHeadlessFallback =
+            // Desktop hosts can show an active-plate fallback without a native viewport.
+            final showPlateOverlay =
+                !storeClient &&
                 !Platform.isAndroid &&
                 !Platform.isIOS &&
                 !_hasNativePlateControls &&
@@ -1489,14 +1653,16 @@ class _StudioScreenState extends State<StudioScreen>
                           c.selectPlate(plate, objectId: objectId),
                       onPlateAction: _handlePlateAction,
                       plateStates: _plateStates(),
-                      onPlateControls: (layouts) {
-                        if (mounted) {
-                          setState(() {
-                            _hasNativePlateControls = true;
-                            _plateControls = layouts;
-                          });
-                        }
-                      },
+                      onPlateControls: storeClient
+                          ? null
+                          : (layouts) {
+                              if (mounted) {
+                                setState(() {
+                                  _hasNativePlateControls = true;
+                                  _plateControls = layouts;
+                                });
+                              }
+                            },
                       plateCount: c.plates.length,
                       activePlate: c.activePlate,
                       paintTool: c.busy ? 'none' : c.paintTool,
@@ -1524,10 +1690,10 @@ class _StudioScreenState extends State<StudioScreen>
                       camera: camera,
                     ),
                   ),
-                  if (!Platform.isAndroid && !Platform.isIOS)
+                  if (!storeClient && !Platform.isAndroid && !Platform.isIOS)
                     for (final layout in validPlateControls)
                       ..._plateEdgeControls(layout, viewportSize),
-                  if (showHeadlessFallback)
+                  if (showPlateOverlay)
                     Positioned(
                       top: 76,
                       bottom: 64,
@@ -1562,7 +1728,7 @@ class _StudioScreenState extends State<StudioScreen>
                     ),
                   ),
                   Positioned(
-                    top: 46,
+                    top: storeClient ? 58 : 46,
                     right: 12,
                     child: _canvasUtilityPill(narrow),
                   ),
@@ -1574,8 +1740,8 @@ class _StudioScreenState extends State<StudioScreen>
                         width: 260,
                         constraints: const BoxConstraints(maxHeight: 230),
                         decoration: BoxDecoration(
-                          color: const Color(0xee2d2d31),
-                          border: Border.all(color: orcaInputBorder),
+                          color: studioPanel.withValues(alpha: .96),
+                          border: Border.all(color: studioOutline),
                           borderRadius: BorderRadius.circular(5),
                         ),
                         child: Column(
@@ -1592,7 +1758,7 @@ class _StudioScreenState extends State<StudioScreen>
                                   vertical: 7,
                                 ),
                                 decoration: const BoxDecoration(
-                                  color: orcaSectionBg,
+                                  color: studioRaised,
                                   borderRadius: BorderRadius.vertical(
                                     top: Radius.circular(4),
                                   ),
@@ -1631,7 +1797,7 @@ class _StudioScreenState extends State<StudioScreen>
                                               o.id,
                                             ),
                                             selectedColor: Colors.white,
-                                            selectedTileColor: orcaActiveFill,
+                                            selectedTileColor: studioSelection,
                                             contentPadding:
                                                 const EdgeInsets.symmetric(
                                                   horizontal: 8,
@@ -2031,15 +2197,15 @@ class _StudioScreenState extends State<StudioScreen>
         padding: EdgeInsets.zero,
         style: selected
             ? IconButton.styleFrom(
-                backgroundColor: orcaAccentDark,
+                backgroundColor: studioAccentSurface,
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
-                  side: const BorderSide(color: orcaAccent),
+                  side: const BorderSide(color: studioAccent),
                 ),
               )
             : IconButton.styleFrom(
-                foregroundColor: const Color(0xffd0d0d5),
+                foregroundColor: studioText,
                 disabledForegroundColor: Colors.white24,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(4),
@@ -2723,22 +2889,30 @@ class _StudioScreenState extends State<StudioScreen>
     children: [
       Row(
         children: [
-          const Icon(Icons.folder_outlined, color: orcaAccent),
+          const Icon(Icons.folder_outlined, color: studioAccent),
           const SizedBox(width: 12),
           Expanded(
             child: Text(
               c.projectName == 'Untitled'
                   ? context.tr('Untitled')
                   : c.projectName,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
             ),
           ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
           OutlinedButton.icon(
             onPressed: c.busy ? null : _importModels,
             icon: const Icon(Icons.folder_open),
             label: Text(context.tr('Open')),
           ),
-          const SizedBox(width: 8),
           FilledButton.icon(
             onPressed: c.busy || c.objects.isEmpty
                 ? null
@@ -2870,7 +3044,7 @@ class _StudioScreenState extends State<StudioScreen>
       const SizedBox(height: 20),
       Card(
         child: ListTile(
-          leading: const Icon(Icons.straighten, color: orcaAccent),
+          leading: const Icon(Icons.straighten, color: studioAccent),
           title: Text(context.tr('Dimensional accuracy')),
           subtitle: Text(
             context.tr(
@@ -2897,53 +3071,67 @@ class _StudioScreenState extends State<StudioScreen>
       ),
     ],
   );
-  Widget _status() => Container(
-    decoration: const BoxDecoration(
-      color: orcaTitleBar,
-      border: Border(top: BorderSide(color: Color(0xff3e3e45))),
-    ),
-    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-    child: Column(
-      children: [
-        if (c.busy)
-          LinearProgressIndicator(
-            value: (c.slicing || c.orienting) && c.progress > 0
-                ? c.progress
-                : null,
-            minHeight: 2,
-          ),
-        Row(
-          children: [
-            if (MediaQuery.sizeOf(context).width < 780 && c.selectedTab < 2)
-              SizedBox(
-                width: 30,
-                height: 26,
-                child: IconButton(
-                  tooltip: context.tr('Settings'),
-                  padding: EdgeInsets.zero,
-                  onPressed: () => scaffold.currentState!.openDrawer(),
-                  icon: const Icon(Icons.tune, size: 17),
+  Widget _status() {
+    final width = MediaQuery.sizeOf(context).width;
+    final splitActions = storeClient && width < 600;
+    return Container(
+      decoration: const BoxDecoration(
+        color: studioChrome,
+        border: Border(top: BorderSide(color: studioDivider)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+      child: Column(
+        children: [
+          if (c.busy)
+            LinearProgressIndicator(
+              value: (c.slicing || c.orienting) && c.progress > 0
+                  ? c.progress
+                  : null,
+              minHeight: 2,
+            ),
+          Row(
+            children: [
+              if (width < 780 && c.selectedTab < 2)
+                SizedBox(
+                  width: 30,
+                  height: 26,
+                  child: IconButton(
+                    tooltip: context.tr('Settings'),
+                    padding: EdgeInsets.zero,
+                    onPressed: () => scaffold.currentState!.openDrawer(),
+                    icon: const Icon(Icons.tune, size: 17),
+                  ),
+                ),
+              Expanded(
+                child: Text(
+                  _studioMessage(context, c.status),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: studioMutedText),
                 ),
               ),
-            Expanded(
-              child: Text(
-                _studioMessage(context, c.status),
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: Color(0xffb2b3b5)),
+              if ((storeClient && !splitActions) ||
+                  (!storeClient && width < 1080))
+                _sliceButtons(),
+              if (!storeClient && width >= 1080)
+                Text(
+                  context.tr('Objects: {0} · Plate {1}', [
+                    c.plateObjects.length,
+                    c.activePlate + 1,
+                  ]),
+                  style: const TextStyle(fontSize: 11, color: studioMutedText),
+                ),
+            ],
+          ),
+          if (splitActions)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: _sliceButtons(),
               ),
             ),
-            if (MediaQuery.sizeOf(context).width < 1080) _sliceButtons(),
-            if (MediaQuery.sizeOf(context).width >= 1080)
-              Text(
-                context.tr('Objects: {0} · Plate {1}', [
-                  c.plateObjects.length,
-                  c.activePlate + 1,
-                ]),
-                style: const TextStyle(fontSize: 11, color: Color(0xff8e8e93)),
-              ),
-          ],
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }

@@ -1,14 +1,19 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import '../store_client.dart';
+import '../services/remote_engine.dart';
 import 'device.dart';
 import 'editing.dart';
 import 'fields.dart';
 import 'messages.dart';
 import 'preferences.dart';
 import 'printers.dart';
+import 'remote.dart';
 import 'settings.dart';
 import 'studio.dart';
+
+export 'fields.dart' show SettingTextRole;
 
 const supportedLanguages = ['en', 'de', 'fr', 'es'];
 const languageNames = {
@@ -20,9 +25,9 @@ const languageNames = {
 
 final translationTables = [
   preferencesStrings,
+  remoteStrings,
   studioStrings,
   settingsStrings,
-  fieldsStrings,
   printersStrings,
   deviceStrings,
   editingStrings,
@@ -36,6 +41,16 @@ Future<void> loadSlicerStrings(String code) async {
   if (code == 'en' ||
       !supportedLanguages.contains(code) ||
       _orca.containsKey(code)) {
+    return;
+  }
+  if (storeClient) {
+    // All app-owned strings remain available during offline onboarding.
+    try {
+      final data = await RemoteEngine.asset('orca_$code.json');
+      _orca[code] = Map<String, String>.from(data);
+    } catch (_) {
+      // The English setting name remains a useful fallback.
+    }
     return;
   }
   final raw = await rootBundle.loadString('assets/l10n/orca_$code.json');
@@ -109,6 +124,14 @@ String translate(
   }
   return source;
 }
+
+String translateSettingText(
+  String language,
+  String key,
+  SettingTextRole role,
+  String schemaText,
+) =>
+    settingTextOverride(language, key, role) ?? translate(language, schemaText);
 
 extension MobileStrings on BuildContext {
   String plateName(String value) {

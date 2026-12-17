@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:plate_studio/services/remote_engine.dart';
 import 'package:plate_studio/services/workspace_engine.dart';
 import 'package:plate_studio/domain/mesh.dart';
 import 'package:plate_studio/domain/scene.dart';
@@ -16,6 +17,7 @@ void main() {
       final dir = await (await getTemporaryDirectory()).createTemp(
         'geometry-test-',
       );
+      addTearDown(() => dir.delete(recursive: true));
       Future<Map<String, dynamic>> run(
         String action,
         Map<String, Object?> options,
@@ -104,9 +106,8 @@ void main() {
       }
       await expectLater(
         run('cut', {'path': raw['path'], 'z': -1.0}),
-        throwsStateError,
+        Platform.isIOS ? throwsA(isA<RemoteEngineError>()) : throwsStateError,
       );
-      await dir.delete(recursive: true);
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

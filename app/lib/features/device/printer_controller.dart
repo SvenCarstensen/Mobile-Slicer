@@ -1,17 +1,18 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
-import 'package:path_provider/path_provider.dart';
-import '../../services/workspace_engine.dart';
+import '../../services/bambu/ftp_tls.dart';
+import '../../services/bambu/lan.dart';
 
 typedef LanPrintDestination = ({String host, String serial, int session});
 
 class PrinterController extends ChangeNotifier {
-  final api = const WorkspaceEngine(entry: 'bs_network');
+  final api = BambuLan();
   Map<String, dynamic> state = {};
   Map<String, String>? _lan;
   List<Map<String, dynamic>> files = [];
+  List<Map<String, dynamic>> _timelapses = const [];
+  List<Map<String, dynamic>> get timelapses => _timelapses;
   String? error, model;
   String message = 'No connection';
   bool busy = false, _disposed = false, _polling = false, _used = false;
@@ -24,6 +25,7 @@ class PrinterController extends ChangeNotifier {
     if (!connected || lan == null) return null;
     return (host: lan['host']!, serial: lan['serial']!, session: _session);
   }
+
   String get connection => state['connection'] as String? ?? 'disconnected';
   Map<String, dynamic> get telemetry => Map<String, dynamic>.from(
     (state['telemetry'] as Map?)?['print'] as Map? ?? {},
@@ -64,48 +66,64 @@ class PrinterController extends ChangeNotifier {
     required String code,
     required String printer,
   }) async {
-    await _run('Establishing connection …', () async {
-      _session++;
-      final dir = await getApplicationSupportDirectory();
-      final ca = File('${dir.path}/printer.cer');
-      await ca.writeAsBytes(
-        (await rootBundle.load('assets/cert/printer.cer')).buffer.asUint8List(),
-        flush: true,
-      );
+    if (busy) return;
+    final session = ++_session;
+    await _run('Connected via Bambu Lab LAN.', () async {
+      _timer?.cancel();
+      state = {};
+      _lan = null;
+      files = [];
+      _timelapses = const [];
       _used = true;
       await api.call({
         'operation': 'connect',
         'host': host.trim(),
         'serial': serial.trim(),
         'code': code.trim(),
-        'ca': ca.path,
+        'model': printer,
       });
+      if (_disposed || session != _session) return;
       _lan = {
         'host': host.trim(),
         'serial': serial.trim(),
         'code': code.trim(),
-        'ca': ca.path,
+        'model': printer,
       };
       model = printer;
       _connectingSince = DateTime.now();
       _timer?.cancel();
       _timer = Timer.periodic(const Duration(seconds: 1), (_) => poll());
       await poll();
-    });
+    }, session: session);
   }
 
   Future<void> poll() async {
     if (_polling || _disposed) return;
     _polling = true;
+    final session = _session;
     try {
-      state = await api.call({'operation': 'poll'});
+      final result = await api.call({'operation': 'poll'});
+      if (session != _session || _disposed) return;
+      state = result;
       if (state['error'] != null) error = state['error'] as String;
       if (connected) {
         _connectingSince = null;
+      } else if (_lan != null && connection == 'disconnected') {
+        _timer?.cancel();
+        _session++;
+        _lan = null;
+        files = [];
+        _timelapses = const [];
+        message = 'Disconnected';
+        await api.call({'operation': 'disconnect'});
       } else if (_connectingSince != null &&
           DateTime.now().difference(_connectingSince!).inSeconds > 20) {
         _timer?.cancel();
         await api.call({'operation': 'disconnect'});
+        _session++;
+        _lan = null;
+        files = [];
+        _timelapses = const [];
         state['connection'] = 'disconnected';
         error =
             'Unable to connect. Check the IP address, serial number, access code, and local network permission.';
@@ -118,6 +136,15 @@ class PrinterController extends ChangeNotifier {
     }
   }
 
+  Future<void> refreshStatus() async {
+    if (!connected || busy) return;
+    final session = _session;
+    await _run('Printer status requested.', () async {
+      await api.call({'operation': 'refresh_status'});
+      if (session == _session) await poll();
+    }, session: session);
+  }
+
   Future<void> disconnect() async {
     _timer?.cancel();
     if (!_used) return;
@@ -127,12 +154,13 @@ class PrinterController extends ChangeNotifier {
       state = {};
       _lan = null;
       files = [];
+      _timelapses = const [];
     });
   }
 
   Future<void> control(Map<String, Object?> options) =>
       _run('Device command sent — Check the printer response', () async {
-        await api.call({'operation': 'control', ...options});
+        await api.call({...options, 'operation': 'control'});
       });
 
   Future<void> command(String command) => _run('Command sent', () async {
@@ -142,45 +170,68 @@ class PrinterController extends ChangeNotifier {
     files = ((await api.call({'operation': 'files'}))['files'] as List)
         .cast<Map<String, dynamic>>();
   });
+
+  Future<void> loadTimelapses() async {
+    final destination = printDestination;
+    if (_disposed || destination == null || busy) return;
+    _timelapses = const [];
+    await _run('Printer timelapse list loaded.', () async {
+      final response = await api.call({'operation': 'timelapses'});
+      if (_disposed || printDestination != destination) return;
+      _timelapses = List.unmodifiable([
+        for (final entry in (response['timelapses'] as List).cast<Map>())
+          Map<String, dynamic>.unmodifiable(entry),
+      ]);
+    }, session: destination.session);
+  }
+
+  /// The caller can remove the app-owned directory after sharing the file.
+  Future<File?> downloadTimelapse(String name) async {
+    final destination = printDestination;
+    if (_disposed || destination == null || busy) return null;
+    File? result;
+    await _run('Printer timelapse downloaded.', () async {
+      if (!_timelapses.any((entry) => entry['name'] == name)) {
+        throw StateError('Refresh the printer timelapse list first.');
+      }
+      final response = await api.call({
+        'operation': 'download_timelapse',
+        'name': name,
+      });
+      final file = response['file'] as File;
+      if (_disposed || printDestination != destination) {
+        try {
+          await file.parent.delete(recursive: true);
+        } on FileSystemException {
+          // The temporary directory may already have been reclaimed.
+        }
+        return;
+      }
+      result = file;
+    }, session: destination.session);
+    return result;
+  }
+
   Future<void> sendPrint(
     String path,
     String name, {
     required bool start,
-    required List<int> amsMapping,
-    required bool leveling,
     LanPrintDestination? expectedDestination,
-  }) => _run(
-    start ? 'Print job sent — Check the printer response' : 'Upload print file',
-    () async {
-      void checkDestination() {
-        if (expectedDestination != null &&
-            expectedDestination != printDestination) {
-          throw StateError('The printer connection changed. Review the job again.');
-        }
-      }
-
-      checkDestination();
-      final options = {
-        'name': name,
-        'useAms': amsMapping.isNotEmpty && amsMapping.every((s) => s >= 0),
-        'amsMapping': amsMapping,
-        'bedLeveling': leveling,
-      };
-      final uploaded = await api.call({
-        'operation': 'upload',
-        'path': path,
-        ...options,
-      });
+  }) {
+    final session = _session;
+    return _run('Upload print file', () async {
       if (start) {
-        checkDestination();
-        await api.call({
-          'operation': 'print',
-          'remote': uploaded['remote'],
-          ...options,
-        });
+        throw StateError('Start the print on the Bambu printer after upload.');
       }
-    },
-  );
+      if (expectedDestination != null &&
+          expectedDestination != printDestination) {
+        throw StateError(
+          'The printer connection changed. Review the job again.',
+        );
+      }
+      await api.call({'operation': 'upload', 'path': path, 'name': name});
+    }, session: session);
+  }
 
   Map<String, String> cameraParameters(String mode) {
     final lan = _lan;
@@ -196,21 +247,12 @@ class PrinterController extends ChangeNotifier {
               'H2',
               'H3',
             ].any((s) => model?.contains(s) ?? false));
-    final query = Uri(
-      queryParameters: {
-        'port': rtsp ? '322' : '6000',
-        'user': 'bblp',
-        'passwd': lan['code']!,
-        'device': lan['serial']!,
-      },
-    ).query;
-    return {
-      'url': rtsp
-          ? 'bambu:///rtsps___${lan['host']}:322/streaming/live/1?$query'
-          : 'bambu:///local/${lan['host']}?$query',
-      'ca': lan['ca']!,
-    };
+    return {'mode': rtsp ? 'rtsps' : 'jpeg'};
   }
+
+  String get cameraPassword => _lan?['code'] ?? '';
+  Future<PrinterSocket> openCameraSocket(int port) =>
+      api.openCameraSocket(port);
 
   Future<void> cancel() async {
     if (_used) await api.call({'operation': 'cancel'});
@@ -218,12 +260,15 @@ class PrinterController extends ChangeNotifier {
 
   Future<void> suspend() async {
     if (!_used) return;
+    _session++;
     _timer?.cancel();
     try {
       await cancel();
       await api.call({'operation': 'disconnect'});
       state = {};
       _lan = null;
+      files = [];
+      _timelapses = const [];
       message = 'Disconnected after moving to the background';
     } catch (e) {
       error = e.toString();
@@ -231,17 +276,25 @@ class PrinterController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _run(String success, Future<void> Function() work) async {
+  Future<void> _run(
+    String success,
+    Future<void> Function() work, {
+    int? session,
+  }) async {
     if (busy) return;
     busy = true;
     error = null;
     notifyListeners();
     try {
       await work();
-      message = success;
+      if (session == null || session == _session) {
+        message = success;
+      }
     } catch (e) {
-      error = e.toString();
-      message = 'Operation failed';
+      if (session == null || session == _session) {
+        error = e.toString();
+        message = 'Operation failed';
+      }
     } finally {
       busy = false;
       notifyListeners();
@@ -251,6 +304,9 @@ class PrinterController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _session++;
+    _lan = null;
+    _timelapses = const [];
     _timer?.cancel();
     if (_used) {
       api
