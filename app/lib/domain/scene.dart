@@ -71,6 +71,21 @@ class SceneObject {
   );
   Float32List transformed() {
     final result = Float32List(mesh.vertices.length);
+    transformInto(result);
+    return result;
+  }
+
+  /// Write directly into this object's slice of a combined vertex buffer.
+  void transformInto(Float32List result) {
+    if (result.length != mesh.vertices.length ||
+        result.buffer == mesh.vertices.buffer) {
+      throw ArgumentError('Expected a separate, equally sized vertex buffer.');
+    }
+    _transform(result);
+  }
+
+  // Bounds need only one scratch vertex, rounded exactly as in the renderer.
+  void _transform(Float32List result, {List<double>? bounds}) {
     final a = rotation.map((v) => v * math.pi / 180).toList();
     final cx = math.cos(a[0]),
         sx = math.sin(a[0]),
@@ -78,16 +93,24 @@ class SceneObject {
         sy = math.sin(a[1]),
         cz = math.cos(a[2]),
         sz = math.sin(a[2]);
-    for (var i = 0; i < result.length; i += 3) {
+    for (var i = 0; i < mesh.vertices.length; i += 3) {
       var x = mesh.vertices[i] * scale[0],
           y = mesh.vertices[i + 1] * scale[1],
           z = mesh.vertices[i + 2] * scale[2];
       final y1 = y * cx - z * sx, z1 = y * sx + z * cx;
       final x1 = x * cy + z1 * sy, z2 = -x * sy + z1 * cy;
-      result[i] = x1 * cz - y1 * sz + position[0];
-      result[i + 1] = x1 * sz + y1 * cz + position[1];
-      result[i + 2] = z2 + position[2];
+      final dst = bounds == null ? i : 0;
+      result[dst] = x1 * cz - y1 * sz + position[0];
+      result[dst + 1] = x1 * sz + y1 * cz + position[1];
+      result[dst + 2] = z2 + position[2];
+      if (bounds != null) {
+        for (var k = 0; k < 3; k++) {
+          bounds[k] = math.min(bounds[k], result[k]);
+          bounds[k + 3] = math.max(bounds[k + 3], result[k]);
+        }
+      }
     }
+    if (bounds != null) return;
     // Mirroring changes winding; reverse triangles to keep outward faces.
     if (scale[0] * scale[1] * scale[2] < 0) {
       for (var i = 0; i < result.length; i += 9) {
@@ -98,11 +121,9 @@ class SceneObject {
         }
       }
     }
-    return result;
   }
 
   List<double> get bounds {
-    final v = transformed();
     final b = [
       double.infinity,
       double.infinity,
@@ -111,11 +132,7 @@ class SceneObject {
       double.negativeInfinity,
       double.negativeInfinity,
     ];
-    for (var i = 0; i < v.length; i++) {
-      final k = i % 3;
-      b[k] = math.min(b[k], v[i]);
-      b[k + 3] = math.max(b[k + 3], v[i]);
-    }
+    _transform(Float32List(3), bounds: b);
     return b;
   }
 

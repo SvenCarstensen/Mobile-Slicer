@@ -36,7 +36,6 @@ import io.flutter.plugin.platform.PlatformViewFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.nio.IntBuffer
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.CountDownLatch
@@ -938,10 +937,8 @@ class OpenGLViewport(
         val iconVertices: FloatArray?,
         val iconCount: Int,
         val plates: List<PlateDraw>,
-        val meshVersion: Long,
-        val paintVersion: Long,
-        val meshVertices: FloatArray?,
         val meshCount: Int,
+        val meshHasTints: Boolean,
         val cutPlaneVec: Vec4,
         val batches: List<DrawBatch>,
     )
@@ -951,78 +948,71 @@ class OpenGLViewport(
         height: Int,
         lastBedVer: Long,
         lastIconVer: Long,
-        lastMeshVer: Long,
-        lastPaintVer: Long,
     ): RenderSnapshot {
-        synchronized(sceneLock) {
-            val pv = scene.computeProjectionView(width.toFloat() / max(1, height).toFloat())
-            val cutState = scene.cutPlane.preview
-            val cutVec = if (cutState != null) {
-                Vec4(cutState.normal.x, cutState.normal.y, cutState.normal.z, -cutState.normal.dot(cutState.origin))
-            } else {
-                Vec4.ZERO
-            }
-            val plates = ArrayList<PlateDraw>(scene.plateCount)
-            for (i in 0 until scene.plateCount) {
-                val off = scene.plateCenterOffset(i)
-                plates.add(
-                    PlateDraw(
-                        index = i,
-                        active = i == scene.activePlate,
-                        model = Mat4.IDENTITY.translatedBy(Vec3(off.x, 0f, off.y)),
+        val pv = scene.computeProjectionView(width.toFloat() / max(1, height).toFloat())
+        val cutState = scene.cutPlane.preview
+        val cutVec = if (cutState != null) {
+            Vec4(cutState.normal.x, cutState.normal.y, cutState.normal.z, -cutState.normal.dot(cutState.origin))
+        } else {
+            Vec4.ZERO
+        }
+        val plates = ArrayList<PlateDraw>(scene.plateCount)
+        for (i in 0 until scene.plateCount) {
+            val off = scene.plateCenterOffset(i)
+            plates.add(
+                PlateDraw(
+                    index = i,
+                    active = i == scene.activePlate,
+                    model = Mat4.IDENTITY.translatedBy(Vec3(off.x, 0f, off.y)),
+                ),
+            )
+        }
+        val batches = ArrayList<DrawBatch>()
+        if (scene.ranges.isEmpty() && scene.meshCount > 0) {
+            batches.add(DrawBatch(0, scene.meshCount, scene.baseModelMatrix, PlateScene.FILAMENT_COLORS[0], false, false))
+        } else {
+            for (range in scene.ranges) {
+                if (!range.isValidFor(scene.meshCount)) continue
+                val onActive = range.plate == scene.activePlate
+                var color = scene.filamentColorFor(range.filament)
+                if (onActive && (range.id in scene.selectedIds || range.id == scene.selected)) {
+                    color = (color * 1.35f).clampMax(1f).copy(w = 1f)
+                } else if (!onActive) {
+                    color = (color * 0.72f).copy(w = 1f)
+                }
+                val modifier = range.volumeType != "part"
+                if (modifier) color = if (onActive) Vec4(1f, 0.65f, 0.15f, 1f) else Vec4(0.7f, 0.45f, 0.12f, 1f)
+                batches.add(
+                    DrawBatch(
+                        start = range.start,
+                        count = range.count,
+                        model = scene.modelMatrix(range.id),
+                        color = color,
+                        modifier = modifier,
+                        cut = onActive && range.id == scene.cutPlane.state?.id,
                     ),
                 )
             }
-            val batches = ArrayList<DrawBatch>()
-            if (scene.ranges.isEmpty() && scene.meshCount > 0) {
-                batches.add(DrawBatch(0, scene.meshCount, scene.baseModelMatrix, PlateScene.FILAMENT_COLORS[0], false, false))
-            } else {
-                for (range in scene.ranges) {
-                    if (range.start < 0 || range.count <= 0 || range.start + range.count > scene.meshCount) continue
-                    val onActive = range.plate == scene.activePlate
-                    var color = scene.filamentColorFor(range.filament)
-                    if (onActive && (range.id in scene.selectedIds || range.id == scene.selected)) {
-                        color = (color * 1.35f).clampMax(1f).copy(w = 1f)
-                    } else if (!onActive) {
-                        color = (color * 0.72f).copy(w = 1f)
-                    }
-                    val modifier = range.volumeType != "part"
-                    if (modifier) color = if (onActive) Vec4(1f, 0.65f, 0.15f, 1f) else Vec4(0.7f, 0.45f, 0.12f, 1f)
-                    batches.add(
-                        DrawBatch(
-                            start = range.start,
-                            count = range.count,
-                            model = scene.modelMatrix(range.id),
-                            color = color,
-                            modifier = modifier,
-                            cut = onActive && range.id == scene.cutPlane.state?.id,
-                        ),
-                    )
-                }
-            }
-            val needBed = scene.bedVersion != lastBedVer
-            val needIcons = scene.plateIconVersion != lastIconVer
-            val iconVerts = if (needIcons) scene.buildPlateIconVertices() else null
-            val needMesh = scene.meshVersion != lastMeshVer || scene.paintVersion != lastPaintVer
-            return RenderSnapshot(
-                projectionView = pv,
-                bedVersion = scene.bedVersion,
-                bedVertices = if (needBed) scene.bedVertices.copyOf() else null,
-                bedCount = scene.bedCount,
-                gridVertices = if (needBed) scene.gridVertices.copyOf() else null,
-                gridCount = scene.gridCount,
-                iconVersion = scene.plateIconVersion,
-                iconVertices = iconVerts,
-                iconCount = scene.plateCount * 5 * 6,
-                plates = plates,
-                meshVersion = scene.meshVersion,
-                paintVersion = scene.paintVersion,
-                meshVertices = if (needMesh) scene.meshVertices.copyOf() else null,
-                meshCount = scene.meshCount,
-                cutPlaneVec = cutVec,
-                batches = batches,
-            )
         }
+        val needBed = scene.bedVersion != lastBedVer
+        val needIcons = scene.plateIconVersion != lastIconVer
+        val iconVerts = if (needIcons) scene.buildPlateIconVertices() else null
+        return RenderSnapshot(
+            projectionView = pv,
+            bedVersion = scene.bedVersion,
+            bedVertices = if (needBed) scene.bedVertices.copyOf() else null,
+            bedCount = scene.bedCount,
+            gridVertices = if (needBed) scene.gridVertices.copyOf() else null,
+            gridCount = scene.gridCount,
+            iconVersion = scene.plateIconVersion,
+            iconVertices = iconVerts,
+            iconCount = scene.plateCount * 5 * 6,
+            plates = plates,
+            meshCount = scene.meshCount,
+            meshHasTints = scene.hasMeshTints,
+            cutPlaneVec = cutVec,
+            batches = batches,
+        )
     }
 
     /** Dedicated on-demand EGL 1.4 + OpenGL ES 3.0 renderer targeting TextureView. */
@@ -1043,6 +1033,10 @@ class OpenGLViewport(
         private var uColor = -1
         private var uCutPlane = -1
         private var uCutOptions = -1
+        private var uMeshMode = -1
+        private var uStartFace = -1
+        private var uHasMeshTints = -1
+        private var uMeshTints = -1
 
         private var iconProgram = 0
         private var uIconProjectionView = -1
@@ -1053,8 +1047,12 @@ class OpenGLViewport(
         private var gridVbo = 0
         private var iconVbo = 0
         private var meshVbo = 0
-        private var wireEbo = 0
-        private var wireEboCap = 0
+        private var meshTintTexture = 0
+        private var meshTintWidth = 0
+        private var meshTintHeight = 0
+        private val meshUploadBuffer: FloatBuffer by lazy {
+            ByteBuffer.allocateDirect(256 * 1024).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        }
 
         private var uploadedBedVer = -1L
         private var uploadedIconVer = -1L
@@ -1195,6 +1193,10 @@ class OpenGLViewport(
             uColor = GLES30.glGetUniformLocation(program, "uColor")
             uCutPlane = GLES30.glGetUniformLocation(program, "uCutPlane")
             uCutOptions = GLES30.glGetUniformLocation(program, "uCutOptions")
+            uMeshMode = GLES30.glGetUniformLocation(program, "uMeshMode")
+            uStartFace = GLES30.glGetUniformLocation(program, "uStartFace")
+            uHasMeshTints = GLES30.glGetUniformLocation(program, "uHasMeshTints")
+            uMeshTints = GLES30.glGetUniformLocation(program, "uMeshTints")
 
             val ivs = compileShader(GLES30.GL_VERTEX_SHADER, ICON_VERTEX_SHADER)
             val ifs = compileShader(GLES30.GL_FRAGMENT_SHADER, ICON_FRAGMENT_SHADER)
@@ -1209,14 +1211,12 @@ class OpenGLViewport(
 
             iconTexture = loadIconAtlasTexture()
 
-            val buffers = IntArray(5)
-            GLES30.glGenBuffers(5, buffers, 0)
+            val buffers = IntArray(4)
+            GLES30.glGenBuffers(buffers.size, buffers, 0)
             bedVbo = buffers[0]
             gridVbo = buffers[1]
             iconVbo = buffers[2]
             meshVbo = buffers[3]
-            wireEbo = buffers[4]
-            wireEboCap = 0
             uploadedBedVer = -1L
             uploadedIconVer = -1L
             uploadedMeshVer = -1L
@@ -1275,6 +1275,78 @@ class OpenGLViewport(
             GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, data.size * 4, bb, GLES30.GL_STATIC_DRAW)
         }
 
+        private fun uploadMeshBuffer(vbo: Int, source: FloatBuffer) {
+            val input = source.duplicate()
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, vbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, input.remaining() * Float.SIZE_BYTES, null, GLES30.GL_STATIC_DRAW)
+            val end = input.limit()
+            while (input.hasRemaining()) {
+                val offset = input.position()
+                val count = min(input.remaining(), meshUploadBuffer.capacity())
+                input.limit(offset + count)
+                meshUploadBuffer.clear()
+                meshUploadBuffer.put(input).flip()
+                GLES30.glBufferSubData(
+                    GLES30.GL_ARRAY_BUFFER, offset * Float.SIZE_BYTES, count * Float.SIZE_BYTES, meshUploadBuffer,
+                )
+                input.limit(end)
+            }
+        }
+
+        private fun uploadMeshTints(data: FloatArray) {
+            if (data.isEmpty()) {
+                if (meshTintTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(meshTintTexture), 0)
+                meshTintTexture = 0
+                meshTintWidth = 0
+                meshTintHeight = 0
+                return
+            }
+            if (meshTintTexture == 0) {
+                val textures = IntArray(1)
+                GLES30.glGenTextures(1, textures, 0)
+                meshTintTexture = textures[0]
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, meshTintTexture)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+            } else {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, meshTintTexture)
+            }
+
+            val floatsPerTint = PlateScene.MESH_TINT_FLOATS_PER_FACE
+            val faceCount = data.size / floatsPerTint
+            val width = min(faceCount, MESH_TINT_TEXTURE_WIDTH)
+            val height = (faceCount + width - 1) / width
+            if (width != meshTintWidth || height != meshTintHeight) {
+                GLES30.glTexImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA32F, width, height, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, null,
+                )
+                meshTintWidth = width
+                meshTintHeight = height
+            }
+
+            val rowSize = width * floatsPerTint
+            var row = 0
+            val fullRows = faceCount / width
+            val rowsPerUpload = meshUploadBuffer.capacity() / rowSize
+            while (row < fullRows) {
+                val rows = min(rowsPerUpload, fullRows - row)
+                meshUploadBuffer.clear()
+                meshUploadBuffer.put(data, row * rowSize, rows * rowSize).flip()
+                GLES30.glTexSubImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, 0, row, width, rows, GLES30.GL_RGBA, GLES30.GL_FLOAT, meshUploadBuffer,
+                )
+                row += rows
+            }
+            val remainder = faceCount % width
+            if (remainder != 0) {
+                meshUploadBuffer.clear()
+                meshUploadBuffer.put(data, row * rowSize, remainder * floatsPerTint).flip()
+                GLES30.glTexSubImage2D(
+                    GLES30.GL_TEXTURE_2D, 0, 0, row, remainder, 1, GLES30.GL_RGBA, GLES30.GL_FLOAT, meshUploadBuffer,
+                )
+            }
+        }
+
         private fun drawNow(allowRecover: Boolean = true) {
             if (released || eglSurface == EGL14.EGL_NO_SURFACE || surfaceWidth <= 0 || surfaceHeight <= 0) return
             if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
@@ -1289,14 +1361,18 @@ class OpenGLViewport(
                 }
                 return
             }
-            val snap = buildRenderSnapshot(
-                surfaceWidth,
-                surfaceHeight,
-                uploadedBedVer,
-                uploadedIconVer,
-                uploadedMeshVer,
-                uploadedPaintVer,
-            )
+            val snap = synchronized(sceneLock) {
+                val meshChanged = scene.meshVersion != uploadedMeshVer
+                if (meshChanged) {
+                    uploadMeshBuffer(meshVbo, scene.meshPositions)
+                    uploadedMeshVer = scene.meshVersion
+                }
+                if (meshChanged || scene.paintVersion != uploadedPaintVer) {
+                    uploadMeshTints(if (scene.hasMeshTints) scene.meshTints else NO_MESH_TINTS)
+                    uploadedPaintVer = scene.paintVersion
+                }
+                buildRenderSnapshot(surfaceWidth, surfaceHeight, uploadedBedVer, uploadedIconVer)
+            }
 
             snap.bedVertices?.let {
                 uploadVbo(bedVbo, it)
@@ -1307,12 +1383,6 @@ class OpenGLViewport(
                 uploadVbo(iconVbo, it)
                 uploadedIconVer = snap.iconVersion
             }
-            snap.meshVertices?.let {
-                uploadVbo(meshVbo, it)
-                uploadedMeshVer = snap.meshVersion
-                uploadedPaintVer = snap.paintVersion
-            }
-
             GLES30.glViewport(0, 0, surfaceWidth, surfaceHeight)
             GLES30.glClearColor(0.28f, 0.29f, 0.31f, 1.0f)
             GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
@@ -1321,6 +1391,9 @@ class OpenGLViewport(
             GLES30.glDisable(GLES30.GL_CULL_FACE)
             GLES30.glUseProgram(program)
             GLES30.glUniformMatrix4fv(uProjectionView, 1, false, snap.projectionView.m, 0)
+            GLES30.glUniform1i(uMeshMode, 0)
+            GLES30.glUniform1i(uHasMeshTints, 0)
+            GLES30.glUniform1i(uMeshTints, 0)
 
             val stride = PlateScene.FLOATS_PER_VERTEX * 4
             fun bindVbo(vbo: Int) {
@@ -1367,16 +1440,18 @@ class OpenGLViewport(
                 }
             }
             if (snap.meshCount > 0 && snap.batches.isNotEmpty()) {
-                bindVbo(meshVbo)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, meshTintTexture)
+                GLES30.glUniform1i(uHasMeshTints, if (snap.meshHasTints) 1 else 0)
+                GLES30.glDisableVertexAttribArray(2)
                 for (batch in snap.batches) {
                     setUniforms(batch.model, batch.color, batch.cut)
-                    if (batch.modifier) {
-                        drawModifierWireframe(batch.start, batch.count)
-                    } else {
-                        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, batch.start, batch.count)
-                    }
+                    drawMeshBatch(batch)
                 }
+                resetWireAttributes()
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
             }
+
             if (iconProgram != 0 && iconTexture != 0 && snap.iconCount > 0) {
                 GLES30.glEnable(GLES30.GL_BLEND)
                 GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
@@ -1401,7 +1476,6 @@ class OpenGLViewport(
             }
 
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
             GLES30.glFinish()
             val swapped = EGL14.eglSwapBuffers(eglDisplay, eglSurface)
             if (!swapped) {
@@ -1431,39 +1505,51 @@ class OpenGLViewport(
             }, 32L)
         }
 
-        private fun drawModifierWireframe(start: Int, count: Int) {
-            val triCount = count / 3
-            if (triCount <= 0) return
-            val indexCount = triCount * 6
-            val indices = IntArray(indexCount)
-            var out = 0
-            for (t in 0 until triCount) {
-                val base = start + t * 3
-                indices[out++] = base; indices[out++] = base + 1
-                indices[out++] = base + 1; indices[out++] = base + 2
-                indices[out++] = base + 2; indices[out++] = base
+        private fun resetWireAttributes() {
+            GLES30.glVertexAttribDivisor(0, 0)
+            GLES30.glVertexAttribDivisor(1, 0)
+            GLES30.glVertexAttribDivisor(3, 0)
+            GLES30.glDisableVertexAttribArray(1)
+            GLES30.glDisableVertexAttribArray(3)
+        }
+
+        private fun drawMeshBatch(batch: DrawBatch) {
+            val positionBytes = 3 * Float.SIZE_BYTES
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, meshVbo)
+            GLES30.glEnableVertexAttribArray(0)
+            if (!batch.modifier) {
+                resetWireAttributes()
+                GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, positionBytes, 0)
+                GLES30.glUniform1i(uMeshMode, 1)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, batch.start, batch.count)
+                return
             }
-            val ib: IntBuffer = ByteBuffer.allocateDirect(indexCount * 4)
-                .order(ByteOrder.nativeOrder())
-                .asIntBuffer()
-            ib.put(indices).position(0)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, wireEbo)
-            if (indexCount > wireEboCap) {
-                GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, indexCount * 4, ib, GLES30.GL_DYNAMIC_DRAW)
-                wireEboCap = indexCount
-            } else {
-                GLES30.glBufferSubData(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0, indexCount * 4, ib)
-            }
+
+            // An instance emits all three edges of each modifier face.
+            val startFace = batch.start / 3
+            val faceStride = PlateScene.MESH_POSITION_FLOATS_PER_FACE * Float.SIZE_BYTES
+            val offset = startFace * faceStride
+            GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, faceStride, offset)
+            GLES30.glVertexAttribDivisor(0, 1)
+            GLES30.glEnableVertexAttribArray(1)
+            GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, faceStride, offset + positionBytes)
+            GLES30.glVertexAttribDivisor(1, 1)
+            GLES30.glEnableVertexAttribArray(3)
+            GLES30.glVertexAttribPointer(3, 3, GLES30.GL_FLOAT, false, faceStride, offset + 2 * positionBytes)
+            GLES30.glVertexAttribDivisor(3, 1)
+            GLES30.glUniform1i(uMeshMode, 2)
+            GLES30.glUniform1i(uStartFace, startFace)
             GLES30.glLineWidth(1.5f)
-            GLES30.glDrawElements(GLES30.GL_LINES, indexCount, GLES30.GL_UNSIGNED_INT, 0)
+            GLES30.glDrawArraysInstanced(GLES30.GL_LINES, 0, 6, batch.count / 3)
         }
 
         private fun destroySurfaceAndContext() {
             if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
                 if (eglContext != EGL14.EGL_NO_CONTEXT && eglSurface != EGL14.EGL_NO_SURFACE) {
                     EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
-                    val buffers = intArrayOf(bedVbo, gridVbo, iconVbo, meshVbo, wireEbo)
-                    GLES30.glDeleteBuffers(5, buffers, 0)
+                    val buffers = intArrayOf(bedVbo, gridVbo, iconVbo, meshVbo)
+                    GLES30.glDeleteBuffers(buffers.size, buffers, 0)
+                    if (meshTintTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(meshTintTexture), 0)
                     if (iconTexture != 0) GLES30.glDeleteTextures(1, intArrayOf(iconTexture), 0)
                     if (program != 0) GLES30.glDeleteProgram(program)
                     if (iconProgram != 0) GLES30.glDeleteProgram(iconProgram)
@@ -1480,12 +1566,16 @@ class OpenGLViewport(
             program = 0
             iconProgram = 0
             iconTexture = 0
-            bedVbo = 0; gridVbo = 0; iconVbo = 0; meshVbo = 0; wireEbo = 0
+            bedVbo = 0; gridVbo = 0; iconVbo = 0; meshVbo = 0
+            meshTintTexture = 0; meshTintWidth = 0; meshTintHeight = 0
             uploadedBedVer = -1L; uploadedIconVer = -1L; uploadedMeshVer = -1L; uploadedPaintVer = -1L
         }
     }
 
     companion object {
+        // OpenGL ES 3 supports 2048 texture rows, enough for the project limit at this width.
+        private const val MESH_TINT_TEXTURE_WIDTH = 1024
+        private val NO_MESH_TINTS = FloatArray(0)
         private val activeViewports: MutableSet<OpenGLViewport> =
             Collections.newSetFromMap(WeakHashMap())
 
@@ -1506,48 +1596,94 @@ precision highp float;
 layout(location = 0) in vec4 aPosition;
 layout(location = 1) in vec4 aNormal;
 layout(location = 2) in vec4 aTint;
+layout(location = 3) in vec3 aThirdPosition;
 uniform mat4 uProjectionView;
 uniform mat4 uModel;
 uniform vec4 uColor;
 uniform vec4 uCutPlane;
 uniform vec4 uCutOptions;
+uniform highp int uMeshMode;
+uniform int uStartFace;
+out vec3 vWorldPosition;
 out vec3 vNormal;
 out vec4 vColor;
 out float vCutDistance;
 out float vCutEnabled;
+flat out highp int vFace;
 void main() {
-    vec4 world = uModel * aPosition;
+    vec4 position = aPosition;
+    vec3 normal = aNormal.xyz;
+    vFace = gl_VertexID / 3;
+    if (uMeshMode == 1) {
+        position = vec4(aPosition.x, aPosition.z, -aPosition.y, 1.0);
+    } else if (uMeshMode == 2) {
+        vec3 a = aPosition.xyz;
+        vec3 b = aNormal.xyz;
+        vec3 c = aThirdPosition;
+        // A wireframe instance emits the three edges as vertex pairs 01, 12, 20.
+        int vertex = ((gl_VertexID + 1) / 2) % 3;
+        vec3 p = vertex == 0 ? a : (vertex == 1 ? b : c);
+        position = vec4(p.x, p.z, -p.y, 1.0);
+        vec3 n = cross(b - a, c - a);
+        float lengthSquared = dot(n, n);
+        n = lengthSquared > 1e-12 && !isinf(lengthSquared) ? n * inversesqrt(lengthSquared) : vec3(0, 0, 1);
+        normal = vec3(n.x, n.z, -n.y);
+        vFace = uStartFace + gl_InstanceID;
+    }
+    vec4 world = uModel * position;
     gl_Position = uProjectionView * world;
+    vWorldPosition = world.xyz;
     vCutDistance = dot(uCutPlane, world);
     vCutEnabled = uCutOptions.x;
-    mat3 normals = mat3(
-        cross(uModel[1].xyz, uModel[2].xyz),
-        cross(uModel[2].xyz, uModel[0].xyz),
-        cross(uModel[0].xyz, uModel[1].xyz)
-    );
-    vNormal = normals * aNormal.xyz;
-    vColor = aTint.a > 0.0 ? aTint : uColor;
+    vNormal = vec3(0);
+    if (uMeshMode != 1) {
+        mat3 normals = mat3(
+            cross(uModel[1].xyz, uModel[2].xyz),
+            cross(uModel[2].xyz, uModel[0].xyz),
+            cross(uModel[0].xyz, uModel[1].xyz)
+        );
+        vNormal = normals * normal;
+    }
+    vColor = uMeshMode == 0 && aTint.a > 0.0 ? aTint : uColor;
 }
 """
 
         private const val FRAGMENT_SHADER = """#version 300 es
 precision highp float;
+uniform highp int uMeshMode;
+uniform bool uHasMeshTints;
+uniform highp sampler2D uMeshTints;
+in vec3 vWorldPosition;
 in vec3 vNormal;
 in vec4 vColor;
 in float vCutDistance;
 in float vCutEnabled;
+flat in highp int vFace;
 out vec4 fragColor;
 void main() {
-    vec3 n = normalize(vNormal);
-    if (!gl_FrontFacing) n = -n;
+    vec3 n;
+    if (uMeshMode == 1) {
+        // Screen-space derivatives form a face normal pointing toward the camera on either side.
+        vec3 faceNormal = cross(dFdx(vWorldPosition), dFdy(vWorldPosition));
+        n = dot(faceNormal, faceNormal) > 0.0 ? normalize(faceNormal) : vec3(0, 1, 0);
+    } else {
+        n = normalize(vNormal);
+        if (!gl_FrontFacing) n = -n;
+    }
     float light = 0.40 + 0.60 * max(dot(n, normalize(vec3(-0.4, 0.9, 0.5))), 0.0);
-    vec3 color = vColor.rgb;
+    vec4 tint = vColor;
+    if (uHasMeshTints) {
+        ivec2 texel = ivec2(vFace % $MESH_TINT_TEXTURE_WIDTH, vFace / $MESH_TINT_TEXTURE_WIDTH);
+        vec4 paint = texelFetch(uMeshTints, texel, 0);
+        if (paint.a > 0.0) tint = paint;
+    }
+    vec3 color = tint.rgb;
     if (vCutEnabled > 0.5) {
         color = vCutDistance >= 0.0 ? vec3(0.25, 0.6, 1.0) : vec3(1.0, 0.55, 0.2);
         float width = max(fwidth(vCutDistance) * 1.3, 0.06);
         color = mix(vec3(1.0, 0.9, 0.2), color, smoothstep(width, width * 1.6, abs(vCutDistance)));
     }
-    fragColor = vec4(color * light, vColor.a);
+    fragColor = vec4(color * light, tint.a);
 }
 """
 

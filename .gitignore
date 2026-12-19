@@ -18,6 +18,8 @@ slicer_crl.pem
 .env.*
 !.env.example
 /server/slicer_token
+/server/.install.lock/
+/server/compose.override.yaml
 
 # Local checkout left by earlier versions. Not a build dependency.
 /Vendor/OpenBambooNetworking/

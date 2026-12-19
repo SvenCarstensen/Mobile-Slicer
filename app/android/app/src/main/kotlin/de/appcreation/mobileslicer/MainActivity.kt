@@ -1,5 +1,6 @@
 package de.appcreation.mobileslicer
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.system.Os
@@ -93,9 +94,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    override fun onDestroy() {
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (mobileServices?.onActivityResult(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         mobileServices?.dispose()
         mobileServices = null
-        super.onDestroy()
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

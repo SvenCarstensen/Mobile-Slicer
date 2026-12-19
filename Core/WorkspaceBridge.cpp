@@ -1,4 +1,5 @@
 #include "BambuBridge.h"
+#include "MeshLimits.hpp"
 #include "ModelEditing.hpp"
 #include "libslic3r/pchheader.hpp"
 #include "libslic3r/Model.hpp"
@@ -31,6 +32,7 @@
 #include <tbb/global_control.h>
 #include <tbb/task_arena.h>
 using namespace Slic3r;
+using namespace bs_mesh_limits;
 using json = nlohmann::json;
 std::mutex bs_engine_mutex;
 
@@ -182,7 +184,9 @@ static json adaptive_layers(const json& r) {
     object.config.set_key_value("extruder",new ConfigOptionInt(r.value("filament",1)));
     const auto box=object.raw_mesh_bounding_box();
     const double height=box.size().z();
-    if(height<=0 || height>2000 || object.mesh().its.indices.size()>600000)throw std::runtime_error("Invalid model for adaptive layers.");
+    if(height<=0 || height>2000 || object.instances.empty())throw std::runtime_error("Invalid model for adaptive layers.");
+    if (object.facets_count() > max_triangles / object.instances.size())
+        throw std::runtime_error(model_limit_error);
     object.translate(Vec3d(0,0,-box.min.z()));
     auto params=PrintObject::slicing_parameters(config,object,float(height),Vec3d::Ones());
     float quality=r.value("quality",.5f);
@@ -195,11 +199,10 @@ static json adaptive_layers(const json& r) {
 }
 // Keep the editable tablet scene inside the 3MF ZIP. The standard model remains
 // readable by desktop slicers; this extension preserves local meshes and plates.
-static constexpr size_t max_import_bytes = 100 * 1024 * 1024;
 static constexpr size_t max_archive_expanded_bytes = 256 * 1024 * 1024;
 static constexpr size_t max_archive_entries = 4096;
 static constexpr size_t max_import_volumes = 2048;
-static constexpr size_t max_import_triangles = 600000;
+static constexpr size_t max_tablet_metadata_bytes = 32 * 1024 * 1024;
 
 static void check_input_file(const std::string& path, size_t max_bytes) {
     std::error_code error;
@@ -222,7 +225,7 @@ struct ProjectZip {
         for (mz_uint i = 0; i < count; ++i) {
             mz_zip_archive_file_stat stat{};
             if (!mz_zip_reader_file_stat(&archive, i, &stat) ||
-                stat.m_uncomp_size > max_import_bytes ||
+                stat.m_uncomp_size > max_input_bytes ||
                 stat.m_uncomp_size > max_archive_expanded_bytes - expanded_bytes)
                 throw std::runtime_error("The model archive exceeds the expanded size limit.");
             expanded_bytes += stat.m_uncomp_size;
@@ -235,35 +238,45 @@ struct ProjectZip {
         mz_zip_archive_file_stat stat{};
         if(index<0 || !mz_zip_reader_file_stat(&archive,index,&stat) || stat.m_uncomp_size>limit)
             throw std::runtime_error("Missing or oversized tablet project asset");
-        size_t size=0;
-        void* data=mz_zip_reader_extract_file_to_heap(&archive,name.c_str(),&size,0);
-        if(!data) throw std::runtime_error("Damaged tablet project asset");
-        std::string result(static_cast<char*>(data),size);mz_free(data);return result;
+        std::string result(size_t(stat.m_uncomp_size), '\0');
+        if (!mz_zip_reader_extract_to_mem(&archive, mz_uint(index), result.data(), result.size(), 0))
+            throw std::runtime_error("Damaged tablet project asset");
+        return result;
     }
 };
+
+static void check_tablet_project_volume_count(const json& entries) {
+    if (!entries.is_array() || entries.size() > max_import_volumes)
+        throw std::runtime_error("The tablet project contains too many volumes.");
+}
+
+static void check_tablet_mesh_budget(const std::string& bytes, size_t& remaining_triangles) {
+    // Each volume has its own binary STL header. The ZIP budget counts all headers.
+    if (bytes.size() < binary_stl_header_bytes)
+        throw std::runtime_error("Invalid tablet project mesh.");
+    const auto* header = reinterpret_cast<const unsigned char*>(bytes.data()) + binary_stl_header_bytes - 4;
+    const size_t count = size_t(header[0]) | (size_t(header[1]) << 8) |
+                         (size_t(header[2]) << 16) | (size_t(header[3]) << 24);
+    const size_t payload_bytes = bytes.size() - binary_stl_header_bytes;
+    if (payload_bytes % binary_stl_triangle_bytes || count != payload_bytes / binary_stl_triangle_bytes || count == 0)
+        throw std::runtime_error("Invalid tablet project mesh.");
+    if (count > remaining_triangles)
+        throw std::runtime_error(project_limit_error);
+    remaining_triangles -= count;
+}
+
 static json read_tablet_project(ProjectZip& zip,const std::string& directory) {
-    auto text=zip.read("Metadata/ipad-studio.json",32*1024*1024,true);
+    auto text=zip.read("Metadata/ipad-studio.json",max_tablet_metadata_bytes,true);
     if(text.empty()) return nullptr;
     auto state=json::parse(text);
     if(state.value("version",0)!=1 && state.value("version",0)!=2) throw std::runtime_error("Unsupported tablet project version");
     const auto& entries = state.at("objects");
-    if (!entries.is_array() || entries.size() > max_import_volumes)
-        throw std::runtime_error("The tablet project contains too many volumes.");
-    json objects=json::array();size_t total=0, triangles=0;
+    check_tablet_project_volume_count(entries);
+    json objects = json::array();
+    size_t remaining_triangles = max_triangles;
     for(size_t i=0;i<entries.size();++i) {
-        auto bytes=zip.read("Metadata/ipad-object-"+std::to_string(i)+".stl",30000084);
-        total+=bytes.size();
-        if(total>max_import_bytes) throw std::runtime_error("Tablet project exceeds 100 MB");
-        // Tablet v1 and v2 exports store binary STL local meshes.
-        if (bytes.size() < 84) throw std::runtime_error("Invalid tablet project mesh.");
-        const auto* header = reinterpret_cast<const unsigned char*>(bytes.data()) + 80;
-        const size_t count = size_t(header[0]) | (size_t(header[1]) << 8) |
-                             (size_t(header[2]) << 16) | (size_t(header[3]) << 24);
-        if ((bytes.size() - 84) % 50 || count != (bytes.size() - 84) / 50 || count == 0)
-            throw std::runtime_error("Invalid tablet project mesh.");
-        if (count > max_import_triangles - triangles)
-            throw std::runtime_error("The project exceeds 600,000 triangles; simplify it before importing.");
-        triangles += count;
+        auto bytes=zip.read("Metadata/ipad-object-"+std::to_string(i)+".stl",max_input_bytes);
+        check_tablet_mesh_budget(bytes, remaining_triangles);
         auto file=directory+"/object-"+std::to_string(i)+".stl";
         std::ofstream out(file,std::ios::binary);out.write(bytes.data(),bytes.size());
         if(!out) throw std::runtime_error("Could not unpack tablet project");
@@ -301,7 +314,7 @@ static int volume_extruder(const ModelObject* object, const ModelVolume* volume)
 
 static json import_model(const json& request) {
     std::string source=request.at("path"), directory=request.at("directory");
-    check_input_file(source, max_import_bytes);
+    check_input_file(source, max_input_bytes);
     auto extension=std::filesystem::path(source).extension().string();std::transform(extension.begin(),extension.end(),extension.begin(),::tolower);
     bool is_archive = extension == ".3mf";
     if (extension == ".amf") {
@@ -388,8 +401,8 @@ static json import_model(const json& request) {
                 if (rootId.empty() && !v->is_model_part()) continue;
                 const auto count = v->mesh().its.indices.size();
                 if (count == 0) continue;
-                if (count > max_import_triangles - total)
-                    throw std::runtime_error("The project exceeds 600,000 triangles; simplify it before importing.");
+                if (count > max_triangles - total)
+                    throw std::runtime_error(project_limit_error);
                 if (outIndex >= max_import_volumes)
                     throw std::runtime_error("The project contains too many volumes.");
                 total += count;
@@ -461,14 +474,25 @@ static json write_project(const json& request) {
         params.strategy=SaveStrategy::Zip64|SaveStrategy::Silence;
         if(!store_bbs_3mf(params)) throw std::runtime_error("Could not save Orca 3MF project");
         if(request.contains("tablet")) {
-            append_project_asset(temporary,"Metadata/ipad-studio.json",request["tablet"].dump());
+            const auto& tablet = request["tablet"];
+            check_tablet_project_volume_count(tablet.at("objects"));
+            const auto metadata = tablet.dump();
+            if (metadata.size() > max_tablet_metadata_bytes)
+                throw std::runtime_error("Missing or oversized tablet project asset");
+            append_project_asset(temporary, "Metadata/ipad-studio.json", metadata);
+            size_t remaining_triangles = max_triangles;
             size_t i=0;
             for(const auto& item:request.at("objects")) {
-                std::ifstream in(item.at("localPath").get<std::string>(),std::ios::binary);
+                const auto local_path = item.at("localPath").get<std::string>();
+                check_input_file(local_path, max_input_bytes);
+                std::ifstream in(local_path, std::ios::binary);
                 if(!in) throw std::runtime_error("Cannot read local project mesh");
                 std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+                check_tablet_mesh_budget(bytes, remaining_triangles);
                 append_project_asset(temporary,"Metadata/ipad-object-"+std::to_string(i++)+".stl",bytes);
             }
+            check_input_file(temporary, max_input_bytes);
+            ProjectZip(temporary).check_import_budget();
         }
         std::filesystem::rename(temporary,path);
     } catch(...) {std::filesystem::remove(temporary);throw;}
@@ -478,7 +502,7 @@ static json preview(const json& request) {
     constexpr size_t max_segments = 3000000;
     constexpr size_t max_layers = 100000;
     const std::string path = request.at("path");
-    check_input_file(path, max_import_bytes);
+    check_input_file(path, max_input_bytes);
     GCodeProcessor processor;
     const auto check_result_budget = [&] {
         const auto& result = processor.get_result();
@@ -525,12 +549,25 @@ static json preview(const json& request) {
 }
 
 extern std::string bs_text_svg(const std::string&,double);
+static TriangleMesh read_workspace_mesh(const std::string& path) {
+    auto model = Model::read_from_file(path);
+    size_t remaining_triangles = max_triangles;
+    for (const auto* object : model.objects) {
+        const size_t instances = object->instances.size();
+        if (instances == 0) continue;
+        const size_t count = object->facets_count();
+        if (count > remaining_triangles / instances)
+            throw std::runtime_error(model_limit_error);
+        remaining_triangles -= count * instances;
+    }
+    return model.mesh();
+}
+
 static json orient_object(const json& r) {
-    auto model = Model::read_from_file(r.at("path").get<std::string>());
     orientation::OrientMesh item;
-    item.mesh = model.mesh();
+    item.mesh = read_workspace_mesh(r.at("path").get<std::string>());
     const auto box = item.mesh.bounding_box();
-    if(item.mesh.its.indices.size() < 4 || item.mesh.its.indices.size() > 600000 ||
+    if(item.mesh.its.indices.size() < 4 ||
        item.mesh.empty() || !box.min.allFinite() || !box.max.allFinite() ||
        box.size().minCoeff() < 0.000001 || std::abs(item.mesh.volume()) < 0.000001)
         throw std::runtime_error("Automatic orientation requires a solid 3D model.");
@@ -586,8 +623,7 @@ static json geometry(const json& r) {
             mesh.scale(Vec3f(1,1,height/box.size().z()));meshes.push_back(std::move(mesh));
         }
     } else {
-        auto model=Model::read_from_file(r.at("path").get<std::string>());
-        TriangleMesh mesh=model.mesh();
+        TriangleMesh mesh=read_workspace_mesh(r.at("path").get<std::string>());
         if(action=="simplify") {
             const auto target=r.at("triangles").get<int>();
             if(target<4 || target>=int(mesh.its.indices.size()))throw std::runtime_error("The target must be between 4 and the current triangle count.");
@@ -711,7 +747,9 @@ static json geometry(const json& r) {
     json result=json::array();size_t count=0;
     for(auto& mesh:meshes) {
         if(mesh.empty())continue;
-        count+=mesh.its.indices.size();if(count>600000)throw std::runtime_error("The result exceeds 600,000 triangles.");
+        if (mesh.its.indices.size() > max_triangles - count)
+            throw std::runtime_error("The result exceeds 2,097,150 triangles.");
+        count += mesh.its.indices.size();
         auto box=mesh.bounding_box();std::string path=dir+"/result-"+std::to_string(result.size())+".stl";
         if(!store_stl(path.c_str(),&mesh,true))throw std::runtime_error("Geometry could not be saved.");
         result.push_back({{"path",path},{"center",{box.center().x(),box.center().y(),box.min.z()}},{"triangles",mesh.its.indices.size()},{"volume",mesh.volume()}});

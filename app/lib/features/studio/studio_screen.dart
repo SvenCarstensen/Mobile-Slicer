@@ -15,6 +15,7 @@ import '../../domain/printer_connection.dart' show PrintHostType;
 import '../../domain/printer_models.dart';
 import 'studio_controller.dart';
 import 'settings_panel.dart';
+import 'printer_import.dart';
 import 'printer_setup_wizard.dart';
 import 'plate_toolbar.dart';
 import 'studio_icon.dart';
@@ -77,12 +78,14 @@ class _StudioScreenState extends State<StudioScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     c.addListener(_maybeTriggerFirstRunWizard);
+    c.addListener(_showImportWarning);
     if (widget.controller == null) {
       c.initialize(restoreSavedPrinter: true);
     } else {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _maybeTriggerFirstRunWizard(),
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _maybeTriggerFirstRunWizard();
+        _showImportWarning();
+      });
     }
   }
 
@@ -116,12 +119,26 @@ class _StudioScreenState extends State<StudioScreen>
     });
   }
 
+  void _showImportWarning() {
+    if (!mounted || c.busy) return;
+    final warning = c.takeImportWarning();
+    if (warning == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.tr(warning))),
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   Future<void> _openPrinterSetupWizard({required bool firstRun}) async {
     if (_wizardOpen || !mounted) return;
     _wizardOpen = true;
     try {
       final result = await showPrinterSetupWizard(
         context,
+        catalog: c.availablePrinters,
         initialPresetIds: c.configuredPrinterIds,
         initialActivePresetId: c.printer.id,
         firstRun: firstRun,
@@ -140,6 +157,7 @@ class _StudioScreenState extends State<StudioScreen>
   @override
   void dispose() {
     c.removeListener(_maybeTriggerFirstRunWizard);
+    c.removeListener(_showImportWarning);
     WidgetsBinding.instance.removeObserver(this);
     c.dispose();
     super.dispose();
@@ -389,6 +407,8 @@ class _StudioScreenState extends State<StudioScreen>
                 await share(await c.exportStl());
               case 'gcode':
                 await c.importGcode();
+              case 'printer-import':
+                await importOrcaPrinterPreset(context, c);
               case 'printers':
                 await _openPrinterSetupWizard(firstRun: false);
               case 'preferences':
@@ -416,6 +436,11 @@ class _StudioScreenState extends State<StudioScreen>
               child: Text(context.tr('Open G-code …')),
             ),
             const PopupMenuDivider(),
+            PopupMenuItem(
+              value: 'printer-import',
+              enabled: !c.busy,
+              child: Text(context.tr('Import OrcaSlicer printer preset …')),
+            ),
             PopupMenuItem(
               value: 'printers',
               child: Text(context.tr('Setup printers & nozzles …')),

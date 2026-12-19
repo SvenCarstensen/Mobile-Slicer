@@ -1,9 +1,40 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/mesh.dart';
 import 'package:plate_studio/domain/scene.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
 
 void main() {
+  test('combined mesh views preserve mirrored faces and exact bounds', () {
+    final object = SceneObject(
+      id: 'm',
+      name: 'dense',
+      mesh: MeshData.demo(),
+      scale: [-1, 0.4, 1.7],
+      position: [1, 2, 3],
+      rotation: [37, 10, 42],
+    );
+    final source = object.mesh.vertices;
+    final destination = Float32List(source.length + 2);
+    final view = Float32List.sublistView(
+      destination,
+      1,
+      destination.length - 1,
+    );
+    object.transformInto(view);
+    expect(view, orderedEquals(object.transformed()));
+    expect([destination.first, destination.last], [0.0, 0.0]);
+    final bounds = object.bounds;
+    for (var axis = 0; axis < 3; axis++) {
+      final values = [for (var i = axis; i < view.length; i += 3) view[i]]
+        ..sort();
+      expect(bounds[axis], values.first);
+      expect(bounds[axis + 3], values.last);
+    }
+    expect(() => object.transformInto(source), throwsArgumentError);
+    expect(() => object.transformInto(destination), throwsArgumentError);
+  });
   test('orientation preserves mesh, scale, metadata and footprint centre', () {
     final object = SceneObject(
       id: 'part',

@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Test
 import kotlin.math.abs
 
@@ -50,6 +52,58 @@ class PlateSceneTest {
             gizmo.enabled = true
             lastProjection = orthoProjection()
         }
+    }
+
+    @Test
+    fun maximumSizeMeshRetainsItsLastFacetForPickingAndPainting() {
+        val faceCount = PlateScene.MAX_MESH_TRIANGLES
+        val positions = FloatArray(faceCount * PlateScene.MESH_POSITION_FLOATS_PER_FACE)
+        val lastFace = floatArrayOf(-10f, -10f, 10f, 10f, -10f, 10f, 10f, 10f, 10f)
+        lastFace.copyInto(positions, positions.size - lastFace.size)
+        val scene = PlateScene().apply {
+            update(
+                mapOf(
+                    "vertices" to positions,
+                    "objects" to listOf(
+                        mapOf("id" to "overflow", "start" to 3, "count" to Int.MAX_VALUE - 1),
+                        mapOf("id" to "misaligned", "start" to 1, "count" to 3),
+                        mapOf("id" to "dense", "start" to 0, "count" to faceCount * 3),
+                    ),
+                    "paintTool" to "support",
+                ),
+                replaceMesh = true,
+            )
+            lastProjection = orthoProjection()
+        }
+        val point = Pt(520f, 500f)
+        val size = Size2D(1000f, 1000f)
+        assertEquals(2_097_150, PlateScene.MAX_MESH_TRIANGLES)
+        assertEquals(faceCount * 3, scene.meshCount)
+        assertEquals(positions.size, scene.meshPositions.limit())
+        assertFalse(scene.hasMeshTints)
+        assertEquals(faceCount - 1, scene.pick(point, size)?.facet)
+        assertEquals("dense", scene.pick(point, size)?.id)
+        scene.beginPaint(point, size)
+        assertEquals(setOf(faceCount - 1), scene.paintStroke?.faces)
+        assertEquals(1f, scene.meshTints.last(), 0f)
+        scene.cancelPaint()
+        assertFalse(scene.hasMeshTints)
+    }
+
+    @Test
+    fun oversizedAndNonFiniteMeshPayloadsAreRejected() {
+        val scene = createScene()
+        val oversized = ByteArray((PlateScene.MAX_MESH_TRIANGLES + 1) * 9 * Float.SIZE_BYTES)
+        scene.update(mapOf("vertices" to oversized), replaceMesh = true)
+        assertEquals(0, scene.meshCount)
+        val packed = ByteBuffer.allocate(9 * Float.SIZE_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        packed.asFloatBuffer().put(8, 1f)
+        scene.update(mapOf("vertices" to packed.array()), replaceMesh = true)
+        assertEquals(3, scene.meshCount)
+        assertEquals(1f, scene.modelHeight, 0f)
+        packed.asFloatBuffer().put(8, Float.NaN)
+        scene.update(mapOf("vertices" to packed.array()), replaceMesh = true)
+        assertEquals(0, scene.meshCount)
     }
 
     private fun bedArea(scene: PlateScene): Float {
@@ -216,12 +270,12 @@ class PlateSceneTest {
         assertNotNull(scene.paintStroke)
         assertTrue(scene.paintStroke!!.faces.isNotEmpty())
         val tintedFace = scene.paintStroke!!.faces.first()
-        val alphaIdx = tintedFace * 3 * PlateScene.FLOATS_PER_VERTEX + 11
-        assertEquals(1f, scene.meshVertices[alphaIdx], 0.001f)
+        val alphaIdx = tintedFace * PlateScene.MESH_TINT_FLOATS_PER_FACE + 3
+        assertEquals(1f, scene.meshTints[alphaIdx], 0.001f)
 
         scene.cancelPaint()
         assertNull(scene.paintStroke)
-        assertEquals(0f, scene.meshVertices[alphaIdx], 0.001f)
+        assertEquals(0f, scene.meshTints[alphaIdx], 0.001f)
     }
 
     @Test

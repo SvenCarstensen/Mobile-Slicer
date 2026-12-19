@@ -2,6 +2,8 @@ package de.appcreation.mobileslicer
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.util.BitSet
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
@@ -77,15 +79,23 @@ data class ObjectRange(
     val rotationDeg: Vec3?,
     val bounds: FloatArray?,
     val paint: Map<String, List<Pair<Int, Int>>>,
-)
+) {
+    fun isValidFor(vertexCount: Int): Boolean =
+        start >= 0 && start <= vertexCount && start % 3 == 0 &&
+            count > 0 && count <= vertexCount - start && count % 3 == 0
+}
 
 /**
  * Platform-independent 3D scene state for the build plate, meshes, camera, picking,
  * painting, object movement, transform/cut gizmos, and label projection.
- * Interleaved vertex stride is 12 floats: position(4), normal(4), tint(4).
+ * Bed and grid vertices interleave position, normal, and tint. Meshes retain packed triangle positions.
  */
 class PlateScene {
     companion object {
+        // A binary STL uses an 84-byte header and 50 bytes per triangle.
+        internal const val MAX_MESH_TRIANGLES = (100 * 1024 * 1024 - 84) / 50
+        internal const val MESH_POSITION_FLOATS_PER_FACE = 9
+        internal const val MESH_TINT_FLOATS_PER_FACE = 4
         const val FLOATS_PER_VERTEX = 12
         const val FLOATS_PER_ICON_VERTEX = 6 // x, y, z, u, v, alpha
         val PLATE_ACTIONS = arrayOf("remove", "orient", "arrange", "lock", "settings")
@@ -102,7 +112,7 @@ class PlateScene {
 
     fun filamentColorFor(oneBasedFilament: Int): Vec4 {
         val palette = if (filamentColors.isNotEmpty()) filamentColors else FILAMENT_COLORS
-        return palette[max(0, oneBasedFilament - 1) % palette.size]
+        return palette[(max(1, oneBasedFilament) - 1) % palette.size]
     }
 
     fun updateFilamentColors(raw: Any?) {
@@ -128,10 +138,18 @@ class PlateScene {
     var bedCount: Int = 0
     var gridVertices: FloatArray = FloatArray(0)
     var gridCount: Int = 0
-    var meshVertices: FloatArray = FloatArray(0)
+    internal var meshPositions: FloatBuffer = FloatBuffer.allocate(0)
+        private set
+    internal var meshTints: FloatArray = FloatArray(0)
+        private set
+    private val tintedMeshFaces = BitSet()
+    internal val hasMeshTints: Boolean
+        get() = !tintedMeshFaces.isEmpty
     var meshCount: Int = 0
+        private set
 
-    var ranges: List<ObjectRange> = emptyList()
+    internal var ranges: List<ObjectRange> = emptyList()
+        private set
     var selected: String? = null
     var selectedIds: Set<String> = emptySet()
     var showLabels: Boolean = false
@@ -174,7 +192,14 @@ class PlateScene {
     }
 
     fun update(args: Map<*, *>, replaceMesh: Boolean) {
-        cancelPaint()
+        if (replaceMesh) {
+            meshPositions = FloatBuffer.allocate(0)
+            meshTints = FloatArray(0)
+            tintedMeshFaces.clear()
+            meshCount = 0
+            modelHeight = 0f
+            labelAnchors = emptyList()
+        }
         configurePainting(args)
         cancelMove()
         gizmo.cancel()
@@ -241,95 +266,77 @@ class PlateScene {
         if (!replaceMesh) return
 
         (args["revision"] as? Number)?.toInt()?.let { revision = it }
-        meshVertices = FloatArray(0)
-        meshCount = 0
-        modelHeight = 0f
-        labelAnchors = emptyList()
-
-        val rawFloats = extractVertexFloats(args["vertices"])
-        if (rawFloats == null || rawFloats.isEmpty() || rawFloats.size % 9 != 0 || rawFloats.size > 600_000 * 9) {
-            meshVersion++
-            if (!cameraInitialized || prevPlateCount != plateCount || bedSizeChanged) resetCamera()
-            return
-        }
-
-        val triCount = rawFloats.size / 9
-        val out = FloatArray(triCount * 3 * FLOATS_PER_VERTEX)
-        var outIdx = 0
-        var maxH = 0f
-        for (tri in 0 until triCount) {
-            val base = tri * 9
-            val p0x = rawFloats[base]; val p0y = rawFloats[base + 2]; val p0z = -rawFloats[base + 1]
-            val p1x = rawFloats[base + 3]; val p1y = rawFloats[base + 5]; val p1z = -rawFloats[base + 4]
-            val p2x = rawFloats[base + 6]; val p2y = rawFloats[base + 8]; val p2z = -rawFloats[base + 7]
-            if (p0y > maxH) maxH = p0y
-            if (p1y > maxH) maxH = p1y
-            if (p2y > maxH) maxH = p2y
-
-            val e1x = p1x - p0x; val e1y = p1y - p0y; val e1z = p1z - p0z
-            val e2x = p2x - p0x; val e2y = p2y - p0y; val e2z = p2z - p0z
-            var nx = e1y * e2z - e1z * e2y
-            var ny = e1z * e2x - e1x * e2z
-            var nz = e1x * e2y - e1y * e2x
-            val nLenSq = nx * nx + ny * ny + nz * nz
-            if (nLenSq > 1e-12f) {
-                val invLen = 1f / kotlin.math.sqrt(nLenSq)
-                nx *= invLen; ny *= invLen; nz *= invLen
-            } else {
-                nx = 0f; ny = 1f; nz = 0f
+        val positions = extractMeshPositions(args["vertices"])
+        if (positions != null) {
+            var height = 0f
+            var valid = true
+            for (offset in 0 until positions.limit() step 3) {
+                val x = positions[offset]
+                val y = positions[offset + 1]
+                val z = positions[offset + 2]
+                if (!x.isFinite() || !y.isFinite() || !z.isFinite()) {
+                    valid = false
+                    break
+                }
+                height = max(height, z)
             }
+            if (valid) {
+                meshPositions = positions
+                meshCount = positions.limit() / 3
+                modelHeight = height
+                updatePaintColors()
 
-            // Vertex 0
-            out[outIdx++] = p0x; out[outIdx++] = p0y; out[outIdx++] = p0z; out[outIdx++] = 1f
-            out[outIdx++] = nx; out[outIdx++] = ny; out[outIdx++] = nz; out[outIdx++] = 0f
-            out[outIdx++] = 0f; out[outIdx++] = 0f; out[outIdx++] = 0f; out[outIdx++] = 0f
-            // Vertex 1
-            out[outIdx++] = p1x; out[outIdx++] = p1y; out[outIdx++] = p1z; out[outIdx++] = 1f
-            out[outIdx++] = nx; out[outIdx++] = ny; out[outIdx++] = nz; out[outIdx++] = 0f
-            out[outIdx++] = 0f; out[outIdx++] = 0f; out[outIdx++] = 0f; out[outIdx++] = 0f
-            // Vertex 2
-            out[outIdx++] = p2x; out[outIdx++] = p2y; out[outIdx++] = p2z; out[outIdx++] = 1f
-            out[outIdx++] = nx; out[outIdx++] = ny; out[outIdx++] = nz; out[outIdx++] = 0f
-            out[outIdx++] = 0f; out[outIdx++] = 0f; out[outIdx++] = 0f; out[outIdx++] = 0f
-        }
-        modelHeight = maxH
-        meshVertices = out
-        meshCount = triCount * 3
-        updatePaintColors()
-
-        val anchors = ArrayList<ObjectLabelAnchor>()
-        for (range in ranges) {
-            if (range.start < 0 || range.count <= 0 || range.start + range.count > meshCount) continue
-            var minX = Float.POSITIVE_INFINITY; var minY = Float.POSITIVE_INFINITY; var minZ = Float.POSITIVE_INFINITY
-            var maxX = Float.NEGATIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY; var maxZ = Float.NEGATIVE_INFINITY
-            for (v in range.start until range.start + range.count) {
-                val off = v * FLOATS_PER_VERTEX
-                val vx = out[off]; val vy = out[off + 1]; val vz = out[off + 2]
-                if (vx < minX) minX = vx; if (vy < minY) minY = vy; if (vz < minZ) minZ = vz
-                if (vx > maxX) maxX = vx; if (vy > maxY) maxY = vy; if (vz > maxZ) maxZ = vz
+                val anchors = ArrayList<ObjectLabelAnchor>()
+                for (range in ranges) {
+                    if (!range.isValidFor(meshCount)) continue
+                    var minX = Float.POSITIVE_INFINITY
+                    var minY = Float.POSITIVE_INFINITY
+                    var minZ = Float.POSITIVE_INFINITY
+                    var maxX = Float.NEGATIVE_INFINITY
+                    var maxY = Float.NEGATIVE_INFINITY
+                    var maxZ = Float.NEGATIVE_INFINITY
+                    for (v in range.start until range.start + range.count) {
+                        val off = v * 3
+                        val x = positions[off]
+                        val y = positions[off + 2]
+                        val z = -positions[off + 1]
+                        minX = min(minX, x)
+                        minY = min(minY, y)
+                        minZ = min(minZ, z)
+                        maxX = max(maxX, x)
+                        maxY = max(maxY, y)
+                        maxZ = max(maxZ, z)
+                    }
+                    val centre = Vec3((minX + maxX) / 2f, (minY + maxY) / 2f, (minZ + maxZ) / 2f)
+                    anchors.add(ObjectLabelAnchor(range.id, range.name, range.plate, centre))
+                }
+                labelAnchors = anchors
             }
-            anchors.add(
-                ObjectLabelAnchor(
-                    range.id,
-                    range.name,
-                    range.plate,
-                    Vec3((minX + maxX) / 2f, (minY + maxY) / 2f, (minZ + maxZ) / 2f),
-                ),
-            )
         }
-        labelAnchors = anchors
         meshVersion++
         if (!cameraInitialized || prevPlateCount != plateCount || bedSizeChanged) resetCamera()
     }
 
-    private fun extractVertexFloats(raw: Any?): FloatArray? = when (raw) {
-        is FloatArray -> raw
-        is ByteArray -> {
-            if (raw.size % 4 != 0) return null
-            val fb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
-            FloatArray(fb.remaining()).also { fb.get(it) }
+    private fun extractMeshPositions(raw: Any?): FloatBuffer? {
+        val positions = when (raw) {
+            is FloatArray -> FloatBuffer.wrap(raw)
+            is ByteArray -> {
+                if (raw.size % Float.SIZE_BYTES != 0) return null
+                ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+            }
+            else -> return null
         }
-        else -> null
+        val count = positions.limit()
+        if (count == 0 || count % MESH_POSITION_FLOATS_PER_FACE != 0 ||
+            count / MESH_POSITION_FLOATS_PER_FACE > MAX_MESH_TRIANGLES
+        ) return null
+        return positions
+    }
+
+    private fun meshRangeInt(raw: Any?): Int = when (raw) {
+        is Int -> raw
+        is Long -> if (raw in 0L..Int.MAX_VALUE.toLong()) raw.toInt() else -1
+        else -> -1
     }
 
     private fun parseRange(map: Map<*, *>?): ObjectRange? {
@@ -337,8 +344,8 @@ class PlateScene {
         val id = map["id"] as? String ?: return null
         val name = map["name"] as? String ?: ""
         val plate = (map["plate"] as? Number)?.toInt() ?: activePlate
-        val start = (map["start"] as? Number)?.toInt() ?: 0
-        val count = (map["count"] as? Number)?.toInt() ?: 0
+        val start = meshRangeInt(map["start"])
+        val count = meshRangeInt(map["count"])
         val filament = (map["filament"] as? Number)?.toInt() ?: 1
         val volumeType = map["volumeType"] as? String ?: "part"
 
@@ -704,54 +711,69 @@ class PlateScene {
     private fun ray(point: Pt, size: Size2D): Pair<Vec3, Vec3>? =
         GizmoProjection(lastProjection, size).ray(point)
 
+    private fun loadWorldTriangle(vertex: Int, model: FloatArray, triangle: FloatArray) {
+        var offset = vertex * 3
+        for (i in triangle.indices step 3) {
+            val x = meshPositions[offset]
+            val y = meshPositions[offset + 2]
+            val z = -meshPositions[offset + 1]
+            triangle[i] = model[0] * x + model[4] * y + model[8] * z + model[12]
+            triangle[i + 1] = model[1] * x + model[5] * y + model[9] * z + model[13]
+            triangle[i + 2] = model[2] * x + model[6] * y + model[10] * z + model[14]
+            offset += 3
+        }
+    }
+
     fun pick(point: Pt, size: Size2D, paintableOnly: Boolean = false, activePlateOnly: Boolean = false): MeshHit? {
         if (meshCount <= 0) return null
         val (origin, direction) = ray(point, size) ?: return null
         var closest = Float.POSITIVE_INFINITY
-        var hit: MeshHit? = null
-        val verts = meshVertices
+        var hitRange: ObjectRange? = null
+        var hitFacet = 0
+        val triangle = FloatArray(9)
 
         for (range in ranges) {
             if (activePlateOnly && range.plate != activePlate) continue
             if (paintableOnly && (range.volumeType != "part" || range.plate != activePlate)) continue
-            if (range.start < 0 || range.count < 3 || range.start + range.count > meshCount) continue
-            val model = modelMatrix(range.id)
+            if (!range.isValidFor(meshCount)) continue
+            val model = modelMatrix(range.id).m
+            for (i in range.start until range.start + range.count step 3) {
+                loadWorldTriangle(i, model, triangle)
+                val ax = triangle[0]
+                val ay = triangle[1]
+                val az = triangle[2]
+                val e1x = triangle[3] - ax
+                val e1y = triangle[4] - ay
+                val e1z = triangle[5] - az
+                val e2x = triangle[6] - ax
+                val e2y = triangle[7] - ay
+                val e2z = triangle[8] - az
+                val hx = direction.y * e2z - direction.z * e2y
+                val hy = direction.z * e2x - direction.x * e2z
+                val hz = direction.x * e2y - direction.y * e2x
+                val det = e1x * hx + e1y * hy + e1z * hz
+                if (abs(det) < 0.000001f) continue
 
-            fun transformedVertex(index: Int): Vec3 {
-                val off = index * FLOATS_PER_VERTEX
-                val p = model * Vec4(verts[off], verts[off + 1], verts[off + 2], verts[off + 3])
-                return Vec3(p.x, p.y, p.z)
-            }
-
-            var i = range.start
-            val end = range.start + range.count
-            while (i + 2 < end) {
-                val a = transformedVertex(i)
-                val b = transformedVertex(i + 1)
-                val c = transformedVertex(i + 2)
-                val e1 = b - a
-                val e2 = c - a
-                val h = direction.cross(e2)
-                val det = e1.dot(h)
-                if (abs(det) >= 0.000001f) {
-                    val s = origin - a
-                    val u = s.dot(h) / det
-                    if (u in 0f..1f) {
-                        val q = s.cross(e1)
-                        val v = direction.dot(q) / det
-                        if (v >= 0f && u + v <= 1f) {
-                            val t = e2.dot(q) / det
-                            if (t > 0f && t < closest) {
-                                closest = t
-                                hit = MeshHit(range.id, origin + direction * t, (i - range.start) / 3, range.plate)
-                            }
-                        }
-                    }
+                val sx = origin.x - ax
+                val sy = origin.y - ay
+                val sz = origin.z - az
+                val u = (sx * hx + sy * hy + sz * hz) / det
+                if (u !in 0f..1f) continue
+                val qx = sy * e1z - sz * e1y
+                val qy = sz * e1x - sx * e1z
+                val qz = sx * e1y - sy * e1x
+                val v = (direction.x * qx + direction.y * qy + direction.z * qz) / det
+                if (v < 0f || u + v > 1f) continue
+                val t = (e2x * qx + e2y * qy + e2z * qz) / det
+                if (t > 0f && t < closest) {
+                    closest = t
+                    hitRange = range
+                    hitFacet = (i - range.start) / 3
                 }
-                i += 3
             }
         }
-        return hit
+        val range = hitRange ?: return null
+        return MeshHit(range.id, origin + direction * closest, hitFacet, range.plate)
     }
 
     fun configurePainting(args: Map<*, *>) {
@@ -770,76 +792,93 @@ class PlateScene {
         if (paintTool == "none") return
         val hit = pick(point, size, paintableOnly = true) ?: return
         paintStroke = PaintStroke(id = hit.id, revision = revision, tool = paintTool, value = paintValue)
-        continuePaint(point, size)
+        paintHit(hit, point, size)
     }
 
     fun continuePaint(point: Pt, size: Size2D) {
-        val stroke = paintStroke ?: return
+        if (paintStroke == null) return
         val hit = pick(point, size, paintableOnly = true) ?: return
+        paintHit(hit, point, size)
+    }
+
+    private fun paintHit(hit: MeshHit, point: Pt, size: Size2D) {
+        val stroke = paintStroke ?: return
         if (hit.id != stroke.id) return
-        val range = ranges.firstOrNull { it.id == hit.id } ?: return
+        val range = ranges.firstOrNull { it.id == hit.id && it.isValidFor(meshCount) } ?: return
         val (_, rayDir) = ray(point, size) ?: return
-        val verts = meshVertices
-        val model = modelMatrix(hit.id)
-        stroke.faces.add(hit.facet)
+        val model = modelMatrix(hit.id).m
+        val triangle = FloatArray(9)
         val radiusSq = brushRadius * brushRadius
 
-        fun transformedVertex(index: Int): Vec3 {
-            val off = index * FLOATS_PER_VERTEX
-            val p = model * Vec4(verts[off], verts[off + 1], verts[off + 2], verts[off + 3])
-            return Vec3(p.x, p.y, p.z)
-        }
+        stroke.faces.add(hit.facet)
+        for (i in range.start until range.start + range.count step 3) {
+            loadWorldTriangle(i, model, triangle)
+            val dx = (triangle[0] + triangle[3] + triangle[6]) / 3f - hit.point.x
+            val dy = (triangle[1] + triangle[4] + triangle[7]) / 3f - hit.point.y
+            val dz = (triangle[2] + triangle[5] + triangle[8]) / 3f - hit.point.z
+            if (dx * dx + dy * dy + dz * dz > radiusSq) continue
 
-        var i = range.start
-        val end = range.start + range.count
-        while (i + 2 < end) {
-            val a = transformedVertex(i)
-            val b = transformedVertex(i + 1)
-            val c = transformedVertex(i + 2)
-            val centre = (a + b + c) / 3f
-            if ((b - a).cross(c - a).dot(rayDir) < 0f && centre.distanceSq(hit.point) <= radiusSq) {
+            val e1x = triangle[3] - triangle[0]
+            val e1y = triangle[4] - triangle[1]
+            val e1z = triangle[5] - triangle[2]
+            val e2x = triangle[6] - triangle[0]
+            val e2y = triangle[7] - triangle[1]
+            val e2z = triangle[8] - triangle[2]
+            val nx = e1y * e2z - e1z * e2y
+            val ny = e1z * e2x - e1x * e2z
+            val nz = e1x * e2y - e1y * e2x
+            if (nx * rayDir.x + ny * rayDir.y + nz * rayDir.z < 0f) {
                 stroke.faces.add((i - range.start) / 3)
             }
-            i += 3
         }
         updatePaintColors()
     }
 
     fun updatePaintColors() {
         if (meshCount <= 0) return
-        val verts = meshVertices
+        val hadTints = hasMeshTints
+        var face = tintedMeshFaces.nextSetBit(0)
+        while (face >= 0) {
+            val off = face * MESH_TINT_FLOATS_PER_FACE
+            meshTints.fill(0f, off, off + MESH_TINT_FLOATS_PER_FACE)
+            face = tintedMeshFaces.nextSetBit(face + 1)
+        }
+        tintedMeshFaces.clear()
+
         val tool = if (paintTool == "none") "material" else paintTool
         val stroke = paintStroke
-
+        val added = Vec4(0.15f, 0.9f, 0.45f, 1f)
+        val removed = Vec4(1f, 0.2f, 0.2f, 1f)
         for (range in ranges) {
-            if (range.start < 0 || range.count <= 0 || range.start + range.count > meshCount) continue
-            val marks = HashMap<Int, Int>()
-            range.paint[tool]?.forEach { (face, state) -> marks[face] = state }
-            if (stroke != null && stroke.id == range.id) {
-                for (face in stroke.faces) marks[face] = stroke.value
-            }
-            var i = range.start
-            val end = range.start + range.count
-            while (i + 2 < end) {
-                val state = marks[(i - range.start) / 3] ?: 0
+            if (!range.isValidFor(meshCount)) continue
+            val first = range.start / 3
+            val count = range.count / 3
+            fun tintFace(facet: Int, state: Int) {
+                if (facet !in 0 until count) return
+                if (meshTints.isEmpty()) {
+                    if (state == 0) return
+                    meshTints = FloatArray(meshCount / 3 * MESH_TINT_FLOATS_PER_FACE)
+                }
                 val tint = when {
                     state == 0 -> Vec4.ZERO
                     tool == "material" -> filamentColorFor(state)
-                    state == 1 -> Vec4(0.15f, 0.9f, 0.45f, 1f)
-                    else -> Vec4(1f, 0.2f, 0.2f, 1f)
+                    state == 1 -> added
+                    else -> removed
                 }
-                val limit = min(i + 3, meshCount)
-                for (j in i until limit) {
-                    val off = j * FLOATS_PER_VERTEX + 8
-                    verts[off] = tint.x
-                    verts[off + 1] = tint.y
-                    verts[off + 2] = tint.z
-                    verts[off + 3] = tint.w
-                }
-                i += 3
+                val index = first + facet
+                val off = index * MESH_TINT_FLOATS_PER_FACE
+                meshTints[off] = tint.x
+                meshTints[off + 1] = tint.y
+                meshTints[off + 2] = tint.z
+                meshTints[off + 3] = tint.w
+                tintedMeshFaces.set(index, state != 0)
+            }
+            range.paint[tool]?.forEach { (facet, state) -> tintFace(facet, state) }
+            if (stroke != null && stroke.id == range.id) {
+                for (facet in stroke.faces) tintFace(facet, stroke.value)
             }
         }
-        paintVersion++
+        if (hadTints || hasMeshTints) paintVersion++
     }
 
     fun isSelectedObjectAt(point: Pt, size: Size2D): Boolean {

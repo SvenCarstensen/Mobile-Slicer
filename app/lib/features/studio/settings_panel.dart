@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:plate_studio/l10n/strings.dart';
 import 'multicolor_dialogs.dart';
 import 'printer_connection_dialog.dart';
+import 'printer_import.dart';
 import 'printer_picker.dart';
 import 'printer_setup_wizard.dart';
 import 'studio_controller.dart';
@@ -565,6 +566,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
     if (!mounted) return;
     final result = await showPrinterSetupWizard(
       context,
+      catalog: c.availablePrinters,
       initialPresetIds: c.configuredPrinterIds,
       initialActivePresetId: c.printer.id,
       firstRun: false,
@@ -573,6 +575,70 @@ class _SettingsPanelState extends State<SettingsPanel> {
       await c.applyPrinterSetup(
         result.selectedPresetIds,
         activePresetId: result.activePresetId,
+      );
+    }
+  }
+
+  Future<void> _openPrinterPicker() async {
+    var openSetup = false;
+    var openImport = false;
+    final selected = await showPrinterPicker(
+      context,
+      c.printer,
+      catalog: c.availablePrinters,
+      configured: c.configuredPrinters,
+      onConfigurePrinters: () => openSetup = true,
+      onImportPrinterPreset: () => openImport = true,
+    );
+    if (!mounted) return;
+    if (openSetup) {
+      await _openPrinterSetup();
+    } else if (openImport) {
+      await importOrcaPrinterPreset(context, c);
+    } else if (selected != null) {
+      await c.changePrinter(selected);
+    }
+  }
+
+  Future<void> _removeImportedPrinter(BuildContext settingsContext) async {
+    final printer = c.printer;
+    final hasConnection = c.activePrinterConnection != null;
+    final confirmed = await showDialog<bool>(
+      context: settingsContext,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Remove imported printer')),
+        scrollable: true,
+        content: Text(
+          hasConnection
+              ? context.tr(
+                  'Remove the Wi-Fi connection for this printer before deleting its preset.',
+                )
+              : context.tr('Remove the imported preset “{0}”?', [
+                  printer.presetName,
+                ]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(context.tr(hasConnection ? 'Close' : 'Cancel')),
+          ),
+          if (!hasConnection)
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(context.tr('Remove imported printer')),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true || c.printer.id != printer.id) return;
+    try {
+      await c.removeImportedPrinter();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.tr('Could not remove the imported printer.')),
+        ),
       );
     }
   }
@@ -813,22 +879,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
                     children: [
                       Expanded(
                         child: _comboBox(
-                          onTap: c.busy
-                              ? null
-                              : () async {
-                                  var openSetup = false;
-                                  final selected = await showPrinterPicker(
-                                    context,
-                                    c.printer,
-                                    configured: c.configuredPrinters,
-                                    onConfigurePrinters: () => openSetup = true,
-                                  );
-                                  if (openSetup && context.mounted) {
-                                    await _openPrinterSetup();
-                                  } else if (selected != null) {
-                                    await c.changePrinter(selected);
-                                  }
-                                },
+                          onTap: c.busy ? null : _openPrinterPicker,
                           child: Row(
                             children: [
                               const Icon(
@@ -1366,6 +1417,24 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 ),
               ),
               actions: [
+                if (!isFilament) ...[
+                  TextButton(
+                    onPressed: c.busy
+                        ? null
+                        : () {
+                            Navigator.pop(context);
+                            importOrcaPrinterPreset(this.context, c);
+                          },
+                    child: Text(context.tr('Import OrcaSlicer printer preset …')),
+                  ),
+                  if (c.printerIsImported)
+                    TextButton(
+                      onPressed: c.busy
+                          ? null
+                          : () => _removeImportedPrinter(context),
+                      child: Text(context.tr('Remove imported printer')),
+                    ),
+                ],
                 TextButton(
                   onPressed: () => Navigator.pop(context),
                   child: Text(context.tr('Close')),

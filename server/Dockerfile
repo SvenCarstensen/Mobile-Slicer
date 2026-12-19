@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
-# Build the engine locally from the pinned source before this image.
-FROM mobile-slicer-engine:local AS source
+# server/build.sh builds the engine for the requested Linux architecture first.
+ARG ENGINE_IMAGE=mobile-slicer-engine:local
+FROM ${ENGINE_IMAGE} AS source
 WORKDIR /source/mobile-slicer
 # Dockerfile.dockerignore is a positive list. Never add runtime keys, .env,
 # personal projects, repository metadata or local build folders to this layer.
@@ -15,11 +16,14 @@ RUN cp Core/generated/BambuFilamentIds.hpp /tmp/BambuFilamentIds.hpp \
  && cp /opt/engine/sources/* Build/downloads/ \
  && tar -C /source -czf /tmp/slicer-source.tar.gz mobile-slicer
 
-FROM mobile-slicer-engine:local
-LABEL org.opencontainers.image.title="Mobile Slicer server" \
+FROM ${ENGINE_IMAGE}
+ARG SERVER_VERSION=development
+LABEL org.opencontainers.image.version="${SERVER_VERSION}" \
+      org.opencontainers.image.source="https://github.com/SvenCarstensen/Mobile-Slicer" \
+      org.opencontainers.image.title="Mobile Slicer server" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=source /tmp/slicer-source.tar.gz /opt/slicer-source.tar.gz
-COPY server/protocol.py server/service.py server/worker.py /opt/server/
+COPY server/protocol.py server/service.py server/worker.py server/smoke_test.py /opt/server/
 COPY --from=source /source/mobile-slicer/app/assets/profiles/*.json /opt/slicer-assets/
 COPY --from=source /source/mobile-slicer/app/assets/l10n/*.json /opt/slicer-assets/
 COPY --from=source /source/mobile-slicer/server/fields.json /opt/slicer-assets/

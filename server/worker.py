@@ -13,8 +13,9 @@ import threading
 import zipfile
 
 from protocol import (
-    MAX_INPUT_FILE, MAX_METADATA, MAX_OBJECTS, MAX_OUTPUT, MAX_RESULT, MIB,
-    RequestError, check_settings, decode_json, encode_json,
+    MAX_INPUT_FILE, MAX_MESH_TRIANGLES, MAX_METADATA, MAX_OBJECTS, MAX_OUTPUT, MAX_RESULT,
+    MESH_TRIANGLE_LIMIT_ERROR, MIB, SLICE_TRIANGLE_BYTES, RequestError, check_settings,
+    decode_json, encode_json,
 )
 
 ENGINE_PREFIX = "OrcaSlicer 2.5.4"
@@ -78,11 +79,20 @@ class Engine:
         return response["result"]
 
     def slice(self, request, output, progress_file):
-        vertices = array.array("f")
+        vertices = array.array("f", [0.0])
         if vertices.itemsize != 4:
             raise NativeError("This worker needs a 32-bit native float.")
         with open(request["vertices"], "rb") as file:
-            vertices.fromfile(file, os.fstat(file.fileno()).st_size // 4)
+            size = os.fstat(file.fileno()).st_size
+            triangle_count, extra_bytes = divmod(size, SLICE_TRIANGLE_BYTES)
+            if not triangle_count or extra_bytes:
+                raise NativeError("Invalid triangle buffer.")
+            if triangle_count > MAX_MESH_TRIANGLES:
+                raise NativeError(MESH_TRIANGLE_LIMIT_ERROR)
+            # Read directly into the native float array, avoiding a second full-size buffer.
+            vertices *= size // vertices.itemsize
+            if file.readinto(vertices) != size:
+                raise NativeError("Incomplete triangle buffer.")
         if sys.byteorder == "big":
             vertices.byteswap()
         buffer = (ctypes.c_float * len(vertices)).from_buffer(vertices)
@@ -105,7 +115,7 @@ class Engine:
         try:
             reporter.start()
             code = self.library.bs_job_run(
-                job, buffer, len(vertices) // 9, os.fsencode(request["profile"]),
+                job, buffer, triangle_count, os.fsencode(request["profile"]),
                 options, os.fsencode(output),
             )
             if code:

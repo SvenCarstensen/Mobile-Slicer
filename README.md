@@ -8,7 +8,9 @@ Open the link on your iPad. No email invitation is needed. If you see “Loading
 
 A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**.
 
-**Unreleased architecture change.** The current source uses a [self-hosted Docker server](server/README.md) for OrcaSlicer 2.5.4. Earlier published downloads retain their original behavior. No desktop app is required.
+**[Download Mobile Slicer 0.4.2 for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2/Mobile-Slicer-0.4.2-17-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2)
+
+Android slices on the tablet by default. You can also use a [self-hosted Docker server](server/README.md) with OrcaSlicer 2.5.4. The iPad builds from this source require the server for slicing. Earlier TestFlight builds retain their original behavior. No desktop app is required.
 
 | Build | Slicing and model processing | Printer connections |
 | --- | --- | --- |
@@ -16,13 +18,13 @@ A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or l
 | Community iPad client | Server required for the engine, bundled profile catalog | Direct Bambu Lab LAN and HTTP hosts |
 | Community Android client | On-device by default. Remote slicing is optional. Model editing stays on the tablet | Direct Bambu Lab LAN and HTTP hosts |
 
-Install the server from the same revision, then open **Settings → Slicing server**. Enter the server URL and access token, test the connection and save it. A remote server receives the model and print settings and generates the machine instructions. Use a server you trust. See [privacy](docs/privacy.md) and [licensing](LICENSING.md).
+Use the [prebuilt Docker package for an Intel or AMD NAS](server/README.md#deploy-the-prebuilt-package-on-an-intel-or-amd-nas) or [build the matching server from source](server/README.md#build-from-source). Run the included 20 mm cube check on the server, then open **Settings → Slicing server**. Enter the server URL and access token, test the connection and save it. A remote server receives the model and print settings and generates the machine instructions. Use a server you trust. See [privacy](docs/privacy.md) and [licensing](LICENSING.md).
 
 Both the iPad and Android tablet platform integrations are implemented in this repository. The 0.4.2 interface supports **English, German, French and Spanish**. Documentation is in English.
 
 ## Early development snapshot — testers wanted
 
-**In preparation · 0.4.2** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
+**Android 0.4.2 (17)** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
 
 **Version 0.4.1** fixes issues with 3MF modifier settings and closing editing dialogs. This is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was used to check slicing and layer preview in 0.4.0. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
@@ -68,7 +70,9 @@ The table describes the community builds. The independent iPad client also suppo
 
 The requested **P1S, P2S, X1 Carbon, H2D, H3C, A1, and A1 mini** are in the preset catalog alongside the full registered OrcaSlicer 2.5.4 FFF catalog (**1,209 printer/nozzle profiles** in total, including multi-toolhead machines such as **Snapmaker U1**, **Prusa CORE One INDX**, **Prusa XL**, and IDEX models), with a searchable manufacturer/printer/nozzle selector and first-run setup wizard. Multi-color capabilities (fixed physical toolheads, dynamic AMS/MMU/CFS/ACE slots, or single-color) are read directly from each OrcaSlicer machine profile. This does not claim physical validation of every printer. Device capabilities also depend on model, firmware, and LAN/Developer Mode settings.
 
-Current resource limits: 600,000 triangles per project, import files up to 100 MB, Boolean operations up to 300,000 input triangles, and up to three million preview segments. External desktop post-processing programs are not executed on iPadOS or Android.
+**Local printer presets.** Open the printer picker and choose **Import OrcaSlicer printer preset …** to review a desktop `.json` or `.orca_printer` bundle. The app saves the selected printer as a separate copy of a matching catalog printer and nozzle. Review the machine start and end G-code before using a preset with custom firmware. See the [import guide](docs/user-guide.md#import-a-desktop-printer-preset) for supported settings and limits.
+
+**Large models.** The app preserves up to 2,097,150 triangles per project and displays a performance notice starting at 500,000 triangles. There is no automatic simplification. Each input file can be up to 100 MiB. Archive limits, the 300,000-triangle Boolean operation limit and the three-million-segment preview limit still apply. Remote slicing of large models requires the matching Docker image.
 
 Details: [Desktop parity and validation](docs/desktop-parity.md) · [User guide and workflows](docs/user-guide.md).
 

@@ -38,7 +38,12 @@
 !server/Engine.Dockerfile
 !server/Engine.Dockerfile.dockerignore
 !server/compose.yaml
+!server/compose.macvlan.yaml.example
 !server/install.sh
+!server/build.sh
+!server/package.py
+!server/smoke_test.py
+!server/nginx.conf.example
 !server/README.md
 !server/LICENSE
 !server/fields.json

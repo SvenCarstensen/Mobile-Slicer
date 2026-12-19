@@ -187,7 +187,7 @@ class ServiceTest(unittest.TestCase):
         self.assertFalse((self.jobs.root / identifier / "inputs").exists())
         self.remove(identifier)
 
-    def test_active_admission_cancel_timeout_crash_and_expiry(self):
+    def test_active_admission_cancel_timeout_expiry_and_worker_exit_recovery(self):
         slow = {"operation": "geometry", "action": "cylinder"}
         job = self.submit(slow)
         self.assertEqual(self.request("POST", "/v1/jobs", framed(slow), BINARY)[0], 503)
@@ -201,8 +201,12 @@ class ServiceTest(unittest.TestCase):
             time.sleep(.05)
         self.assertEqual(self.status(job)[0], 404)
         job = self.submit({"operation": "geometry", "action": "sphere"})
-        self.assertEqual(self.wait(job)["state"], "failed")
+        self.assertEqual(self.wait(job), {"state": "failed", "error": "The native engine worker stopped unexpectedly."})
         self.assertFalse((self.jobs.root / job).exists())
+        healthy = self.submit({"operation": "geometry", "action": "cube"})
+        self.assertEqual(self.wait(healthy)["state"], "done")
+        self.assertEqual(self.request("GET", f"/v1/jobs/{healthy}/files/f0.stl")[:2], (200, b"mesh"))
+        self.remove(healthy)
         self.remove(job)
 
     def test_paths_and_post_processing_are_rejected(self):

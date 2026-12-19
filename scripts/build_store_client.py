@@ -33,6 +33,7 @@ INTEGRATION_TEST_SOURCES = tuple(
     for filename in (
         "camera_test.dart", "camera_fixture.dart", "network_test.dart", "network_fixture.dart", "secure_storage_test.dart",
         "remote_slicing_test.dart", "remote_test_fixture.dart", "store_print_host_test.dart", "store_start_test.dart",
+        "dense_mesh_test.dart", "printer_preset_test.dart",
     )
 )
 ASSETS = {
@@ -64,8 +65,11 @@ STORE_SOURCES = {
     Path("lib/features/studio/slicing_server_preferences.dart"),
     Path("lib/features/studio/store_start.dart"),
     Path("lib/features/studio/studio_icon.dart"),
+    Path("lib/features/studio/printer_import.dart"),
     Path("lib/l10n/remote.dart"),
     Path("lib/services/profile_assets.dart"),
+    Path("lib/services/orca_printer_import.dart"),
+    Path("lib/services/imported_printer.dart"),
     Path("lib/services/remote_engine.dart"),
     Path("lib/services/slicing_server_settings.dart"),
     Path("lib/store_client.dart"),

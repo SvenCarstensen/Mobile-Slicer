@@ -1,5 +1,6 @@
 #include "BambuBridge.h"
 #include "libslic3r_version.h"
+#include "MeshLimits.hpp"
 #include "ModelEditing.hpp"
 #include "generated/BambuFilamentIds.hpp"
 #include "libslic3r/pchheader.hpp"
@@ -144,8 +145,10 @@ int bs_job_run(BSJob* job, const float* triangles, size_t triangle_count,
     if (!job) return 1;
     std::string temporary;
     try {
-        if (!triangles || triangle_count == 0 || triangle_count > 1000000 || !profile_path || !output_path)
+        if (!triangles || triangle_count == 0 || !profile_path || !output_path)
             throw std::runtime_error("Invalid model or output path");
+        if (triangle_count > bs_mesh_limits::max_triangles)
+            throw std::runtime_error(bs_mesh_limits::project_limit_error);
         if (job->cancelled) throw CanceledException();
         // Avoid unbounded worker pools and simultaneous engine global-state mutations.
         std::unique_lock<std::mutex> engine_lock(bs_engine_mutex);
@@ -159,10 +162,14 @@ int bs_job_run(BSJob* job, const float* triangles, size_t triangle_count,
         auto parts=options.value("objects", nlohmann::json::array({{{"start",0},{"count",triangle_count},{"name","iPad model"},{"filament",1}}}));
         if(parts.empty()) throw std::runtime_error("No printable objects");
         std::map<std::string,ModelObject*> roots;
+        size_t remaining_triangles = bs_mesh_limits::max_triangles;
         for(int pass=0;pass<2;++pass) for(const auto& part:parts) {
             if(part.contains("parentId") != bool(pass))continue;
             size_t start=part.at("start"), count=part.at("count");
             if(count==0 || start>triangle_count || count>triangle_count-start) throw std::runtime_error("Invalid object range");
+            if (count > remaining_triangles)
+                throw std::runtime_error(bs_mesh_limits::project_limit_error);
+            remaining_triangles -= count;
             indexed_triangle_set its;
             its.vertices.reserve(count*3); its.indices.reserve(count);
             for(size_t t=0;t<count;++t) {

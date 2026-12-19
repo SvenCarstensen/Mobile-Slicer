@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
+import 'package:flutter/material.dart' show Size, SnackBar, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/mesh.dart';
@@ -9,6 +12,7 @@ import 'package:plate_studio/domain/model_file_format.dart';
 import 'package:plate_studio/domain/print_settings.dart';
 import 'package:plate_studio/domain/scene.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
+import 'package:plate_studio/main.dart';
 import 'package:plate_studio/services/workspace_engine.dart';
 
 /// Builds a valid uncompressed ZIP32 archive containing [entries].
@@ -235,7 +239,7 @@ void main() {
     });
   });
 
-  group('StudioController.importFiles (3MF)', () {
+  group('StudioController.importFiles', () {
     late Directory tempRoot;
 
     setUp(() async {
@@ -258,48 +262,268 @@ void main() {
       }
     });
 
-    test('a batch exceeding the project triangle budget leaves it intact', () async {
-      final demo = MeshData.demo();
-      final existing = SceneObject(
-        id: 'existing',
-        name: 'Existing mesh',
-        mesh: MeshData(
-          'Existing mesh',
-          Float32List((600000 - demo.triangleCount) * 9),
-          const [30, 30, 30],
-        ),
-        plate: 0,
-        position: const [128, 128, 0],
-      );
-      final engine = _FakeWorkspaceEngine((request) async {
-        final directory = Directory(request['directory'] as String);
-        await directory.create();
-        final stl = File('${directory.path}/object-0.stl');
-        await stl.writeAsBytes(binaryStl(demo.vertices));
-        return {
-          'objects': [
-            {'name': 'Cube', 'path': stl.path, 'center': [128, 128, 0]},
-          ],
-        };
+    group('Android model document picker', () {
+      const channel = MethodChannel('plate_studio/mobile');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      late Directory pickedDirectory;
+
+      void respondWith(Future<Object?> Function() response) {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'openModelDocuments');
+          pickedDirectory = Directory(call.arguments as String);
+          expect(pickedDirectory.parent.path, tempRoot.path);
+          expect(await pickedDirectory.exists(), isTrue);
+          return response();
+        });
+      }
+
+      setUp(() {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
       });
-      final controller = StudioController(workspaceEngine: engine)
-        ..objects = [existing]
-        ..output = 'previous.gcode';
-      addTearDown(controller.dispose);
-      final input = XFile.fromData(_sample3mfZip(), name: 'cube.3mf');
 
-      await controller.importFiles([input, input]);
-      expect(controller.error, 'The project exceeds 600,000 triangles.');
-      expect(controller.objects.single, same(existing));
-      expect(controller.output, 'previous.gcode');
-      expect(controller.canUndo, isFalse);
+      tearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        messenger.setMockMethodCallHandler(channel, null);
+      });
 
-      await controller.importFiles([input]);
-      expect(controller.error, isNull);
-      expect(controller.objects, hasLength(2));
-      expect(controller.output, isNull);
-      expect(controller.canUndo, isTrue);
+      test('imports multiple file paths with their original names', () async {
+        respondWith(() async {
+          final bytes = binaryStl(MeshData.demo().vertices);
+          final paths = <String>[];
+          for (final (index, name) in ['Dense Cube.stl', 'Düse.STL'].indexed) {
+            final file = await File(
+              '${pickedDirectory.path}/$index/$name',
+            ).create(recursive: true);
+            await file.writeAsBytes(bytes);
+            paths.add(file.path);
+          }
+          return paths;
+        });
+        final controller = StudioController();
+        addTearDown(controller.dispose);
+
+        await controller.importModels();
+
+        expect(controller.error, isNull);
+        expect(controller.objects.map((object) => object.name), [
+          'Dense Cube.stl',
+          'Düse.STL',
+        ]);
+        expect(await pickedDirectory.exists(), isFalse);
+      });
+
+      test('cancellation cleans the dedicated temporary directory', () async {
+        respondWith(() async => null);
+        final controller = StudioController();
+        addTearDown(controller.dispose);
+
+        await controller.importModels();
+
+        expect(controller.error, isNull);
+        expect(controller.objects, isEmpty);
+        expect(await pickedDirectory.exists(), isFalse);
+      });
+
+      test(
+        'picker failures retain the import limit messages and clean up',
+        () async {
+          final controller = StudioController();
+          addTearDown(controller.dispose);
+
+          for (final (code, message) in [
+            ('modelCount', 'Select up to 32 files at a time.'),
+            ('modelFileSize', 'Files must not exceed 100 MB.'),
+            ('modelBatchSize', 'The selected files exceed 256 MB in total.'),
+            ('modelOpen', 'Could not open the selected model files.'),
+          ]) {
+            respondWith(() async {
+              await File('${pickedDirectory.path}/partial.stl').create();
+              throw PlatformException(code: code);
+            });
+
+            await controller.importModels();
+
+            expect(controller.error, message);
+            expect(controller.objects, isEmpty);
+            expect(await pickedDirectory.exists(), isFalse);
+          }
+        },
+      );
     });
+
+    test('the import warning starts at exactly 500,000 triangles', () async {
+      const belowThreshold = 499999;
+      final singleTriangle = binaryStl(
+        Float32List.fromList([0, 0, 0, 3, 0, 1, 0, 3, 2]),
+      );
+      final facet = Uint8List.sublistView(singleTriangle, 84);
+      final dense = ByteData(MeshData.binaryStlSize(belowThreshold))
+        ..setUint32(80, belowThreshold, Endian.little);
+      final bytes = dense.buffer.asUint8List();
+      for (var start = 84; start < bytes.length; start += facet.length) {
+        bytes.setRange(start, start + facet.length, facet);
+      }
+
+      final controller = StudioController();
+      addTearDown(controller.dispose);
+      await controller.importFiles([XFile.fromData(bytes, name: 'dense.stl')]);
+      expect(controller.error, isNull);
+      expect(controller.objects.single.mesh.triangleCount, belowThreshold);
+      expect(controller.takeImportWarning(), isNull);
+
+      await controller.importFiles([
+        XFile.fromData(singleTriangle, name: 'triangle.stl'),
+      ]);
+      expect(controller.error, isNull);
+      expect(
+        controller.objects.fold(0, (n, o) => n + o.mesh.triangleCount),
+        500000,
+      );
+      expect(controller.takeImportWarning(), contains('500,000 triangles'));
+      expect(controller.takeImportWarning(), isNull);
+    });
+
+    testWidgets(
+      'a million-triangle STL retains its geometry and shows one warning',
+      (tester) async {
+        const triangleCount = 1000009;
+        final demo = MeshData.demo();
+        final cube = binaryStl(demo.vertices);
+        final repeated = Uint8List.sublistView(cube, 84);
+        final dense = ByteData(MeshData.binaryStlSize(triangleCount))
+          ..setUint32(80, triangleCount, Endian.little);
+        final bytes = dense.buffer.asUint8List();
+        for (var i = 0; i < triangleCount ~/ demo.triangleCount; i++) {
+          final start = 84 + i * repeated.length;
+          bytes.setRange(start, start + repeated.length, repeated);
+        }
+        const lastTriangle = [-2.0, -3.0, 1.0, 2.0, -3.0, 2.0, -2.0, 3.0, 3.0];
+        final lastVertexOffset = bytes.length - 50 + 12;
+        for (var i = 0; i < lastTriangle.length; i++) {
+          dense.setFloat32(
+            lastVertexOffset + i * 4,
+            lastTriangle[i],
+            Endian.little,
+          );
+        }
+        final file = File('${tempRoot.path}/dense.stl');
+        final controller = StudioController();
+        tester.view.physicalSize = const Size(1032, 834);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          PlateStudioApp(controller: controller, showFirstRunWizard: false),
+        );
+        await tester.runAsync(() async {
+          await file.writeAsBytes(bytes);
+          await controller.importFiles([XFile(file.path)]);
+        });
+        await tester.pumpAndSettle();
+        expect(controller.error, isNull);
+        final mesh = controller.objects.single.mesh;
+        expect(mesh.triangleCount, triangleCount);
+        expect(mesh.dimensions, [30, 30, 30]);
+        expect(mesh.vertices.sublist(0, 9), demo.vertices.sublist(0, 9));
+        expect(mesh.vertices.sublist(mesh.vertices.length - 9), lastTriangle);
+        expect(controller.renderedMesh?.triangleCount, triangleCount);
+        expect(controller.viewportObjects.single['count'], triangleCount * 3);
+
+        const warning =
+            'This project contains at least 500,000 triangles. Editing and slicing may be slower.';
+        expect(find.widgetWithText(SnackBar, warning), findsOneWidget);
+        controller.clearError();
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pumpAndSettle();
+        expect(find.widgetWithText(SnackBar, warning), findsNothing);
+
+        await tester.runAsync(() async {
+          final exportedPath = await controller.exportStl();
+          expect(exportedPath, isNotNull);
+          final exported = await File(exportedPath!).open();
+          try {
+            expect(await exported.length(), bytes.length);
+            await exported.setPosition(80);
+            final count = ByteData.sublistView(await exported.read(4));
+            expect(count.getUint32(0, Endian.little), triangleCount);
+            await exported.setPosition(lastVertexOffset);
+            final last = ByteData.sublistView(await exported.read(36));
+            final position = controller.objects.single.position;
+            for (var i = 0; i < lastTriangle.length; i++) {
+              expect(
+                last.getFloat32(i * 4, Endian.little),
+                lastTriangle[i] + position[i % 3],
+              );
+            }
+          } finally {
+            await exported.close();
+          }
+        });
+      },
+      variant: TargetPlatformVariant({TargetPlatform.macOS}),
+    );
+
+    test(
+      'a batch exceeding the project triangle budget leaves it intact',
+      () async {
+        final demo = MeshData.demo();
+        final existing = SceneObject(
+          id: 'existing',
+          name: 'Existing mesh',
+          mesh: MeshData(
+            'Existing mesh',
+            Float32List((MeshData.maxTriangles - demo.triangleCount) * 9),
+            const [30, 30, 30],
+          ),
+          plate: 0,
+          printable: false,
+          position: const [128, 128, 0],
+        );
+        final engine = _FakeWorkspaceEngine((request) async {
+          final directory = Directory(request['directory'] as String);
+          await directory.create();
+          final stl = File('${directory.path}/object-0.stl');
+          await stl.writeAsBytes(binaryStl(demo.vertices));
+          return {
+            'objects': [
+              {
+                'name': 'Cube',
+                'path': stl.path,
+                'center': [128, 128, 0],
+              },
+            ],
+          };
+        });
+        final controller = StudioController(workspaceEngine: engine)
+          ..objects = [existing]
+          ..output = 'previous.gcode';
+        addTearDown(controller.dispose);
+        final input = XFile.fromData(_sample3mfZip(), name: 'cube.3mf');
+
+        await controller.importFiles([input, input]);
+        expect(controller.error, MeshData.triangleLimitMessage);
+        expect(controller.takeImportWarning(), isNull);
+        expect(controller.objects.single, same(existing));
+        expect(controller.output, 'previous.gcode');
+        expect(controller.canUndo, isFalse);
+
+        await controller.importFiles([input]);
+        expect(controller.error, isNull);
+        expect(controller.takeImportWarning(), contains('500,000 triangles'));
+        expect(controller.takeImportWarning(), isNull);
+        expect(controller.objects, hasLength(2));
+        expect(controller.output, isNull);
+        expect(controller.canUndo, isTrue);
+        expect(
+          controller.objects.fold(0, (n, o) => n + o.mesh.triangleCount),
+          MeshData.maxTriangles,
+        );
+        controller.duplicate();
+        expect(controller.error, MeshData.triangleLimitMessage);
+        expect(controller.objects, hasLength(2));
+      },
+    );
 
     test(
       'passes normalized .3mf path to native engine, preserves multi-color extruders/colors, centers off-bed CAD 3MF, and hides notice when no paint/modifiers',

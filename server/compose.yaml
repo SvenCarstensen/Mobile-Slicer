@@ -1,12 +1,14 @@
 name: mobile-slicer
 services:
   slicer:
-    image: mobile-slicer-server:local
-    build:
-      context: ..
-      dockerfile: server/Dockerfile
+    image: ${SLICER_IMAGE:-mobile-slicer-server:local}
+    platform: "${SLICER_PLATFORM:-}"
+    pull_policy: never
     ports:
-      - "${SLICER_BIND:-127.0.0.1}:${SLICER_PORT:-8080}:8080"
+      - target: 8080
+        published: "${SLICER_PORT:-8080}"
+        host_ip: "${SLICER_BIND:-127.0.0.1}"
+        protocol: tcp
     environment:
       MOBILE_SLICER_TOKEN_FILE: /run/secrets/slicer_token
     secrets:
@@ -23,6 +25,11 @@ services:
     mem_limit: 4g
     pids_limit: 192
     stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 secrets:
   slicer_token:
     file: ./slicer_token

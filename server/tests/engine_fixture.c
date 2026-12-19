@@ -41,7 +41,8 @@ const char* bs_workspace(const char* request) {
         return "{\"error\":\"Token leaked to worker\"}";
     if (strstr(request, "\"operation\":\"schema\""))
         return "{\"result\":{\"fields\":[]}}";
-    if (strstr(request, "\"action\":\"sphere\"")) abort();
+    // Exit before producing a response without sending a crash signal.
+    if (strstr(request, "\"action\":\"sphere\"")) _Exit(1);
     if (strstr(request, "\"action\":\"cylinder\"")) sleep(5);
     if (strstr(request, "\"action\":\"text\"") && strstr(request, "\"text\":\"invalid-path\""))
         return "{\"result\":{\"objects\":[{\"path\":\"/outside.stl\"}]}}";

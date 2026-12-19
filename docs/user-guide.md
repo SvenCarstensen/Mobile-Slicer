@@ -29,7 +29,21 @@ Select the intended nozzle, process, material, and plate type before slicing. A 
 
 Orca rejects objects with an empty first layer. If a tilted object only touches the bed at a point or edge, enable supports, orient it on a suitable face, or cut the bottom before slicing again. The app preserves the native check and shows its per-object explanation.
 
+### Import a desktop printer preset
+
+1. Export a printer preset from OrcaSlicer and copy the `.json` or `.orca_printer` file to your tablet. In **Prepare**, open the printer picker or **Printer settings** and choose **Import OrcaSlicer printer preset …**.
+2. Select a printer if the bundle lists several. Check the base printer and nozzle. The app resolves inherited settings against the installed catalog and any parent presets included in the bundle. A missing or ambiguous base, a different bed or an incompatible nozzle prevents the import.
+3. Check the supported overrides and skipped keys. Expand each G-code field to review the actual commands. Use files from trusted sources. For custom firmware, check that the start and end sequences match your firmware and that any macros they call are installed.
+4. Choose **Import and select**. This changes the active printer, resets the current profile selections and invalidates earlier slices. The catalog original stays available. A repeated import of the same settings reuses the saved copy. Different settings under the same name get a numbered copy.
+5. Select the process and filament, slice a test model and inspect the generated G-code before sending it to the printer. Set up Wi-Fi separately. To delete a copy, select it, remove any saved connection, then choose **Remove imported printer** in **Printer settings**.
+
+The app reads the file locally. It imports supported machine templates, G-code flavor, motion limits and retraction options. It skips host settings, credentials, post-processing programs, bed artwork, filament presets and process presets. No Orca Cloud account or subscription is used. On iPad the approved settings go to the configured slicing server for validation and slicing. On Android slicing follows the selected local or remote mode. Importing a preset never starts a print.
+
+The importer accepts up to 512 KiB per JSON file and 16 MiB per bundle, with up to 32 printer presets in one bundle. The printer setup file holds up to 64 local copies within its size limit.
+
 ## Workspace and transformations
+
+The app keeps the full mesh on import. Starting at 500,000 triangles across the project, a notice warns that editing and slicing may take longer. The notice disappears automatically. Files are limited to 100 MiB each and projects to 2,097,150 triangles. Compressed projects also have separate expansion limits. For remote slicing, update the Docker image along with the app to use the higher triangle limit.
 
 Touch and hold an object for approximately 0.35 seconds with a finger or Apple Pencil, then drag it on the plate. Height and orientation are preserved; releasing creates one undo step. A brief drag rotates the view, and two fingers zoom. **New project** opens an empty plate without an import overlay. **Import** and **Example cube** remain available in the toolbar.
 

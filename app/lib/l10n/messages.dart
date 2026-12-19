@@ -228,10 +228,20 @@ const messagesStrings = <String, List<String>>{
     "Copiez les volumes supplémentaires avec leur objet parent.",
     "Copia los volúmenes adicionales junto con su objeto principal.",
   ],
-  "The project exceeds 600,000 triangles.": [
-    "Das Projekt enthält mehr als 600.000 Dreiecke.",
-    "Le projet dépasse 600 000 triangles.",
-    "El proyecto supera los 600.000 triángulos.",
+  "The project exceeds 2,097,150 triangles.": [
+    "Das Projekt enthält mehr als 2.097.150 Dreiecke.",
+    "Le projet dépasse 2 097 150 triangles.",
+    "El proyecto supera los 2.097.150 triángulos.",
+  ],
+  "This project contains at least 500,000 triangles. Editing and slicing may be slower.": [
+    "Dieses Projekt enthält mindestens 500.000 Dreiecke. Bearbeitung und Slicing können länger dauern.",
+    "Ce projet contient au moins 500 000 triangles. La modification et le tranchage peuvent être plus lents.",
+    "Este proyecto contiene al menos 500.000 triángulos. La edición y el laminado pueden tardar más.",
+  ],
+  "The result exceeds 2,097,150 triangles.": [
+    "Das Ergebnis enthält mehr als 2.097.150 Dreiecke.",
+    "Le résultat dépasse 2 097 150 triangles.",
+    "El resultado supera los 2.097.150 triángulos.",
   ],
   "Include the parent object in the selection.": [
     "Nimm das Hauptobjekt in die Auswahl auf.",
@@ -358,6 +368,11 @@ const messagesStrings = <String, List<String>>{
     "Importer des modèles",
     "Importar modelos",
   ],
+  "Could not open the selected model files.": [
+    "Die ausgewählten Modelldateien konnten nicht geöffnet werden.",
+    "Impossible d’ouvrir les fichiers de modèle sélectionnés.",
+    "No se pudieron abrir los archivos de modelo seleccionados.",
+  ],
   "Select up to 32 files at a time.": [
     "Wähle höchstens 32 Dateien auf einmal aus.",
     "Sélectionnez jusqu’à 32 fichiers à la fois.",
@@ -382,6 +397,11 @@ const messagesStrings = <String, List<String>>{
     "Nicht unterstütztes Dateiformat. Unterstützte Formate: 3MF, STL, STEP, OBJ, AMF, SVG.",
     "Format de fichier non pris en charge. Formats acceptés : 3MF, STL, STEP, OBJ, AMF, SVG.",
     "Formato de archivo no compatible. Formatos admitidos: 3MF, STL, STEP, OBJ, AMF, SVG.",
+  ],
+  "The operation produces no printable geometry.": [
+    "Der Vorgang erzeugt keine druckbare Geometrie.",
+    "L’opération ne produit aucune géométrie imprimable.",
+    "La operación no genera ninguna geometría imprimible.",
   ],
   "The selected file contains no printable geometry.": [
     "Die ausgewählte Datei enthält keine druckbare Geometrie.",
@@ -625,11 +645,6 @@ const messagesStrings = <String, List<String>>{
     "Le fichier STL ne doit pas dépasser 100 Mo.",
     "El archivo STL no debe superar los 100 MB.",
   ],
-  "The model exceeds 600,000 triangles. Simplify it before importing.": [
-    "Das Modell enthält mehr als 600.000 Dreiecke. Vereinfache es vor dem Import.",
-    "Le modèle dépasse 600 000 triangles. Simplifiez-le avant l’importation.",
-    "El modelo supera los 600.000 triángulos. Simplifícalo antes de importarlo.",
-  ],
   "The binary STL file is damaged or incomplete.": [
     "Die binäre STL-Datei ist beschädigt oder unvollständig.",
     "Le fichier STL binaire est endommagé ou incomplet.",
@@ -655,10 +670,10 @@ const messagesStrings = <String, List<String>>{
     "Triangle STL incomplet.",
     "Triángulo STL incompleto.",
   ],
-  "The model exceeds 600,000 triangles.": [
-    "Das Modell enthält mehr als 600.000 Dreiecke.",
-    "Le modèle dépasse 600 000 triangles.",
-    "El modelo supera los 600.000 triángulos.",
+  "The model exceeds 2,097,150 triangles.": [
+    "Das Modell enthält mehr als 2.097.150 Dreiecke.",
+    "Le modèle dépasse 2 097 150 triangles.",
+    "El modelo supera los 2.097.150 triángulos.",
   ],
   "The STL file contains no complete triangles.": [
     "Die STL-Datei enthält keine vollständigen Dreiecke.",

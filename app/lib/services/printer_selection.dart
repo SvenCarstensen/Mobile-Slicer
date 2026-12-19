@@ -1,17 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
 import '../domain/print_settings.dart';
+import 'imported_printer.dart';
 
 /// Persisted result of the first-run printer and nozzle setup wizard.
 class PrinterSetupData {
   final bool completed;
   final List<String> selectedPresetIds;
   final String? activePresetId;
+  final List<ImportedPrinter> imported;
 
   const PrinterSetupData({
     required this.completed,
     required this.selectedPresetIds,
     this.activePresetId,
+    this.imported = const [],
   });
 
   static const unconfigured = PrinterSetupData(
@@ -20,7 +23,7 @@ class PrinterSetupData {
   );
 
   List<PrinterProfile> resolveProfiles([List<PrinterProfile>? catalog]) {
-    final all = catalog ?? PrinterProfile.values;
+    final all = [...(catalog ?? PrinterProfile.values), ...imported];
     final byId = {for (final p in all) p.id: p};
     return [
       for (final id in selectedPresetIds)
@@ -29,13 +32,13 @@ class PrinterSetupData {
   }
 
   PrinterProfile? resolveActive([List<PrinterProfile>? catalog]) {
-    final all = catalog ?? PrinterProfile.values;
+    final all = [...(catalog ?? PrinterProfile.values), ...imported];
     if (activePresetId != null) {
       for (final p in all) {
         if (p.id == activePresetId) return p;
       }
     }
-    final selected = resolveProfiles(all);
+    final selected = resolveProfiles(catalog);
     return selected.isNotEmpty ? selected.first : null;
   }
 }
@@ -55,10 +58,7 @@ class PrinterSetupStore {
     }
   }
 
-  static PrinterSetupData decode(
-    String text, [
-    List<PrinterProfile>? catalog,
-  ]) {
+  static PrinterSetupData decode(String text, [List<PrinterProfile>? catalog]) {
     if (text.length > 2 * 1024 * 1024) {
       throw const FormatException('Printer setup file is too large.');
     }
@@ -71,7 +71,12 @@ class PrinterSetupStore {
     if (rawIds is! List || !rawIds.every((v) => v is String)) {
       throw const FormatException('Invalid selected printer list.');
     }
+    final imported = ImportedPrinter.readAll(
+      data['importedPrinters'],
+      catalog ?? PrinterProfile.values,
+    );
     final validIds = {
+      for (final p in imported) p.id,
       for (final p in (catalog ?? PrinterProfile.values)) p.id,
     };
     final seen = <String>{};
@@ -84,6 +89,7 @@ class PrinterSetupStore {
         ? activeRaw
         : (filtered.isNotEmpty ? filtered.first : null);
     return PrinterSetupData(
+      imported: imported,
       completed: completed,
       selectedPresetIds: List.unmodifiable(filtered),
       activePresetId: active,
@@ -92,6 +98,7 @@ class PrinterSetupStore {
 
   static String encode(PrinterSetupData setup) => jsonEncode({
     'version': 1,
+    if (setup.imported.isNotEmpty) 'importedPrinters': setup.imported,
     'completed': setup.completed,
     'selectedPresetIds': setup.selectedPresetIds,
     if (setup.activePresetId != null) 'activePresetId': setup.activePresetId,

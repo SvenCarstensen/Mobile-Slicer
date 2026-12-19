@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/mesh.dart';
@@ -16,6 +17,83 @@ void main() {
       0,
     );
   });
+  test('the triangle budget fills a 100 MiB binary STL', () {
+    expect(MeshData.maxTriangles, 2097150);
+    expect(
+      MeshData.binaryStlSize(MeshData.maxTriangles),
+      lessThanOrEqualTo(MeshData.maxStlBytes),
+    );
+    expect(
+      MeshData.binaryStlSize(MeshData.maxTriangles + 1),
+      greaterThan(MeshData.maxStlBytes),
+    );
+  });
+
+  test('a dense ASCII STL retains all facets across UTF-8 chunks', () {
+    const repeatedCount = 1000000;
+    final header = utf8.encode('\uFEFF\nSoLiD modèle\r\n');
+    final repeated = ascii.encode(
+      'facet normal 0 0 0\r\n outer loop\n'
+      ' vertex 0 0 0\r vertex 2 0 0\r vertex 0 2 0\n'
+      'endloop\nendfacet\r\n',
+    );
+    final last = utf8.encode(
+      'facet normal 0 0 0\n outer loop\n'
+      ' vertex 0 0 1\n vertex 2 0 2\n vertex 0 2 3\n'
+      'endloop\nendfacet\nendsolid modèle',
+    );
+    final bytes = Uint8List(
+      header.length + repeatedCount * repeated.length + last.length,
+    );
+    bytes.setRange(0, header.length, header);
+    for (var i = 0; i < repeatedCount; i++) {
+      final start = header.length + i * repeated.length;
+      bytes.setRange(start, start + repeated.length, repeated);
+    }
+    bytes.setRange(bytes.length - last.length, bytes.length, last);
+
+    final mesh = MeshData.fromStl(bytes, 'dense.stl');
+    expect(mesh.triangleCount, repeatedCount + 1);
+    expect(mesh.dimensions, [2, 2, 3]);
+    expect(mesh.vertices.sublist(0, 9), [-1, -1, 0, 1, -1, 0, -1, 1, 0]);
+    expect(mesh.vertices.sublist(mesh.vertices.length - 9), [
+      -1,
+      -1,
+      1,
+      1,
+      -1,
+      2,
+      -1,
+      1,
+      3,
+    ]);
+  });
+
+  test('ASCII and binary STLs enforce the remaining triangle budget', () {
+    final binary = MeshData.demo().toBinaryStl(1, 0, 256);
+    final text = utf8.encode(
+      'solid model\nfacet normal 0 0 0\n'
+      'vertex 0 0 0\nvertex 2 0 0\nvertex 0 2 3\n'
+      'endfacet\nendsolid model',
+    );
+    for (final bytes in [binary, text]) {
+      expect(
+        () => MeshData.fromStl(bytes, 'dense.stl', triangleLimit: 0),
+        throwsA(
+          isA<FormatException>().having(
+            (error) => error.message,
+            'message',
+            MeshData.triangleLimitMessage,
+          ),
+        ),
+      );
+    }
+    expect(
+      MeshData.fromStl(text, 'one.stl', triangleLimit: 1).triangleCount,
+      1,
+    );
+  });
+
   test('a solid-prefixed binary header is still recognised as binary', () {
     final data = MeshData.demo().toBinaryStl(1, 0, 256);
     data.setRange(0, 5, 'solid'.codeUnits);

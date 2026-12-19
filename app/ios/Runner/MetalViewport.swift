@@ -479,7 +479,12 @@ private struct ObjectLabelAnchor {
 final class PlateRenderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
     let queue: MTLCommandQueue
+    // A binary STL uses an 84-byte header and 50 bytes per triangle.
+    static let maxMeshTriangles = (100 * 1024 * 1024 - 84) / 50
+    private static let meshTriangleBytes = 9 * MemoryLayout<Float>.stride
+
     let pipeline: MTLRenderPipelineState
+    let meshPipeline: MTLRenderPipelineState
     let iconPipeline: MTLRenderPipelineState
     let depth: MTLDepthStencilState
     let iconDepth: MTLDepthStencilState
@@ -489,6 +494,9 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     var bedCount = 0
     var meshBuffer: MTLBuffer?, bedBuffer: MTLBuffer?, gridBuffer: MTLBuffer?
     var meshCount = 0, gridCount = 0
+    private var meshTintBuffer: MTLBuffer?
+    private var tintedMeshFaces = IndexSet()
+    private var lastTintDraw: MTLCommandBuffer?
     var ranges: [[String:Any]] = []
     var selected: String?
     var selectedIds: Set<String> = []
@@ -520,10 +528,24 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         struct U { float4x4 projectionView; float4x4 model; float4 color; float4 cutPlane; float4 cutOptions; };
         struct Out { float4 position [[position]]; float3 normal; float4 color; float cutDistance; float cutEnabled; };
         struct IconOut { float4 position [[position]]; float2 uv; float alpha; };
-        vertex Out vertexMain(uint id [[vertex_id]], const device V* vertices [[buffer(0)]], constant U& u [[buffer(1)]]) {
-            Out o; float4 world = u.model * vertices[id].position; o.position = u.projectionView * world; o.cutDistance = dot(u.cutPlane,world); o.cutEnabled = u.cutOptions.x;
+        Out sceneVertex(float4 position, float3 normal, float4 tint, constant U& u) {
+            Out o; float4 world = u.model * position; o.position = u.projectionView * world; o.cutDistance = dot(u.cutPlane,world); o.cutEnabled = u.cutOptions.x;
             float3x3 normals = float3x3(cross(u.model[1].xyz,u.model[2].xyz), cross(u.model[2].xyz,u.model[0].xyz), cross(u.model[0].xyz,u.model[1].xyz));
-            o.normal = normals * vertices[id].normal.xyz; o.color = vertices[id].tint.a > 0 ? vertices[id].tint : u.color; return o;
+            o.normal = normals * normal; o.color = tint.a > 0 ? tint : u.color; return o;
+        }
+        vertex Out vertexMain(uint id [[vertex_id]], const device V* vertices [[buffer(0)]], constant U& u [[buffer(1)]]) {
+            return sceneVertex(vertices[id].position, vertices[id].normal.xyz, vertices[id].tint, u);
+        }
+        vertex Out meshVertex(uint id [[vertex_id]], const device packed_float3* positions [[buffer(0)]],
+                              constant U& u [[buffer(1)]], const device float4* tints [[buffer(2)]]) {
+            uint face = id / 3, start = face * 3;
+            float3 a = float3(positions[start]), b = float3(positions[start+1]), c = float3(positions[start+2]);
+            float3 n = cross(b-a, c-a);
+            float lengthSquared = dot(n,n);
+            float3 normal = lengthSquared > 1e-12 && isfinite(lengthSquared) ? n * rsqrt(lengthSquared) : float3(0,0,1);
+            float3 position = float3(positions[id]);
+            float4 tint = u.cutOptions.y > 0.5 ? tints[face] : float4(0);
+            return sceneVertex(float4(position.x,position.z,-position.y,1), float3(normal.x,normal.z,-normal.y), tint, u);
         }
         fragment float4 fragmentMain(Out in [[stage_in]], bool front [[front_facing]]) {
             float3 n = normalize(in.normal); if(!front) n = -n;
@@ -556,6 +578,8 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         descriptor.colorAttachments[0].pixelFormat = view.colorPixelFormat
         descriptor.depthAttachmentPixelFormat = view.depthStencilPixelFormat
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        descriptor.vertexFunction = library.makeFunction(name: "meshVertex")
+        meshPipeline = try device.makeRenderPipelineState(descriptor: descriptor)
         let iconDesc = MTLRenderPipelineDescriptor()
         iconDesc.vertexFunction = library.makeFunction(name: "iconVertex")
         iconDesc.fragmentFunction = library.makeFunction(name: "iconFragment")
@@ -604,7 +628,15 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     }
     #endif
     func update(_ args: [String: Any], replaceMesh: Bool) {
-        cancelPaint()
+        if replaceMesh {
+            meshBuffer = nil
+            meshTintBuffer = nil
+            lastTintDraw = nil
+            tintedMeshFaces.removeAll()
+            meshCount = 0
+            modelHeight = 0
+            labelAnchors.removeAll()
+        }
         configurePainting(args)
         cancelMove()
         gizmo.cancel()
@@ -631,43 +663,60 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         if let show = args["showLabels"] as? Bool { showLabels = show }
         guard replaceMesh else { return }
         revision = args["revision"] as? Int ?? revision
-        meshBuffer = nil; meshCount = 0; modelHeight = 0; labelAnchors = []
-        guard let data = (args["vertices"] as? FlutterStandardTypedData)?.data, !data.isEmpty,
-              data.count % 36 == 0, data.count <= 600000*36 else {
-            if !cameraInitialized || prevPlateCount != plateCount || bedSizeChanged { resetCamera() }
-            return
-        }
-        var vertices = [MeshVertex](); vertices.reserveCapacity(data.count/12)
-        data.withUnsafeBytes { bytes in
-            for triangle in stride(from: 0, to: data.count, by: 36) {
-                var p = [SIMD3<Float>]()
-                for v in 0..<3 {
-                    let offset = triangle + v*12
-                    let x = bytes.loadUnaligned(fromByteOffset: offset, as: Float.self)
-                    let y = bytes.loadUnaligned(fromByteOffset: offset+4, as: Float.self)
-                    let z = bytes.loadUnaligned(fromByteOffset: offset+8, as: Float.self)
-                    p.append(SIMD3(x,z,-y)); modelHeight = max(modelHeight,z)
+        if let data = (args["vertices"] as? FlutterStandardTypedData)?.data,
+           let (buffer, height) = makeMeshBuffer(data) {
+            meshBuffer = buffer
+            meshCount = data.count / (3 * MemoryLayout<Float>.stride)
+            modelHeight = height
+            updatePaintColors()
+
+            let positions = buffer.contents().bindMemory(to: Float.self, capacity: meshCount * 3)
+            for range in ranges {
+                let plate = (range["plate"] as? NSNumber)?.intValue ?? activePlate
+                guard let id = range["id"] as? String, let name = range["name"] as? String,
+                      let vertices = meshRange(range) else { continue }
+                var minimum = SIMD3<Float>(repeating: .infinity), maximum = SIMD3<Float>(repeating: -.infinity)
+                for index in vertices {
+                    let point = meshPosition(positions, index)
+                    minimum = simd_min(minimum, point); maximum = simd_max(maximum, point)
                 }
-                let cross = simd_cross(p[1]-p[0],p[2]-p[0])
-                let normal = simd_length_squared(cross) > 1e-12 ? simd_normalize(cross) : SIMD3<Float>(0,1,0)
-                for point in p { vertices.append(MeshVertex(position: SIMD4(point,1), normal: SIMD4(normal,0))) }
+                labelAnchors.append(ObjectLabelAnchor(id: id, name: name, plate: plate, point: (minimum+maximum)/2))
             }
-        }
-        meshCount = vertices.count; meshBuffer = buffer(vertices)
-        updatePaintColors()
-        for range in ranges {
-            let plate = (range["plate"] as? NSNumber)?.intValue ?? activePlate
-            let start = range["start"] as? Int ?? 0, count = range["count"] as? Int ?? 0
-            guard let id = range["id"] as? String, let name = range["name"] as? String,
-                  start >= 0, count > 0, start+count <= vertices.count else { continue }
-            var minimum = SIMD3<Float>(repeating: .infinity), maximum = SIMD3<Float>(repeating: -.infinity)
-            for index in start..<(start+count) {
-                let v = vertices[index].position, point = SIMD3(v.x,v.y,v.z)
-                minimum = simd_min(minimum, point); maximum = simd_max(maximum, point)
-            }
-            labelAnchors.append(ObjectLabelAnchor(id: id, name: name, plate: plate, point: (minimum+maximum)/2))
         }
         if !cameraInitialized || prevPlateCount != plateCount || bedSizeChanged { resetCamera() }
+    }
+
+    private func makeMeshBuffer(_ data: Data) -> (MTLBuffer, Float)? {
+        let triangleBytes = Self.meshTriangleBytes
+        guard !data.isEmpty, data.count % triangleBytes == 0,
+              data.count / triangleBytes <= Self.maxMeshTriangles,
+              data.count <= device.maxBufferLength else { return nil }
+
+        return data.withUnsafeBytes { bytes in
+            var height: Float = 0
+            for offset in stride(from: 0, to: bytes.count, by: 12) {
+                let x = bytes.loadUnaligned(fromByteOffset: offset, as: Float.self)
+                let y = bytes.loadUnaligned(fromByteOffset: offset+4, as: Float.self)
+                let z = bytes.loadUnaligned(fromByteOffset: offset+8, as: Float.self)
+                guard x.isFinite, y.isFinite, z.isFinite else { return nil }
+                height = max(height, z)
+            }
+            guard let base = bytes.baseAddress,
+                  let buffer = device.makeBuffer(bytes: base, length: bytes.count, options: .storageModeShared) else { return nil }
+            return (buffer, height)
+        }
+    }
+
+    private func meshRange(_ metadata: [String: Any]) -> Range<Int>? {
+        guard let start = metadata["start"] as? Int, let count = metadata["count"] as? Int,
+              start >= 0, start <= meshCount, start % 3 == 0,
+              count > 0, count <= meshCount - start, count % 3 == 0 else { return nil }
+        return start..<(start+count)
+    }
+
+    private func meshPosition(_ positions: UnsafePointer<Float>, _ vertex: Int) -> SIMD3<Float> {
+        let offset = vertex * 3
+        return SIMD3(positions[offset], positions[offset+2], -positions[offset+1])
     }
     var viewportAspect: Float = 1
     func plateCenterOffset(_ plateIndex: Int) -> SIMD2<Float> {
@@ -763,18 +812,17 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     }
     func pick(_ point: CGPoint, size: CGSize, paintableOnly:Bool=false, activePlateOnly:Bool=false) -> MeshHit? {
         guard let buffer=meshBuffer, let (origin,direction)=ray(point,size:size) else {return nil}
-        let vertices=buffer.contents().bindMemory(to:MeshVertex.self,capacity:meshCount)
+        let positions=buffer.contents().bindMemory(to:Float.self,capacity:meshCount*3)
         var closest=Float.infinity, hit:MeshHit?
         for range in ranges {
             guard let id=range["id"] as? String else {continue}
             let plate = (range["plate"] as? NSNumber)?.intValue ?? activePlate
             if activePlateOnly && plate != activePlate {continue}
             if paintableOnly && ((range["volumeType"] as? String ?? "part") != "part" || plate != activePlate) {continue}
-            let start=range["start"] as? Int ?? 0, count=range["count"] as? Int ?? 0
-            if start<0 || count<3 || start+count>meshCount {continue}
+            guard let vertices = meshRange(range) else { continue }
             let model=modelMatrix(for:id)
-            for i in stride(from:start,to:start+count,by:3) {
-                func vertex(_ index:Int)->SIMD3<Float> {let p=model*vertices[index].position;return SIMD3(p.x,p.y,p.z)}
+            for i in stride(from:vertices.lowerBound,to:vertices.upperBound,by:3) {
+                func vertex(_ index:Int)->SIMD3<Float> {let p=model*SIMD4(meshPosition(positions,index),1);return SIMD3(p.x,p.y,p.z)}
                 let a=vertex(i),b=vertex(i+1),c=vertex(i+2),e1=b-a,e2=c-a
                 let h=simd_cross(direction,e2),det=simd_dot(e1,h)
                 if abs(det)<0.000001 {continue}
@@ -783,7 +831,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
                 let q=simd_cross(s,e1),v=simd_dot(direction,q)/det
                 if v<0 || u+v>1 {continue}
                 let t=simd_dot(e2,q)/det
-                if t>0 && t<closest {closest=t;hit=MeshHit(id:id,point:origin+direction*t,facet:(i-start)/3,plate:plate)}
+                if t>0 && t<closest {closest=t;hit=MeshHit(id:id,point:origin+direction*t,facet:(i-vertices.lowerBound)/3,plate:plate)}
             }
         }
         return hit
@@ -800,20 +848,24 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     func beginPaint(_ point:CGPoint,size:CGSize) {
         guard paintTool != "none", let hit=pick(point,size:size,paintableOnly:true) else {return}
         paintStroke=PaintStroke(id:hit.id,revision:revision,tool:paintTool,value:paintValue)
-        continuePaint(point,size:size)
+        paintHit(hit, point: point, size: size)
     }
     func continuePaint(_ point:CGPoint,size:CGSize) {
-        guard let stroke=paintStroke,let hit=pick(point,size:size,paintableOnly:true),hit.id==stroke.id,
-              let range=ranges.first(where:{$0["id"] as? String == hit.id}),let buffer=meshBuffer,
+        guard paintStroke != nil, let hit=pick(point,size:size,paintableOnly:true) else {return}
+        paintHit(hit, point: point, size: size)
+    }
+    private func paintHit(_ hit: MeshHit, point: CGPoint, size: CGSize) {
+        guard let stroke=paintStroke, hit.id==stroke.id,
+              let range=ranges.first(where:{$0["id"] as? String == hit.id && meshRange($0) != nil}),
+              let buffer=meshBuffer, let vertices=meshRange(range),
               let ray=ray(point,size:size) else {return}
-        let start=range["start"] as? Int ?? 0, count=range["count"] as? Int ?? 0
-        let vertices=buffer.contents().bindMemory(to:MeshVertex.self,capacity:meshCount),model=modelMatrix(for:hit.id)
+        let positions=buffer.contents().bindMemory(to:Float.self,capacity:meshCount*3),model=modelMatrix(for:hit.id)
         paintStroke?.faces.insert(hit.facet)
-        for i in stride(from:start,to:start+count,by:3) {
-            func vertex(_ index:Int)->SIMD3<Float> {let p=model*vertices[index].position;return SIMD3(p.x,p.y,p.z)}
+        for i in stride(from:vertices.lowerBound,to:vertices.upperBound,by:3) {
+            func vertex(_ index:Int)->SIMD3<Float> {let p=model*SIMD4(meshPosition(positions,index),1);return SIMD3(p.x,p.y,p.z)}
             let a=vertex(i),b=vertex(i+1),c=vertex(i+2),centre=(a+b+c)/3
             if simd_dot(simd_cross(b-a,c-a),ray.direction)>=0 {continue}
-            if simd_distance_squared(centre,hit.point)<=brushRadius*brushRadius {paintStroke?.faces.insert((i-start)/3)}
+            if simd_distance_squared(centre,hit.point)<=brushRadius*brushRadius {paintStroke?.faces.insert((i-vertices.lowerBound)/3)}
         }
         updatePaintColors()
     }
@@ -839,20 +891,49 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         }
     }
     func updatePaintColors() {
-        guard let buffer=meshBuffer else {return}
-        let vertices=buffer.contents().bindMemory(to:MeshVertex.self,capacity:meshCount)
-        let tool=paintTool == "none" ? "material" : paintTool
-        let palette = filamentColors
+        guard meshCount > 0 else { return }
+        let tool = paintTool == "none" ? "material" : paintTool
+        let faceCount = meshCount / 3
+
+        // Painting changes at most one tint per triangle. Keep the position buffer untouched.
+        lastTintDraw?.waitUntilCompleted()
+        lastTintDraw = nil
+        var tints = meshTintBuffer?.contents().bindMemory(to: SIMD4<Float>.self, capacity: faceCount)
+        if let tints {
+            for face in tintedMeshFaces { tints[face] = .zero }
+        }
+        tintedMeshFaces.removeAll()
+
         for range in ranges {
-            let start=range["start"] as? Int ?? 0,count=range["count"] as? Int ?? 0
-            if start<0 || count<0 || start+count>meshCount {continue}
-            var marks:[Int:Int]=[:]
-            if let data=range["paint"] as? [String:Any],let rows=data[tool] as? [[Int]] {for row in rows where row.count==2 {marks[row[0]]=row[1]}}
-            if let stroke=paintStroke,stroke.id==range["id"] as? String {for face in stroke.faces {marks[face]=stroke.value}}
-            for i in stride(from:start,to:start+count,by:3) {
-                let state=marks[(i-start)/3] ?? 0
-                let tint:SIMD4<Float> = state==0 ? .zero : tool=="material" ? palette[max(0,state-1)%palette.count] : state==1 ? SIMD4(0.15,0.9,0.45,1) : SIMD4(1,0.2,0.2,1)
-                for j in i..<min(i+3,meshCount) {vertices[j].tint=tint}
+            guard let vertices = meshRange(range) else { continue }
+            let startFace = vertices.lowerBound / 3
+            let count = vertices.count / 3
+            func tintFace(_ face: Int, _ state: Int) {
+                guard face >= 0, face < count else { return }
+                if tints == nil {
+                    guard state != 0, let buffer = device.makeBuffer(
+                        length: faceCount * MemoryLayout<SIMD4<Float>>.stride, options: .storageModeShared
+                    ) else { return }
+                    meshTintBuffer = buffer
+                    let contents = buffer.contents().bindMemory(to: SIMD4<Float>.self, capacity: faceCount)
+                    contents.initialize(repeating: .zero, count: faceCount)
+                    tints = contents
+                }
+
+                let color: SIMD4<Float>
+                if state == 0 { color = .zero }
+                else if tool == "material" { color = filamentColors[(max(1,state)-1) % filamentColors.count] }
+                else if state == 1 { color = SIMD4(0.15,0.9,0.45,1) }
+                else { color = SIMD4(1,0.2,0.2,1) }
+                tints?[startFace + face] = color
+                if state == 0 { tintedMeshFaces.remove(startFace + face) }
+                else { tintedMeshFaces.insert(startFace + face) }
+            }
+            if let data = range["paint"] as? [String: Any], let rows = data[tool] as? [[Int]] {
+                for row in rows where row.count == 2 { tintFace(row[0], row[1]) }
+            }
+            if let stroke = paintStroke, stroke.id == range["id"] as? String {
+                for face in stroke.faces { tintFace(face, stroke.value) }
             }
         }
     }
@@ -1141,12 +1222,13 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         onGizmo?(gizmoLayout(size:view.bounds.size))
         onCutPlane?(cutPlaneLayout(size:view.bounds.size))
         encoder.setRenderPipelineState(pipeline); encoder.setDepthStencilState(depth); encoder.setCullMode(.none)
-        func draw(_ b: MTLBuffer?, count: Int, type: MTLPrimitiveType, model: simd_float4x4, color: SIMD4<Float>, start: Int = 0, cut: Bool = false) {
+        func draw(_ b: MTLBuffer?, count: Int, type: MTLPrimitiveType, model: simd_float4x4, color: SIMD4<Float>, start: Int = 0, cut: Bool = false, tinted: Bool = false) {
             guard let b, count > 0 else { return }
             var u = SceneUniforms(projectionView: projectionView, model: model, color: color)
             if cut, let plane = cutPlane.preview {
                 u.cutPlane = SIMD4(plane.normal,-simd_dot(plane.normal,plane.origin)); u.cutOptions.x = 1
             }
+            u.cutOptions.y = tinted ? 1 : 0
             encoder.setVertexBuffer(b, offset: 0, index: 0); encoder.setVertexBytes(&u, length: MemoryLayout<SceneUniforms>.stride, index: 1)
             encoder.drawPrimitives(type: type, vertexStart: start, vertexCount: count)
         }
@@ -1162,19 +1244,28 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
             draw(bedBuffer,count:bedCount,type:.triangle,model:plateModel,color:bedColor)
             draw(gridBuffer,count:gridCount,type:.line,model:plateModel,color:borderColor)
         }
+        encoder.setRenderPipelineState(meshPipeline)
+        let hasTints = !tintedMeshFaces.isEmpty
+        if let meshTintBuffer, hasTints {
+            encoder.setVertexBuffer(meshTintBuffer, offset: 0, index: 2)
+            lastTintDraw = command
+        } else {
+            // The shader does not read tints without marks. Bind a placeholder for Metal validation.
+            var unusedTint = SIMD4<Float>.zero
+            encoder.setVertexBytes(&unusedTint, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
+        }
         let model = modelMatrix
         let colors = filamentColors
         if ranges.isEmpty { draw(meshBuffer,count:meshCount,type:.triangle,model:model,color:colors[0]) }
         else { for range in ranges {
-            let start=range["start"] as? Int ?? 0, count=range["count"] as? Int ?? 0
-            guard start>=0 && count>0 && start+count<=meshCount else { continue }
+            guard let vertices = meshRange(range) else { continue }
             let onActive = ((range["plate"] as? NSNumber)?.intValue ?? activePlate) == activePlate
-            var color=colors[max(0,(range["filament"] as? Int ?? 1)-1)%colors.count]
+            var color=colors[(max(1,range["filament"] as? Int ?? 1)-1)%colors.count]
             if onActive, let id = range["id"] as? String, selectedIds.contains(id) || id == selected { color = simd_min(color*1.35,SIMD4<Float>(repeating:1));color.w=1 }
             else if !onActive { color *= 0.72; color.w = 1 }
             let modifier=(range["volumeType"] as? String ?? "part") != "part"
             if modifier {color = onActive ? SIMD4(1,0.65,0.15,1) : SIMD4(0.7,0.45,0.12,1);encoder.setTriangleFillMode(.lines)}
-            draw(meshBuffer,count:count,type:.triangle,model:modelMatrix(for:range["id"] as? String),color:color,start:start,cut:onActive && (range["id"] as? String) == cutPlane.state?.id)
+            draw(meshBuffer,count:vertices.count,type:.triangle,model:modelMatrix(for:range["id"] as? String),color:color,start:vertices.lowerBound,cut:onActive && (range["id"] as? String) == cutPlane.state?.id,tinted:hasTints)
             if modifier {encoder.setTriangleFillMode(.fill)}
         }}
         if let iconTexture, let iconSampler {

@@ -10,84 +10,147 @@ class MeshData {
   int get triangleCount => vertices.length ~/ 9;
   const MeshData(this.name, this.vertices, this.dimensions);
 
-  static MeshData fromStl(Uint8List bytes, String name) {
-    const maxTriangles = 600000;
-    if (bytes.length > 100 * 1024 * 1024) {
+  static const _stlHeaderBytes = 84;
+  static const _stlTriangleBytes = 50;
+  static const maxStlBytes = 100 * 1024 * 1024;
+
+  /// Largest project that can be exported as a binary STL within [maxStlBytes].
+  static const maxTriangles =
+      (maxStlBytes - _stlHeaderBytes) ~/ _stlTriangleBytes;
+  static const triangleLimitMessage =
+      'The project exceeds 2,097,150 triangles.';
+
+  static int binaryStlSize(int triangles) =>
+      _stlHeaderBytes + triangles * _stlTriangleBytes;
+
+  static MeshData fromStl(
+    Uint8List bytes,
+    String name, {
+    int triangleLimit = maxTriangles,
+  }) {
+    if (bytes.length > maxStlBytes) {
       throw const FormatException('The STL file must not exceed 100 MB.');
     }
-    Float32List points;
+    final limit = math.min(triangleLimit, maxTriangles);
     final data = ByteData.sublistView(bytes);
-    final count = bytes.length >= 84 ? data.getUint32(80, Endian.little) : 0;
-    final binary =
-        bytes.length >= 84 && count > 0 && 84 + count * 50 == bytes.length;
+    final count = bytes.length >= _stlHeaderBytes
+        ? data.getUint32(80, Endian.little)
+        : 0;
+    final binary = count > 0 && binaryStlSize(count) == bytes.length;
+    final Float32List points;
     if (binary) {
-      if (count > maxTriangles) {
-        throw const FormatException(
-          'The model exceeds 600,000 triangles. Simplify it before importing.',
-        );
-      }
+      if (count > limit) throw const FormatException(triangleLimitMessage);
       points = Float32List(count * 9);
       for (var t = 0; t < count; t++) {
+        final vertexOffset = binaryStlSize(t) + 12;
         for (var k = 0; k < 9; k++) {
           points[t * 9 + k] = data.getFloat32(
-            84 + t * 50 + 12 + k * 4,
+            vertexOffset + k * 4,
             Endian.little,
           );
         }
       }
     } else {
-      String text;
+      // Count first to allocate the exact-size vertex buffer.
+      final facets = _readAsciiStl(bytes, limit);
+      points = Float32List(facets * 9);
+      _readAsciiStl(bytes, limit, points);
+    }
+    return normalize(name, points);
+  }
+
+  static final _word = RegExp(r'\S+');
+  static final _spacing = RegExp(r'\s+');
+
+  static int _readAsciiStl(
+    Uint8List bytes,
+    int triangleLimit, [
+    Float32List? points,
+  ]) {
+    var headerRead = false;
+    var facetVertices = 0;
+    var inFacet = false;
+    var facets = 0;
+    for (final line in _stlLines(bytes)) {
+      final trimmed = line.trim();
+      if (trimmed.isEmpty) continue;
+      if (!headerRead) {
+        if (trimmed.length < 5 ||
+            trimmed.substring(0, 5).toLowerCase() != 'solid') {
+          throw const FormatException('Not a valid STL file.');
+        }
+        headerRead = true;
+        continue;
+      }
+      switch (_word.matchAsPrefix(trimmed)?.group(0)?.toLowerCase()) {
+        case 'facet':
+          if (inFacet) {
+            throw const FormatException('Invalid STL face structure.');
+          }
+          inFacet = true;
+          facetVertices = 0;
+        case 'vertex':
+          if (!inFacet || facetVertices >= 3) {
+            throw const FormatException('Invalid STL triangle.');
+          }
+          if (points != null) {
+            final words = trimmed.split(_spacing);
+            if (words.length != 4) {
+              throw const FormatException('Invalid STL triangle.');
+            }
+            final offset = facets * 9 + facetVertices * 3;
+            for (var axis = 0; axis < 3; axis++) {
+              points[offset + axis] = double.parse(words[axis + 1]);
+            }
+          }
+          facetVertices++;
+        case 'endfacet':
+          if (!inFacet || facetVertices != 3) {
+            throw const FormatException('Incomplete STL triangle.');
+          }
+          inFacet = false;
+          facets++;
+          if (facets > triangleLimit) {
+            throw const FormatException(triangleLimitMessage);
+          }
+      }
+    }
+    if (!headerRead) {
+      throw const FormatException('Not a valid STL file.');
+    }
+    if (inFacet || facets == 0) {
+      throw const FormatException(
+        'The STL file contains no complete triangles.',
+      );
+    }
+    return facets;
+  }
+
+  static Iterable<String> _stlLines(Uint8List bytes) sync* {
+    const chunkSize = 64 * 1024;
+    var start = 0;
+    while (start < bytes.length) {
+      var end = math.min(start + chunkSize, bytes.length);
+      // Decode at line boundaries to keep UTF-8 characters and CRLF intact.
+      while (end < bytes.length &&
+          bytes[end - 1] != 10 &&
+          bytes[end - 1] != 13) {
+        end++;
+      }
+      if (end < bytes.length && bytes[end - 1] == 13 && bytes[end] == 10) {
+        end++;
+      }
+      final String chunk;
       try {
-        text = utf8.decode(bytes);
+        chunk = utf8.decoder.convert(bytes, start, end);
       } on FormatException {
         throw const FormatException(
           'The binary STL file is damaged or incomplete.',
         );
       }
-      if (!text.trimLeft().toLowerCase().startsWith('solid')) {
-        throw const FormatException('Not a valid STL file.');
-      }
-      final values = <double>[];
-      var facetVertices = 0;
-      var inFacet = false;
-      var facets = 0;
-      for (final line in const LineSplitter().convert(text)) {
-        final words = line.trim().split(RegExp(r'\s+'));
-        if (words.isEmpty) continue;
-        switch (words.first.toLowerCase()) {
-          case 'facet':
-            if (inFacet) {
-              throw const FormatException('Invalid STL face structure.');
-            }
-            inFacet = true;
-            facetVertices = 0;
-          case 'vertex':
-            if (!inFacet || words.length != 4 || facetVertices >= 3) {
-              throw const FormatException('Invalid STL triangle.');
-            }
-            values.addAll(words.skip(1).map(double.parse));
-            facetVertices++;
-          case 'endfacet':
-            if (!inFacet || facetVertices != 3) {
-              throw const FormatException('Incomplete STL triangle.');
-            }
-            inFacet = false;
-            facets++;
-            if (facets > maxTriangles) {
-              throw const FormatException(
-                'The model exceeds 600,000 triangles.',
-              );
-            }
-        }
-      }
-      if (inFacet || facets == 0 || values.length != facets * 9) {
-        throw const FormatException(
-          'The STL file contains no complete triangles.',
-        );
-      }
-      points = Float32List.fromList(values);
+      yield* LineSplitter.split(chunk);
+      start = end;
     }
-    return normalize(name, points);
   }
 
   static MeshData normalize(String name, Float32List points) {
@@ -149,11 +212,15 @@ class MeshData {
 
   Uint8List toBinaryStl(double scale, double angle, double bedSize) {
     final p = transformed(scale, angle, bedSize);
-    final data = ByteData(84 + triangleCount * 50);
+    final data = ByteData(binaryStlSize(triangleCount));
     data.setUint32(80, triangleCount, Endian.little);
     for (var t = 0; t < triangleCount; t++) {
       for (var k = 0; k < 9; k++) {
-        data.setFloat32(84 + t * 50 + 12 + k * 4, p[t * 9 + k], Endian.little);
+        data.setFloat32(
+          binaryStlSize(t) + 12 + k * 4,
+          p[t * 9 + k],
+          Endian.little,
+        );
       }
     }
     return data.buffer.asUint8List();

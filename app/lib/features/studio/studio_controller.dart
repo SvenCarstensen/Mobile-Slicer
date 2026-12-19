@@ -31,6 +31,8 @@ import '../../services/user_presets.dart';
 import '../../services/portable_settings.dart';
 import '../../services/work_files.dart';
 import '../../services/printer_selection.dart';
+import '../../services/imported_printer.dart';
+import '../../services/orca_printer_import.dart';
 import '../../services/printer_connection_store.dart';
 import '../../services/print_host_client.dart';
 import '../device/printer_controller.dart';
@@ -844,10 +846,19 @@ class StudioController extends ChangeNotifier {
   }
 
   List<String> configuredPrinterIds = [];
+  List<ImportedPrinter> _importedPrinters = const [];
+  List<PrinterProfile> get availablePrinters => _importedPrinters.isEmpty
+      ? PrinterProfile.values
+      : [...PrinterProfile.values, ..._importedPrinters];
+  bool get printerIsImported => printer is ImportedPrinter;
+  PrinterProfile get _catalogPrinter => switch (printer) {
+    ImportedPrinter p => p.source.base,
+    _ => printer,
+  };
   bool needsPrinterSetup = false;
   List<PrinterProfile> get configuredPrinters {
     if (configuredPrinterIds.isEmpty) return const [];
-    final byId = {for (final p in PrinterProfile.values) p.id: p};
+    final byId = {for (final p in availablePrinters) p.id: p};
     return [
       for (final id in configuredPrinterIds)
         if (byId.containsKey(id)) byId[id]!,
@@ -1271,13 +1282,13 @@ class StudioController extends ChangeNotifier {
       catalog?.compatible([
         ...catalog!.processes,
         ...userPresets.where((p) => p['kind'] == 'process'),
-      ], printer.presetName) ??
+      ], _catalogPrinter.presetName) ??
       [];
   List<Map<String, dynamic>> get filaments =>
       catalog?.compatible([
         ...catalog!.filaments,
         ...userPresets.where((p) => p['kind'] == 'filament'),
-      ], printer.presetName) ??
+      ], _catalogPrinter.presetName) ??
       [];
   @override
   void dispose() {
@@ -1315,6 +1326,7 @@ class StudioController extends ChangeNotifier {
       }
       if (setupStore != null) {
         final setup = await setupStore!.read();
+        _importedPrinters = setup.imported;
         configuredPrinterIds = setup.selectedPresetIds;
         needsPrinterSetup = !setup.completed;
         if (restoreSavedPrinter && setup.completed) {
@@ -1353,7 +1365,7 @@ class StudioController extends ChangeNotifier {
     List<String> presetIds, {
     String? activePresetId,
   }) async {
-    final validById = {for (final p in PrinterProfile.values) p.id: p};
+    final validById = {for (final p in availablePrinters) p.id: p};
     final seen = <String>{};
     final filtered = <String>[
       for (final id in presetIds)
@@ -1370,6 +1382,7 @@ class StudioController extends ChangeNotifier {
       try {
         await setupStore!.write(
           PrinterSetupData(
+            imported: _importedPrinters,
             completed: true,
             selectedPresetIds: configuredPrinterIds,
             activePresetId: targetId,
@@ -1436,7 +1449,14 @@ class StudioController extends ChangeNotifier {
 
   Future<void> _loadProfile() async {
     await catalog?.loadForPrinter(printer.vendor);
-    baseProfile = await profileAsset('${printer.id}.json');
+    final stock = await profileAsset('${_catalogPrinter.id}.json');
+    baseProfile = {
+      ...stock,
+      if (printer case ImportedPrinter p) ...{
+        ...p.source.config,
+        'printer_settings_id': p.presetName,
+      },
+    };
     _normalizeMultiColorProfile(initToolheads: true);
     processName = baseProfile['print_settings_id'] as String;
     filamentName =
@@ -1471,7 +1491,7 @@ class StudioController extends ChangeNotifier {
         final compatible = await _native.call({
           'operation': 'compatible_presets',
           'profile': path,
-          'printer': printer.presetName,
+          'printer': _catalogPrinter.presetName,
           'presets': catalog!.compatibilityMetadata,
         });
         catalog!.acceptedIds = (compatible['ids'] as List)
@@ -1485,7 +1505,7 @@ class StudioController extends ChangeNotifier {
     final directory = await _work.directory;
     final file = File('${directory.path}/studio-profile.json');
     await file.writeAsString(
-      jsonEncode(portableSettings(baseProfile)),
+      jsonEncode(escapeOrcaMachineGcode(portableSettings(baseProfile))),
       flush: true,
     );
     return file.path;
@@ -1574,7 +1594,9 @@ class StudioController extends ChangeNotifier {
     );
     var cursor = 0;
     for (final o in items) {
-      final p = o.transformed();
+      final p = o.printable
+          ? Float32List.sublistView(v, cursor, cursor + o.mesh.vertices.length)
+          : null;
       final pivot = o.transformPivot;
       final plateOffset = PlateLayout.plateOffset(
         o.plate,
@@ -1584,15 +1606,19 @@ class StudioController extends ChangeNotifier {
       );
       final shiftX = plateOffset[0] - printer.bed / 2;
       final shiftY = plateOffset[1] - printer.depth / 2;
-      final bounds = List<double>.filled(6, 0);
-      for (var k = 0; k < 3; k++) {
-        bounds[k] = double.infinity;
-        bounds[k + 3] = double.negativeInfinity;
-      }
-      for (var i = 0; i < p.length; i++) {
-        final k = i % 3;
-        bounds[k] = math.min(bounds[k], p[i]);
-        bounds[k + 3] = math.max(bounds[k + 3], p[i]);
+      final bounds = p == null
+          ? o.bounds
+          : List<double>.generate(
+              6,
+              (k) => k < 3 ? double.infinity : double.negativeInfinity,
+            );
+      if (p != null) {
+        o.transformInto(p);
+        for (var i = 0; i < p.length; i++) {
+          final k = i % 3;
+          bounds[k] = math.min(bounds[k], p[i]);
+          bounds[k + 3] = math.max(bounds[k + 3], p[i]);
+        }
       }
       _viewportObjects.add({
         'id': o.id,
@@ -1615,12 +1641,11 @@ class StudioController extends ChangeNotifier {
                     : 0),
         ],
       });
-      if (!o.printable) continue;
+      if (p == null) continue;
       for (var i = 0; i < p.length; i += 3) {
         p[i] += shiftX;
         p[i + 1] += shiftY;
       }
-      v.setAll(cursor, p);
       cursor += p.length;
     }
     renderedMesh = MeshData(projectName, v, [
@@ -1649,33 +1674,116 @@ class StudioController extends ChangeNotifier {
 
   Future<void> changePrinter(PrinterProfile value) async {
     if (busy) return;
-    _checkpoint();
-    busy = true;
-    printer = value;
-    overrides = {};
-    _preMixedNozzleOverrides = null;
-    objects = objects.map((o) => o.copyWith(layerProfile: const [])).toList();
-    _changed();
     try {
+      if (value is ImportedPrinter && !_importedPrinters.contains(value)) {
+        throw const FormatException('Unknown printer preset in the project.');
+      }
+      await _activatePrinter(value);
+    } catch (e) {
+      error = e.toString();
+      notifyListeners();
+    }
+  }
+
+  Future<void> importPrinterPreset(OrcaPrinterPreset preset) async {
+    final target = ImportedPrinter.create(preset, availablePrinters);
+    final library = [..._importedPrinters];
+    if (!library.contains(target)) library.add(target);
+    await _activatePrinter(target, library: library);
+  }
+
+  Future<void> removeImportedPrinter() async {
+    final current = printer;
+    if (current is! ImportedPrinter ||
+        _settingsUnavailable ||
+        printerConnections.containsKey(current.id)) {
+      throw StateError('Remove the saved printer connection first.');
+    }
+    await _activatePrinter(
+      current.source.base,
+      library: _importedPrinters.where((p) => p != current).toList(),
+      removed: current,
+    );
+  }
+
+  Future<void> _activatePrinter(
+    PrinterProfile value, {
+    List<ImportedPrinter>? library,
+    ImportedPrinter? removed,
+  }) async {
+    if (busy || (library != null && setupStore == null)) {
+      throw StateError('Printer settings are unavailable.');
+    }
+    final previous = _Snapshot(this);
+    final previousMixed = _preMixedNozzleOverrides;
+    final previousIds = catalog?.acceptedIds;
+    final previousProcesses = [...?catalog?.processes];
+    final previousFilaments = [...?catalog?.filaments];
+    final selected = library == null
+        ? configuredPrinterIds
+        : <String>{
+            if (configuredPrinterIds.isEmpty && printer != removed) printer.id,
+            ...configuredPrinterIds.where((id) => id != removed?.id),
+            value.id,
+          }.toList();
+    busy = true;
+    notifyListeners();
+    try {
+      printer = value;
+      overrides = {};
+      _preMixedNozzleOverrides = null;
       await _loadProfile();
-      _importedProjectProfile = false;
-      if (setupStore != null && !needsPrinterSetup) {
+      if (value is ImportedPrinter && (Platform.isIOS || Platform.isAndroid)) {
+        final verified = await _native.call({
+          'operation': 'validate_profile',
+          'profile': await _profileFile(),
+        });
+        final errors = verified['errors'];
+        if (errors is! Map || errors.isNotEmpty) {
+          throw const FormatException('Invalid printer configuration.');
+        }
+      }
+      if (setupStore != null && (library != null || !needsPrinterSetup)) {
         await setupStore!.write(
           PrinterSetupData(
+            imported: library ?? _importedPrinters,
             completed: true,
-            selectedPresetIds: configuredPrinterIds.isEmpty
-                ? [value.id]
-                : configuredPrinterIds,
+            selectedPresetIds: selected.isEmpty ? [value.id] : selected,
             activePresetId: value.id,
           ),
         );
       }
-    } catch (e) {
-      error = e.toString();
-    } finally {
+    } catch (_) {
+      previous.restore(this);
+      _preMixedNozzleOverrides = previousMixed;
+      catalog?.acceptedIds = previousIds;
+      if (catalog?.vendors.isNotEmpty == true) {
+        catalog!.processes
+          ..clear()
+          ..addAll(previousProcesses);
+        catalog!.filaments
+          ..clear()
+          ..addAll(previousFilaments);
+      }
       busy = false;
       notifyListeners();
+      rethrow;
     }
+    busy = false;
+    if (library != null) {
+      _importedPrinters = List.unmodifiable(library);
+      configuredPrinterIds = List.unmodifiable(selected);
+      needsPrinterSetup = false;
+    }
+    if (removed == null) {
+      _checkpoint(previous);
+    } else {
+      _undo.removeWhere((snapshot) => snapshot.printer == removed);
+      _redo.clear();
+    }
+    _importedProjectProfile = false;
+    objects = objects.map((o) => o.copyWith(layerProfile: const [])).toList();
+    _changed();
   }
 
   Future<void> choosePreset(Map<String, dynamic> preset, bool filament) async {
@@ -2417,14 +2525,14 @@ class StudioController extends ChangeNotifier {
             (p) =>
                 p['kind'] == kind &&
                 p['name'] == label &&
-                (p['compatible'] as List).contains(printer.presetName),
+                (p['compatible'] as List).contains(_catalogPrinter.presetName),
           )
           .firstOrNull;
       final preset = <String, dynamic>{
         'id': same?['id'] ?? _id(),
         'name': label,
         'kind': kind,
-        'compatible': [printer.presetName],
+        'compatible': [_catalogPrinter.presetName],
         'config': result['config'],
         'user': true,
       };
@@ -2909,9 +3017,12 @@ class StudioController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if ([...objects, ...source].fold(0, (n, o) => n + o.mesh.triangleCount) >
-        600000) {
-      error = 'The project exceeds 600,000 triangles.';
+    final limitError = _meshAdditionError(
+      _triangleCount(source),
+      volumes: source.length,
+    );
+    if (limitError != null) {
+      error = limitError;
       notifyListeners();
       return;
     }
@@ -3039,34 +3150,45 @@ class StudioController extends ChangeNotifier {
 
   void demo() {
     if (busy) return;
-    addMesh(MeshData.demo());
+    try {
+      addMesh(MeshData.demo());
+    } on FormatException catch (e) {
+      error = e.message;
+      notifyListeners();
+    }
   }
 
-  static const _maxProjectTriangles = 600000;
   static const _maxImportVolumes = 2048;
+  static const _volumeLimitMessage =
+      'Reduce the number of model volumes and try again.';
   static const _maxImportBytes = 100 * 1024 * 1024;
   static const _maxImportBatchBytes = 256 * 1024 * 1024;
   static const _maxImportFiles = 32;
 
-  int get _sceneTriangles =>
-      objects.fold(0, (n, o) => n + o.mesh.triangleCount);
+  static int _triangleCount(Iterable<SceneObject> items) =>
+      items.fold(0, (n, o) => n + o.mesh.triangleCount);
+
+  int get _remainingTriangles =>
+      MeshData.maxTriangles - _triangleCount(objects);
 
   void addMesh(MeshData mesh) {
-    _validateMeshAddition(mesh);
+    _validateMeshAddition(mesh.triangleCount);
     _checkpoint();
     _appendMesh(mesh);
     _changed();
   }
 
-  void _validateMeshAddition(MeshData mesh) {
-    if (_sceneTriangles + mesh.triangleCount > _maxProjectTriangles) {
-      throw const FormatException('The project exceeds 600,000 triangles.');
+  String? _meshAdditionError(int triangles, {int volumes = 1}) {
+    if (triangles > _remainingTriangles) return MeshData.triangleLimitMessage;
+    if (objects.length + volumes > _maxImportVolumes) {
+      return _volumeLimitMessage;
     }
-    if (objects.length >= _maxImportVolumes) {
-      throw const FormatException(
-        'Reduce the number of model volumes and try again.',
-      );
-    }
+    return null;
+  }
+
+  void _validateMeshAddition(int triangles) {
+    final limitError = _meshAdditionError(triangles);
+    if (limitError != null) throw FormatException(limitError);
   }
 
   void _appendMesh(MeshData mesh) {
@@ -3492,15 +3614,13 @@ class StudioController extends ChangeNotifier {
           'directory': temp.path,
         });
         final raw = (data['objects'] as List).first;
-        final mesh = await compute(_parseStl, (
-          await File(raw['path'] as String).readAsBytes(),
+        _validateMeshAddition(0);
+        final mesh = await compute(_readBinaryStl, (
+          raw['path'] as String,
           kind,
+          _remainingTriangles,
         ));
-        if (objects.fold(0, (n, o) => n + o.mesh.triangleCount) +
-                mesh.triangleCount >
-            600000) {
-          throw const FormatException('The project exceeds 600,000 triangles.');
-        }
+        _validateMeshAddition(mesh.triangleCount);
         final centre = parent.transformPivot;
         final child = SceneObject(
           id: _id(),
@@ -3721,9 +3841,12 @@ class StudioController extends ChangeNotifier {
       );
     }
     if (added.isEmpty) return;
-    if ([...objects, ...added].fold(0, (n, o) => n + o.mesh.triangleCount) >
-        600000) {
-      error = 'The project exceeds 600,000 triangles.';
+    final limitError = _meshAdditionError(
+      _triangleCount(added),
+      volumes: added.length,
+    );
+    if (limitError != null) {
+      error = limitError;
       notifyListeners();
       return;
     }
@@ -3789,14 +3912,32 @@ class StudioController extends ChangeNotifier {
           request['other'] = input.path;
         }
         final result = await _native.call(request);
+        final retained = create
+            ? objects
+            : objects
+                  .where((o) => o.id != original!.id && o.id != otherId)
+                  .toList();
+        final rawObjects = result['objects'] as List;
+        if (rawObjects.isEmpty) {
+          throw const FormatException(
+            'The operation produces no printable geometry.',
+          );
+        }
+        if (retained.length + rawObjects.length > _maxImportVolumes) {
+          throw const FormatException(_volumeLimitMessage);
+        }
+        var remainingTriangles =
+            MeshData.maxTriangles - _triangleCount(retained);
         final generated = <SceneObject>[];
-        for (final raw in result['objects'] as List) {
-          final mesh = await compute(_parseStl, (
-            await File(raw['path'] as String).readAsBytes(),
+        for (final raw in rawObjects) {
+          final mesh = await compute(_readBinaryStl, (
+            raw['path'] as String,
             create
                 ? (action == 'text' ? text : action)
                 : '${original!.name} ${generated.length + 1}',
+            remainingTriangles,
           ));
+          remainingTriangles -= mesh.triangleCount;
           final position = create
               ? [printer.bed / 2, printer.depth / 2, 0.0]
               : (raw['center'] as List)
@@ -3823,18 +3964,6 @@ class StudioController extends ChangeNotifier {
             );
           }
         }
-        final retained = create
-            ? objects
-            : objects
-                  .where((o) => o.id != original!.id && o.id != otherId)
-                  .toList();
-        if ([
-              ...retained,
-              ...generated,
-            ].fold(0, (n, o) => n + o.mesh.triangleCount) >
-            600000) {
-          throw const FormatException('The project exceeds 600,000 triangles.');
-        }
         _checkpoint();
         objects = [...retained, ...generated];
         selectedId = generated.first.id;
@@ -3848,21 +3977,61 @@ class StudioController extends ChangeNotifier {
 
   Future<void> importModels({String label = '3D models and projects'}) async {
     if (busy) return;
-    final isAndroid = defaultTargetPlatform == TargetPlatform.android;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      await _importAndroidModels();
+      return;
+    }
     final files = await openFiles(
       acceptedTypeGroups: [
         XTypeGroup(
           label: label,
-          extensions: isAndroid
-              ? null
-              : const ['stl', '3mf', 'step', 'stp', 'obj', 'amf', 'svg'],
-          mimeTypes: isAndroid ? const ['*/*'] : null,
+          extensions: const ['stl', '3mf', 'step', 'stp', 'obj', 'amf', 'svg'],
           uniformTypeIdentifiers: const ['public.data'],
         ),
       ],
     );
     if (files.isEmpty) return;
     await importFiles(files);
+  }
+
+  bool _pickingAndroidModels = false;
+
+  Future<void> _importAndroidModels() async {
+    if (_pickingAndroidModels) return;
+    _pickingAndroidModels = true;
+    Directory? directory;
+    try {
+      directory = await (await getTemporaryDirectory()).createTemp(
+        'model-import-',
+      );
+      final paths = await const MethodChannel('plate_studio/mobile')
+          .invokeListMethod<String>('openModelDocuments', directory.path);
+      if (!_disposed && paths != null && paths.isNotEmpty) {
+        await importFiles([for (final path in paths) XFile(path)]);
+      }
+    } catch (failure) {
+      if (!_disposed) {
+        error = switch (failure) {
+          PlatformException(code: 'modelCount') =>
+            'Select up to 32 files at a time.',
+          PlatformException(code: 'modelFileSize') =>
+            'Files must not exceed 100 MB.',
+          PlatformException(code: 'modelBatchSize') =>
+            'The selected files exceed 256 MB in total.',
+          _ => 'Could not open the selected model files.',
+        };
+        status = 'Operation failed';
+        notifyListeners();
+      }
+    } finally {
+      try {
+        await directory?.delete(recursive: true);
+      } on FileSystemException {
+        // Cache cleanup is best effort. The native picker may have already removed it.
+      } finally {
+        _pickingAndroidModels = false;
+      }
+    }
   }
 
   void _applyImportedFilaments(
@@ -4011,8 +4180,17 @@ class StudioController extends ChangeNotifier {
     }
   }
 
+  String? _importWarning;
+
+  String? takeImportWarning() {
+    final warning = _importWarning;
+    _importWarning = null;
+    return warning;
+  }
+
   Future<void> importFiles(List<XFile> files) async {
     if (busy || files.isEmpty) return;
+    _importWarning = null;
     await _run('Import models', () async {
       if (files.length > _maxImportFiles) {
         throw const FormatException('Select up to 32 files at a time.');
@@ -4025,6 +4203,10 @@ class StudioController extends ChangeNotifier {
         _changed();
         status = message;
         error = notice;
+        if (_triangleCount(objects) >= 500000) {
+          _importWarning =
+              'This project contains at least 500,000 triangles. Editing and slicing may be slower.';
+        }
       } catch (_) {
         previous.restore(this);
         _filamentColorVersion = colorVersion;
@@ -4066,8 +4248,13 @@ class StudioController extends ChangeNotifier {
         );
       }
       if (detected.isStl) {
-        final mesh = await compute(_parseStl, (bytes, detected.displayName));
-        _validateMeshAddition(mesh);
+        _validateMeshAddition(0);
+        final mesh = await compute(_parseStl, (
+          bytes,
+          detected.displayName,
+          _remainingTriangles,
+        ));
+        _validateMeshAddition(mesh.triangleCount);
         _appendMesh(mesh);
         message = 'Geometry imported';
         notice = null;
@@ -4093,12 +4280,11 @@ class StudioController extends ChangeNotifier {
           final tablet = result['tablet'] as Map<String, dynamic>?;
           if (rawObjects.length + (tablet == null ? objects.length : 0) >
               _maxImportVolumes) {
-            throw const FormatException(
-              'Reduce the number of model volumes and try again.',
-            );
+            throw const FormatException(_volumeLimitMessage);
           }
-          var remainingTriangles =
-              _maxProjectTriangles - (tablet == null ? _sceneTriangles : 0);
+          var remainingTriangles = tablet == null
+              ? _remainingTriangles
+              : MeshData.maxTriangles;
           final names = tablet == null
               ? plates
               : List<String>.from(tablet['plates'] as List);
@@ -4125,24 +4311,12 @@ class StudioController extends ChangeNotifier {
                 : rawObjects.length == 1
                 ? detected.baseName
                 : '${detected.baseName} ${i + 1}';
-            final f = XFile(raw['path'] as String);
-            const tooManyTriangles = 'The project exceeds 600,000 triangles.';
-            final stl = BytesBuilder(copy: false);
-            await for (final chunk in _boundedImport(
-              f,
-              84 + remainingTriangles * 50,
-              tooManyTriangles,
-            )) {
-              stl.add(chunk);
-            }
-            final mesh = await compute(_parseStl, (
-              stl.takeBytes(),
+            final mesh = await compute(_readBinaryStl, (
+              raw['path'] as String,
               objectName,
+              remainingTriangles,
             ));
             remainingTriangles -= mesh.triangleCount;
-            if (remainingTriangles < 0) {
-              throw const FormatException(tooManyTriangles);
-            }
             List<double> vector(String key, List<double> fallback) {
               final v = raw[key] == null
                   ? fallback
@@ -4238,9 +4412,17 @@ class StudioController extends ChangeNotifier {
             }
           }
           if (tablet != null) {
-            final profile = PrinterProfile.values
-                .where((p) => p.id == tablet['printer'])
-                .firstOrNull;
+            final profile =
+                _importedPrinters
+                    .where(
+                      (p) =>
+                          p.id == tablet['localPrinter'] &&
+                          p.source.base.id == tablet['printer'],
+                    )
+                    .firstOrNull ??
+                PrinterProfile.values
+                    .where((p) => p.id == tablet['printer'])
+                    .firstOrNull;
             if (profile == null) {
               throw const FormatException(
                 'Unknown printer preset in the project.',
@@ -4653,7 +4835,8 @@ class StudioController extends ChangeNotifier {
             'plates': plates,
             'lockedPlates': lockedPlates.toList()..sort(),
             'activePlate': activePlate,
-            'printer': printer.id,
+            'printer': _catalogPrinter.id,
+            if (printerIsImported) 'localPrinter': printer.id,
             'profile': portableSettings(baseProfile),
             'settings': portableSettings(overrides),
             'objects': [
@@ -4903,7 +5086,35 @@ class _Snapshot {
   }
 }
 
-MeshData _parseStl((Uint8List, String) r) => MeshData.fromStl(r.$1, r.$2);
+MeshData _parseStl((Uint8List, String, int) request) {
+  final (bytes, name, triangleLimit) = request;
+  return MeshData.fromStl(bytes, name, triangleLimit: triangleLimit);
+}
+
+Future<MeshData> _readBinaryStl((String, String, int) request) async {
+  final (path, name, triangleLimit) = request;
+  final maxBytes = MeshData.binaryStlSize(triangleLimit);
+  final file = await File(path).open();
+  try {
+    final length = await file.length();
+    if (length > maxBytes) {
+      throw const FormatException(MeshData.triangleLimitMessage);
+    }
+    final bytes = await file.read(length + 1);
+    if (bytes.length > maxBytes) {
+      throw const FormatException(MeshData.triangleLimitMessage);
+    }
+    if (bytes.length != length) {
+      throw const FormatException(
+        'The binary STL file is damaged or incomplete.',
+      );
+    }
+    return MeshData.fromStl(bytes, name, triangleLimit: triangleLimit);
+  } finally {
+    await file.close();
+  }
+}
+
 Uint8List _orientationInput(SceneObject object) =>
     binaryStl(object.transformed());
 List<double> _orientationPosition((SceneObject, List<double>) request) =>
@@ -4914,9 +5125,9 @@ Float32List _merge(List<SceneObject> objects) {
   );
   var offset = 0;
   for (final o in objects) {
-    final v = o.transformed();
-    out.setAll(offset, v);
-    offset += v.length;
+    final end = offset + o.mesh.vertices.length;
+    o.transformInto(Float32List.sublistView(out, offset, end));
+    offset = end;
   }
   return out;
 }

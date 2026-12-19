@@ -1,6 +1,8 @@
 package de.appcreation.mobileslicer
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
@@ -17,37 +19,48 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Exposes protected printer and slicing-server settings to Flutter. */
+/** Exposes Android document pickers and protected settings to Flutter. */
 class MobileServices(
-    context: Context,
+    activity: Activity,
     messenger: BinaryMessenger,
 ) : MethodChannel.MethodCallHandler {
 
     private val channel = MethodChannel(messenger, "plate_studio/mobile")
+    private val context = activity.applicationContext
+    private val printerDocuments = OrcaPrinterDocumentPicker(activity)
+    private val modelDocuments = ModelDocumentPicker(activity)
     private val printerStore = ProtectedStringStore(
-        context.applicationContext,
+        context,
         "printer-connections.enc",
         "org.community.plateStudio.printer-connections",
         2 * 1024 * 1024,
     )
     private val slicingServerStore = ProtectedStringStore(
-        context.applicationContext,
+        context,
         "slicing-server.enc",
         "org.community.plateStudio.slicing-server",
         2048,
     )
 
     init {
-        RetiredCloudData.remove(context.applicationContext)
+        RetiredCloudData.remove(context)
         channel.setMethodCallHandler(this)
     }
 
     fun dispose() {
         channel.setMethodCallHandler(null)
+        printerDocuments.dispose()
+        modelDocuments.dispose()
     }
+
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean =
+        modelDocuments.onActivityResult(requestCode, resultCode, data) ||
+            printerDocuments.onActivityResult(requestCode, resultCode, data)
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "openOrcaPrinterDocument" -> printerDocuments.open(result)
+            "openModelDocuments" -> modelDocuments.open(call.arguments as? String, result)
             "printerConnectionsRead", "printerConnectionsWrite" -> {
                 try {
                     if (call.method == "printerConnectionsRead") {

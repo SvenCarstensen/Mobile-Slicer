@@ -9,25 +9,33 @@ import '../../domain/printer_models.dart';
 Future<PrinterProfile?> showPrinterPicker(
   BuildContext context,
   PrinterProfile selected, {
+  List<PrinterProfile>? catalog,
   List<PrinterProfile> configured = const [],
   VoidCallback? onConfigurePrinters,
+  VoidCallback? onImportPrinterPreset,
 }) => showDialog<PrinterProfile>(
   context: context,
   builder: (_) => _PrinterPicker(
+    catalog: catalog ?? PrinterProfile.values,
     selected: selected,
     configured: configured,
     onConfigurePrinters: onConfigurePrinters,
+    onImportPrinterPreset: onImportPrinterPreset,
   ),
 );
 
 class _PrinterPicker extends StatefulWidget {
+  final List<PrinterProfile> catalog;
   final PrinterProfile selected;
   final List<PrinterProfile> configured;
   final VoidCallback? onConfigurePrinters;
+  final VoidCallback? onImportPrinterPreset;
   const _PrinterPicker({
+    required this.catalog,
     required this.selected,
     this.configured = const [],
     this.onConfigurePrinters,
+    this.onImportPrinterPreset,
   });
   @override
   State<_PrinterPicker> createState() => _PrinterPickerState();
@@ -41,7 +49,7 @@ class _PrinterPickerState extends State<_PrinterPicker> {
   Widget build(BuildContext context) {
     final source = showConfiguredOnly && widget.configured.isNotEmpty
         ? widget.configured
-        : PrinterProfile.values;
+        : widget.catalog;
     final vendors = source.map((p) => p.vendor).toSet().toList()..sort();
     final effectiveVendor =
         vendor == 'All manufacturers' || vendors.contains(vendor)
@@ -62,6 +70,7 @@ class _PrinterPickerState extends State<_PrinterPicker> {
         )
         .toList();
     return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
       child: SizedBox(
         width: 720,
         height: 640,
@@ -81,15 +90,6 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                       ),
                     ),
                   ),
-                  if (widget.onConfigurePrinters != null)
-                    TextButton.icon(
-                      onPressed: () {
-                        Navigator.pop(context);
-                        widget.onConfigurePrinters!();
-                      },
-                      icon: const Icon(Icons.tune, size: 18),
-                      label: Text(context.tr('Setup printers & nozzles')),
-                    ),
                   IconButton(
                     tooltip: context.tr('Close'),
                     onPressed: () => Navigator.pop(context),
@@ -97,83 +97,124 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                   ),
                 ],
               ),
-              Text(
-                context.tr('{0} printer presets', [
-                  PrinterProfile.values.length,
-                ]),
-                style: const TextStyle(color: Colors.white60),
-              ),
-              if (widget.configured.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    ChoiceChip(
-                      selected: showConfiguredOnly,
-                      label: Text(
-                        context.tr('My printers ({0})', [
-                          widget.configured.length,
-                        ]),
-                      ),
-                      onSelected: (_) => setState(() {
-                        showConfiguredOnly = true;
-                        vendor = 'All manufacturers';
-                      }),
-                    ),
-                    ChoiceChip(
-                      selected: !showConfiguredOnly,
-                      label: Text(
-                        context.tr('All catalog ({0})', [
-                          PrinterProfile.values.length,
-                        ]),
-                      ),
-                      onSelected: (_) => setState(() {
-                        showConfiguredOnly = false;
-                        vendor = 'All manufacturers';
-                      }),
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: context.tr('Search printer or nozzle'),
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onChanged: (v) => setState(() => query = v),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                key: ValueKey('$showConfiguredOnly:$effectiveVendor'),
-                initialValue: effectiveVendor,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: context.tr('Manufacturer'),
-                ),
-                items: ['All manufacturers', ...vendors]
-                    .map(
-                      (v) => DropdownMenuItem(
-                        value: v,
-                        child: Text(
-                          v == 'All manufacturers'
-                              ? context.tr(v)
-                              : PrinterModelGroup.formatVendorName(v),
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) => setState(() => vendor = v!),
-              ),
-              const SizedBox(height: 12),
-              Text(context.tr('{0} presets', [matches.length])),
-              const Divider(),
               Expanded(
-                child: matches.isEmpty
-                    ? Center(child: Text(context.tr('No matching printers')))
-                    : ListView.builder(
+                child: CustomScrollView(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            context.tr('{0} printer presets', [
+                              widget.catalog.length,
+                            ]),
+                            style: const TextStyle(color: Colors.white60),
+                          ),
+                          if (widget.onConfigurePrinters != null ||
+                              widget.onImportPrinterPreset != null)
+                            Wrap(
+                              spacing: 8,
+                              children: [
+                                if (widget.onConfigurePrinters
+                                    case final configure?)
+                                  _pickerAction(
+                                    context,
+                                    'Setup printers & nozzles',
+                                    configure,
+                                  ),
+                                if (widget.onImportPrinterPreset
+                                    case final importPreset?)
+                                  _pickerAction(
+                                    context,
+                                    'Import OrcaSlicer printer preset …',
+                                    importPreset,
+                                  ),
+                              ],
+                            ),
+                          if (widget.configured.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ChoiceChip(
+                                  selected: showConfiguredOnly,
+                                  label: Text(
+                                    context.tr('My printers ({0})', [
+                                      widget.configured.length,
+                                    ]),
+                                  ),
+                                  onSelected: (_) => setState(() {
+                                    showConfiguredOnly = true;
+                                    vendor = 'All manufacturers';
+                                  }),
+                                ),
+                                ChoiceChip(
+                                  selected: !showConfiguredOnly,
+                                  label: Text(
+                                    context.tr('All catalog ({0})', [
+                                      widget.catalog.length,
+                                    ]),
+                                  ),
+                                  onSelected: (_) => setState(() {
+                                    showConfiguredOnly = false;
+                                    vendor = 'All manufacturers';
+                                  }),
+                                ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          TextField(
+                            decoration: InputDecoration(
+                              labelText: context.tr('Search printer or nozzle'),
+                              prefixIcon: const Icon(Icons.search),
+                            ),
+                            onChanged: (v) => setState(() => query = v),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            key: ValueKey(
+                              '$showConfiguredOnly:$effectiveVendor',
+                            ),
+                            initialValue: effectiveVendor,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: context.tr('Manufacturer'),
+                            ),
+                            items: ['All manufacturers', ...vendors]
+                                .map(
+                                  (v) => DropdownMenuItem(
+                                    value: v,
+                                    child: Text(
+                                      v == 'All manufacturers'
+                                          ? context.tr(v)
+                                          : PrinterModelGroup.formatVendorName(
+                                              v,
+                                            ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (v) => setState(() => vendor = v!),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(context.tr('{0} presets', [matches.length])),
+                          const Divider(),
+                        ],
+                      ),
+                    ),
+                    if (matches.isEmpty)
+                      SliverFillRemaining(
+                        hasScrollBody: false,
+                        child: Center(
+                          child: Text(context.tr('No matching printers')),
+                        ),
+                      )
+                    else
+                      SliverList.builder(
                         itemCount: matches.length,
                         itemBuilder: (_, i) {
                           final p = matches[i];
@@ -191,6 +232,8 @@ class _PrinterPickerState extends State<_PrinterPicker> {
                           );
                         },
                       ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -198,4 +241,16 @@ class _PrinterPickerState extends State<_PrinterPicker> {
       ),
     );
   }
+
+  Widget _pickerAction(
+    BuildContext context,
+    String label,
+    VoidCallback action,
+  ) => TextButton(
+    onPressed: () {
+      Navigator.pop(context);
+      action();
+    },
+    child: Text(context.tr(label)),
+  );
 }

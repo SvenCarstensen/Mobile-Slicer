@@ -79,6 +79,46 @@ final class RunnerTests: XCTestCase {
         "dovetailX":2.0,"dovetailY":-3.0,"dovetailDirection":0.0]])
     return try XCTUnwrap(renderer.cutPlaneLayout(size:CGSize(width:1000,height:1000))?.connectors)
   }
+  func testDenseMeshPreservesTheLastFacetForPickingAndPainting() throws {
+    let (viewport, renderer) = try viewport(ViewportMessenger())
+    _ = viewport
+    let triangleCount = 600_001
+    let lastTriangle: [Float] = [-10,-10,10, 10,-10,10, 10,10,10]
+    var payload = Data(count: triangleCount * 9 * MemoryLayout<Float>.stride)
+    lastTriangle.withUnsafeBytes { triangle in
+      payload.replaceSubrange((payload.count - triangle.count)..<payload.count, with: triangle)
+    }
+    renderer.update([
+      "vertices": FlutterStandardTypedData(float32: payload),
+      "objects": [
+        ["id": "overflow", "start": 3, "count": Int.max - 1],
+        ["id": "misaligned", "start": 1, "count": 3],
+        ["id": "dense", "start": 0, "count": triangleCount * 3],
+      ],
+      "paintTool": "support",
+    ], replaceMesh: true)
+    XCTAssertEqual(PlateRenderer.maxMeshTriangles, 2_097_150)
+    XCTAssertEqual(renderer.meshCount, triangleCount * 3)
+    XCTAssertEqual(renderer.meshBuffer?.length, payload.count)
+    let point = CGPoint(x: 520, y: 500), size = CGSize(width: 1000, height: 1000)
+    let hit = try XCTUnwrap(renderer.pick(point, size: size))
+    XCTAssertEqual(hit.id, "dense")
+    XCTAssertEqual(hit.facet, triangleCount - 1)
+    renderer.beginPaint(point, size: size)
+    XCTAssertEqual(renderer.paintStroke?.faces, [triangleCount - 1])
+  }
+
+  func testNonFiniteMeshPayloadIsRejected() throws {
+    let (viewport, renderer) = try viewport(ViewportMessenger())
+    _ = viewport
+    let triangle: [Float] = [0,0,0, 0,0,0, 0,0,.nan]
+    renderer.update([
+      "vertices": FlutterStandardTypedData(float32: triangle.withUnsafeBytes { Data($0) }),
+    ], replaceMesh: true)
+    XCTAssertEqual(renderer.meshCount, 0)
+    XCTAssertNil(renderer.meshBuffer)
+  }
+
   func testOrcaBedPolygonsClipRenderingAndHitTesting() throws {
     let (viewport, renderer) = try viewport(ViewportMessenger())
     _ = viewport

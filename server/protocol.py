@@ -12,6 +12,9 @@ MAX_REQUEST = 256 * MIB
 MAX_RESULT = 64 * MIB
 MAX_OUTPUT = 256 * MIB
 MAX_INPUT_FILE = 100 * MIB
+MAX_MESH_TRIANGLES = (MAX_INPUT_FILE - 84) // 50  # Binary STL header and facet sizes.
+SLICE_TRIANGLE_BYTES = 9 * 4
+MESH_TRIANGLE_LIMIT_ERROR = f"The project exceeds {MAX_MESH_TRIANGLES:,} triangles."
 MAX_OBJECTS = 2048
 MAX_INPUT_FILES = 2 * MAX_OBJECTS + 1
 UPLOAD_TIMEOUT = 120
@@ -194,20 +197,27 @@ def _localize(request, files, root):
             raise RequestError("Invalid tablet project metadata.")
     elif operation == "slice":
         vertex_bytes = file_input(request, "vertices", {"bin"})
-        if not vertex_bytes or vertex_bytes % 36 or vertex_bytes // 36 > 1_000_000:
+        triangle_count, extra_bytes = divmod(vertex_bytes, SLICE_TRIANGLE_BYTES)
+        if not triangle_count or extra_bytes:
             raise RequestError("Invalid triangle buffer.")
+        if triangle_count > MAX_MESH_TRIANGLES:
+            raise RequestError(MESH_TRIANGLE_LIMIT_ERROR)
         for flag in ("package", "preview"):
             if flag in request and type(request[flag]) is not bool:
                 raise RequestError(f"Invalid {flag} flag.")
         options = request.get("options")
         _fields(options, SLICE_OPTIONS, "slice options")
         if "objects" in options:
+            remaining_triangles = MAX_MESH_TRIANGLES
             for item in _records(options["objects"], "slice objects"):
                 _fields(item, SCENE_KEYS | {"start", "count"}, "slice object")
                 start, count = item.get("start"), item.get("count")
                 if (type(start) is not int or type(count) is not int or start < 0
-                        or count < 1 or start + count > vertex_bytes // 36):
+                        or count < 1 or start + count > triangle_count):
                     raise RequestError("Invalid slice object range.")
+                if count > remaining_triangles:
+                    raise RequestError(MESH_TRIANGLE_LIMIT_ERROR)
+                remaining_triangles -= count
     if files.keys() != used:
         raise RequestError("The job contains an unused input file.")
     return request

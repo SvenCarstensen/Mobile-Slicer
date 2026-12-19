@@ -24,6 +24,7 @@ class PrinterSetupResult {
 /// nozzle diameters per model across iOS and Android tablets.
 Future<PrinterSetupResult?> showPrinterSetupWizard(
   BuildContext context, {
+  List<PrinterProfile>? catalog,
   List<String> initialPresetIds = const [],
   String? initialActivePresetId,
   bool firstRun = true,
@@ -31,6 +32,7 @@ Future<PrinterSetupResult?> showPrinterSetupWizard(
   context: context,
   barrierDismissible: !firstRun,
   builder: (_) => PrinterSetupWizardDialog(
+    catalog: catalog,
     initialPresetIds: initialPresetIds,
     initialActivePresetId: initialActivePresetId,
     firstRun: firstRun,
@@ -38,12 +40,14 @@ Future<PrinterSetupResult?> showPrinterSetupWizard(
 );
 
 class PrinterSetupWizardDialog extends StatefulWidget {
+  final List<PrinterProfile>? catalog;
   final List<String> initialPresetIds;
   final String? initialActivePresetId;
   final bool firstRun;
 
   const PrinterSetupWizardDialog({
     super.key,
+    this.catalog,
     this.initialPresetIds = const [],
     this.initialActivePresetId,
     this.firstRun = true,
@@ -74,7 +78,9 @@ class _PrinterSetupWizardDialogState extends State<PrinterSetupWizardDialog> {
   @override
   void initState() {
     super.initState();
-    _allModels = PrinterModelGroup.all();
+    _allModels = widget.catalog == null
+        ? PrinterModelGroup.all()
+        : PrinterModelGroup.groupProfiles(widget.catalog!);
     _modelsByKey = {for (final m in _allModels) m.key: m};
     final vendorSet = <String>{for (final m in _allModels) m.vendor};
     _vendors = vendorSet.toList()

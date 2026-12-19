@@ -111,6 +111,134 @@ const printersStrings = <String, List<String>>{
     'Configurer les imprimantes et les buses…',
     'Configurar impresoras y boquillas…',
   ],
+  'Import OrcaSlicer printer preset …': [
+    'OrcaSlicer-Druckerprofil importieren …',
+    'Importer un profil d’imprimante OrcaSlicer…',
+    'Importar perfil de impresora de OrcaSlicer…',
+  ],
+  'OrcaSlicer printer presets': [
+    'OrcaSlicer-Druckerprofile',
+    'Profils d’imprimante OrcaSlicer',
+    'Perfiles de impresora de OrcaSlicer',
+  ],
+  'Review OrcaSlicer printer preset': [
+    'OrcaSlicer-Druckerprofil prüfen',
+    'Vérifier le profil d’imprimante OrcaSlicer',
+    'Revisar el perfil de impresora de OrcaSlicer',
+  ],
+  'Choose a printer preset': [
+    'Druckerprofil auswählen',
+    'Choisir un profil d’imprimante',
+    'Elegir un perfil de impresora',
+  ],
+  'Base printer': ['Basisprofil', 'Profil de base', 'Perfil base'],
+  'Only printer settings will be imported.': [
+    'Es werden nur Druckereinstellungen importiert.',
+    'Seuls les réglages de l’imprimante seront importés.',
+    'Solo se importarán los ajustes de la impresora.',
+  ],
+  'The file is read on this iPad. After you confirm, the printer settings are sent to the configured slicer for validation and slicing.': [
+    'Die Datei wird auf diesem iPad gelesen. Nach deiner Bestätigung werden die Druckereinstellungen zur Prüfung und zum Slicen an den konfigurierten Slicer gesendet.',
+    'Le fichier est lu sur cet iPad. Après votre confirmation, les réglages de l’imprimante sont envoyés au logiciel de tranchage configuré pour la validation et le tranchage.',
+    'El archivo se lee en este iPad. Tras confirmar, los ajustes de la impresora se envían al laminador configurado para la validación y el laminado.',
+  ],
+  'Review any G-code and import only presets from sources you trust. Your printer can run these commands during a print.': [
+    'Prüfe den G-Code und importiere nur Profile aus vertrauenswürdigen Quellen. Dein Drucker kann diese Befehle beim Drucken ausführen.',
+    'Vérifiez le G-code et importez uniquement des profils de sources fiables. Votre imprimante peut exécuter ces commandes pendant une impression.',
+    'Revisa el código G e importa solo perfiles de fuentes de confianza. Tu impresora puede ejecutar estas instrucciones durante una impresión.',
+  ],
+  'Settings to import': [
+    'Zu importierende Einstellungen',
+    'Réglages à importer',
+    'Ajustes que se importarán',
+  ],
+  'Empty value': ['Leerer Wert', 'Valeur vide', 'Valor vacío'],
+  'Skipped keys': [
+    'Übersprungene Schlüssel',
+    'Clés ignorées',
+    'Claves omitidas',
+  ],
+  'No skipped keys.': [
+    'Keine Schlüssel übersprungen.',
+    'Aucune clé ignorée.',
+    'No se omitió ninguna clave.',
+  ],
+  'Other fields': ['Weitere Felder', 'Autres champs', 'Otros campos'],
+  'Import and select': [
+    'Importieren und auswählen',
+    'Importer et sélectionner',
+    'Importar y seleccionar',
+  ],
+  'Choose an OrcaSlicer printer JSON or .orca_printer file.': [
+    'Wähle eine OrcaSlicer-Druckerdatei im Format JSON oder .orca_printer.',
+    'Choisissez un fichier d’imprimante OrcaSlicer JSON ou .orca_printer.',
+    'Elige un archivo de impresora de OrcaSlicer en formato JSON o .orca_printer.',
+  ],
+  'The OrcaSlicer printer file exceeds the import limits.': [
+    'Die OrcaSlicer-Druckerdatei überschreitet die Importgrenzen.',
+    'Le fichier d’imprimante OrcaSlicer dépasse les limites d’importation.',
+    'El archivo de impresora de OrcaSlicer supera los límites de importación.',
+  ],
+  'Invalid JSON in the OrcaSlicer printer file.': [
+    'Ungültiges JSON in der OrcaSlicer-Druckerdatei.',
+    'Le fichier d’imprimante OrcaSlicer contient du JSON non valide.',
+    'El archivo de impresora de OrcaSlicer contiene JSON no válido.',
+  ],
+  'Invalid OrcaSlicer printer bundle.': [
+    'Ungültiges OrcaSlicer-Druckerpaket.',
+    'Le paquet d’imprimante OrcaSlicer est invalide.',
+    'El paquete de impresora de OrcaSlicer no es válido.',
+  ],
+  'Invalid OrcaSlicer printer preset.': [
+    'Ungültiges OrcaSlicer-Druckerprofil.',
+    'Le profil d’imprimante OrcaSlicer est invalide.',
+    'El perfil de impresora de OrcaSlicer no es válido.',
+  ],
+  'The printer preset does not identify a unique printer and nozzle in the catalog.': [
+    'Das Druckerprofil lässt sich keinem eindeutigen Drucker-Düsen-Paar im Katalog zuordnen.',
+    'Le profil ne correspond pas à une imprimante et une buse uniques dans le catalogue.',
+    'El perfil no identifica una combinación única de impresora y boquilla en el catálogo.',
+  ],
+  'The printer preset geometry or nozzle differs from the catalog printer.': [
+    'Die Geometrie oder Düse des Druckerprofils weicht vom Katalogdrucker ab.',
+    'La géométrie ou la buse du profil diffère de celle de l’imprimante du catalogue.',
+    'La geometría o la boquilla del perfil difiere de la impresora del catálogo.',
+  ],
+  'Could not open the OrcaSlicer printer file.': [
+    'Die OrcaSlicer-Druckerdatei konnte nicht geöffnet werden.',
+    'Impossible d’ouvrir le fichier d’imprimante OrcaSlicer.',
+    'No se pudo abrir el archivo de impresora de OrcaSlicer.',
+  ],
+  'Could not import the printer preset.': [
+    'Das Druckerprofil konnte nicht importiert werden.',
+    'Impossible d’importer le profil d’imprimante.',
+    'No se pudo importar el perfil de impresora.',
+  ],
+  'Selected imported printer {0}.': [
+    'Importierter Drucker {0} ausgewählt.',
+    'Imprimante importée {0} sélectionnée.',
+    'Se seleccionó la impresora importada {0}.',
+  ],
+  'Remove imported printer': [
+    'Importierten Drucker entfernen',
+    'Supprimer l’imprimante importée',
+    'Eliminar impresora importada',
+  ],
+  'Remove the Wi-Fi connection for this printer before deleting its preset.': [
+    'Entferne vor dem Löschen des Profils die WLAN-Verbindung für diesen Drucker.',
+    'Supprimez la connexion Wi-Fi de cette imprimante avant de supprimer son profil.',
+    'Elimina la conexión Wi-Fi de esta impresora antes de borrar su perfil.',
+  ],
+  'Remove the imported preset “{0}”?': [
+    'Importiertes Profil „{0}“ entfernen?',
+    'Supprimer le profil importé « {0} » ?',
+    '¿Eliminar el perfil importado «{0}»?',
+  ],
+  'Could not remove the imported printer.': [
+    'Der importierte Drucker konnte nicht entfernt werden.',
+    'Impossible de supprimer l’imprimante importée.',
+    'No se pudo eliminar la impresora importada.',
+  ],
   '{0} printer presets': [
     '{0} Druckerprofile',
     '{0} profils d’imprimante',
