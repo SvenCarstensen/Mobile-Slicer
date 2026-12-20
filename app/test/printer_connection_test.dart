@@ -57,6 +57,66 @@ class _MemoryConnectionStore extends PrinterConnectionStore {
 }
 
 void main() {
+  testWidgets(
+    'automatic U1 sync requires opt-in for each local printer origin',
+    (tester) async {
+      final u1 = PrinterProfile.values.firstWhere((p) => p.isSnapmakerU1);
+      const local = PrinterConnectionConfig(
+        hostType: PrintHostType.moonraker,
+        host: 'http://192.168.1.50',
+        approvedHttpOrigin: 'http://192.168.1.50',
+      );
+      PrinterConnectionDialogResult? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  result = await showPrinterConnectionDialog(
+                    context,
+                    printer: u1,
+                    initial: result?.config ?? local,
+                  );
+                },
+                child: const Text('Connection settings'),
+              ),
+            ),
+          ),
+        ),
+      );
+      final open = find.text('Connection settings');
+      final toggle = find.byKey(const Key('wifi-u1-auto-sync'));
+      final save = find.byKey(const Key('wifi-save-button'));
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(toggle).value, isFalse);
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(result?.config?.autoSyncU1Filaments, isTrue);
+
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(toggle).value, isTrue);
+      final field = find.byKey(const Key('wifi-host-field'));
+      await tester.enterText(field, 'https://public.invalid');
+      await tester.pumpAndSettle();
+      expect(toggle, findsNothing);
+      await tester.enterText(field, 'http://192.168.1.51');
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(toggle).value, isFalse);
+      expect(
+        tester
+            .widget<CheckboxListTile>(find.byKey(const Key('wifi-allow-http')))
+            .value,
+        isFalse,
+      );
+    },
+  );
+
   test(
     'all 18 OrcaSlicer host types serialize, validate, and normalize test URIs',
     () {

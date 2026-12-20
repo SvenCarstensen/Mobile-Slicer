@@ -4,9 +4,56 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:plate_studio/domain/printer_connection.dart';
 import 'package:plate_studio/services/printer_connection_store.dart';
+import 'package:plate_studio/services/slicing_server_settings.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'native protected slicing settings reload and clear a paired identity',
+    (tester) async {
+      final settings = SlicingServerSettings();
+      addTearDown(settings.dispose);
+      await settings.load();
+      expect(
+        settings.config,
+        isNull,
+        reason: 'Use an isolated test installation.',
+      );
+      expect(settings.storageUnavailable, isFalse);
+      final config = SlicingServerConfig(
+        endpoint: Uri.parse('https://192.168.10.11:8443'),
+        identity: SlicingServerIdentity(
+          name: 'Test computer',
+          fingerprint: 'a' * 64,
+        ),
+        token: 'b' * 64,
+      );
+      try {
+        await settings.save(config);
+        final restored = SlicingServerSettings();
+        addTearDown(restored.dispose);
+        await restored.load();
+        expect(restored.config?.endpoint, config.endpoint);
+        expect(
+          restored.config?.identity?.fingerprint,
+          config.identity?.fingerprint,
+        );
+        expect(restored.config?.identity?.name, config.identity?.name);
+        expect(restored.config?.token == config.token, isTrue);
+      } finally {
+        await settings.forget();
+      }
+      final cleared = SlicingServerSettings();
+      addTearDown(cleared.dispose);
+      await cleared.load();
+      expect(cleared.config, isNull);
+      expect(cleared.storageUnavailable, isFalse);
+    },
+    skip:
+        !Platform.isIOS ||
+        !const bool.fromEnvironment('ISOLATED_SECURITY_STORAGE_TEST'),
+  );
 
   testWidgets('native protected printer settings migrate, replace and delete', (
     tester,

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'facet_paint.dart';
 import 'mesh.dart';
 
 /// Immutable project objects; buffers are shared by undo snapshots, never mutated.
@@ -159,11 +160,11 @@ class SceneObject {
     );
   }
 
-  Map<String, Object?> metadata(int first) => {
+  Map<String, Object?> metadata(int first, {bool compactPaint = false}) => {
     'id': id,
     'parentId': ?parentId,
     'volumeType': volumeType,
-    'paint': paintJson,
+    'paint': paintMetadata(compact: compactPaint),
     'start': first,
     'count': mesh.triangleCount,
     'name': name,
@@ -173,37 +174,44 @@ class SceneObject {
     'layerProfile': layerProfile,
   };
 
-  Map<String, Object?> get paintJson => {
+  Map<String, Object?> get paintJson => paintMetadata();
+
+  Map<String, Object?> paintMetadata({bool compact = false}) => {
     for (final entry in paint.entries)
-      entry.key: [
-        for (final value in entry.value.entries) [value.key, value.value],
-      ],
+      entry.key: writeFacetPaint(
+        entry.value,
+        mesh.triangleCount,
+        compact: compact,
+      ),
   };
+
+  static bool shouldCompactPaint(Iterable<SceneObject> objects) {
+    // Remote project saves carry the annotations twice within a 32 MiB JSON
+    // envelope. Enable compact encoding across objects before even worst-case
+    // sparse rows can account for 20 MiB of that envelope.
+    var annotations = 0;
+    for (final object in objects) {
+      for (final faces in object.paint.values) {
+        annotations += faces.length;
+        if (annotations >= 750000) return true;
+      }
+    }
+    return false;
+  }
 
   static Map<String, Map<int, int>> readPaint(dynamic input, int triangles) {
     if (input == null) return const {};
     if (input is! Map) throw const FormatException('Invalid painting data.');
     final result = <String, Map<int, int>>{};
     for (final entry in input.entries) {
-      if (!['material', 'support', 'seam', 'fuzzy'].contains(entry.key) ||
-          entry.value is! List) {
+      if (!['material', 'support', 'seam', 'fuzzy'].contains(entry.key)) {
         throw const FormatException('Invalid painting data.');
       }
-      final values = <int, int>{};
-      for (final row in entry.value as List) {
-        if (row is! List ||
-            row.length != 2 ||
-            row[0] is! int ||
-            row[1] is! int ||
-            row[0] < 0 ||
-            row[0] >= triangles ||
-            row[1] < 1 ||
-            row[1] > (entry.key == 'material' ? 16 : 2)) {
-          throw const FormatException('Invalid painted face.');
-        }
-        values[row[0] as int] = row[1] as int;
-      }
-      result[entry.key as String] = Map.unmodifiable(values);
+      result[entry.key as String] = readFacetPaint(
+        entry.value,
+        triangles,
+        entry.key == 'material' ? 16 : 2,
+      );
     }
     return Map.unmodifiable(result);
   }

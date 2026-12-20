@@ -98,6 +98,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
   late PrintHostType _hostType;
   late PrintHostAuthType _authType;
   late bool _useWebUiInDeviceTab;
+  late bool _autoSyncU1Filaments;
 
   late final TextEditingController _host;
   late final TextEditingController _webUi;
@@ -136,6 +137,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
               ));
     _authType = initial?.authType ?? PrintHostAuthType.apiKey;
     _useWebUiInDeviceTab = initial?.useWebUiInDeviceTab ?? false;
+    _autoSyncU1Filaments = initial?.autoSyncU1Filaments ?? false;
 
     final initialHost = initial?.host.isNotEmpty == true
         ? initial!.host
@@ -180,6 +182,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
       _approvedHttpOrigin = null;
       _approvedWebUiHttpOrigin = null;
       _useWebUiInDeviceTab = false;
+      _autoSyncU1Filaments = false;
       final current = _host.text.trim();
       if (_cloudDefaults.contains(current)) {
         _host.text = '';
@@ -212,6 +215,7 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
           _accessCode.clear();
         }
         _approvedHttpOrigin = null;
+        _autoSyncU1Filaments = false;
         _hostOrigin = origin;
       }
       _testResult = null;
@@ -254,6 +258,10 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
     approvedHttpOrigin: _approvedHttpOrigin,
     approvedWebUiHttpOrigin: _approvedWebUiHttpOrigin,
     useWebUiInDeviceTab: _useWebUiInDeviceTab,
+    autoSyncU1Filaments:
+        widget.printer.isSnapmakerU1 &&
+        _hostType == PrintHostType.moonraker &&
+        _autoSyncU1Filaments,
   );
 
   Future<void> _runTest() async {
@@ -459,6 +467,28 @@ class _PrinterConnectionDialogState extends State<PrinterConnectionDialog> {
                                     ? hostUri.origin
                                     : null;
                                 _testResult = null;
+                              }),
+                      ),
+                    if (widget.printer.isSnapmakerU1 &&
+                        _hostType == PrintHostType.moonraker &&
+                        hostUri != null &&
+                        isLanPrinterUri(hostUri))
+                      CheckboxListTile(
+                        key: const Key('wifi-u1-auto-sync'),
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Automatically sync U1 filament'),
+                        ),
+                        subtitle: Text(
+                          context.tr(
+                            'Read loaded materials and colors when you save this connection or select this printer profile.',
+                          ),
+                        ),
+                        value: _autoSyncU1Filaments,
+                        onChanged: _testing
+                            ? null
+                            : (enabled) => setState(() {
+                                _autoSyncU1Filaments = enabled == true;
                               }),
                       ),
                     if (_hostType == PrintHostType.bambuLan) ...[

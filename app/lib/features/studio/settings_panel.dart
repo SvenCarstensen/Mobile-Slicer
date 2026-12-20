@@ -85,6 +85,40 @@ class _SettingsPanelState extends State<SettingsPanel> {
     super.dispose();
   }
 
+  Future<void> _syncU1Filaments() async {
+    final result = await c.syncFilamentsFromU1();
+    if (!mounted) return;
+    final message = switch (result.outcome) {
+      U1FilamentSyncOutcome.unavailable => context.tr(
+        'Save a local Moonraker connection for this Snapmaker U1 in Wi-Fi settings.',
+      ),
+      U1FilamentSyncOutcome.readFailed => context.tr(
+        'Could not read Snapmaker U1 filaments.',
+      ),
+      U1FilamentSyncOutcome.noMatch => context.tr(
+        'No loaded Snapmaker U1 filaments matched this profile.',
+      ),
+      U1FilamentSyncOutcome.stale => context.tr(
+        'Filament synchronization stopped because the project or connection changed.',
+      ),
+      U1FilamentSyncOutcome.synced => context.tr(
+        'Synchronized {0} filaments from Snapmaker U1.',
+        [result.count],
+      ),
+    };
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        action: result.outcome == U1FilamentSyncOutcome.unavailable
+            ? SnackBarAction(
+                label: context.tr('Printer Wi-Fi connection'),
+                onPressed: _openPrinterConnection,
+              )
+            : null,
+      ),
+    );
+  }
+
   Future<void> _syncDeviceFilaments() async {
     if (!mounted) return;
     if (c.printer.isBambu) {
@@ -290,9 +324,20 @@ class _SettingsPanelState extends State<SettingsPanel> {
                 ),
               ],
               if (c.supportsMultiColor) ...[
+                if (c.printer.isSnapmakerU1)
+                  _svgHeaderAction(
+                    key: const Key('filament-u1-sync-btn'),
+                    asset: 'ams_fila_sync',
+                    tooltip: 'Sync filament from Snapmaker U1',
+                    onPressed: c.busy || c.syncingU1Filaments
+                        ? null
+                        : _syncU1Filaments,
+                  ),
                 _svgHeaderAction(
                   key: const Key('filament-sync-btn'),
-                  asset: 'ams_fila_sync',
+                  asset: c.printer.isSnapmakerU1
+                      ? 'menu_filament'
+                      : 'ams_fila_sync',
                   tooltip: c.printer.isBambu
                       ? 'Synchronize filament list from AMS'
                       : 'Toolhead & filament mapping',
@@ -1425,7 +1470,9 @@ class _SettingsPanelState extends State<SettingsPanel> {
                             Navigator.pop(context);
                             importOrcaPrinterPreset(this.context, c);
                           },
-                    child: Text(context.tr('Import OrcaSlicer printer preset …')),
+                    child: Text(
+                      context.tr('Import OrcaSlicer printer preset …'),
+                    ),
                   ),
                   if (c.printerIsImported)
                     TextButton(

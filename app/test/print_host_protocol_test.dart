@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/printer_connection.dart';
 import 'package:plate_studio/services/print_host_client.dart';
 
+import 'fixtures/u1_filaments.dart';
+
 class _Req {
   final String method;
   final String path;
@@ -84,6 +86,89 @@ const _duetStatus = {
 
 void main() {
   const client = PrintHostClient();
+
+  test(
+    'Moonraker reads loaded U1 spools once in physical T0–T3 order',
+    () async {
+      final log = <_Req>[];
+      final server = await _spawn(
+        log,
+        (_, _, _) => {'json': u1FilamentResponse()},
+      );
+      final config = _cfg(PrintHostType.moonraker, server.port);
+      final read = await client.fetchU1Filaments(config);
+      expect(read, [
+        (toolhead: 0, material: 'PETG', colorHex: '#32A1B8'),
+        (toolhead: 2, material: 'TPU', colorHex: '#2A20E9'),
+        (toolhead: 3, material: 'PLA', colorHex: '#006F17'),
+      ]);
+      final request = log.single;
+      expect(request.method, 'GET');
+      expect(request.path, '/printer/objects/query');
+      expect(
+        request.query,
+        'print_task_config=filament_type,filament_color_rgba,filament_exist',
+      );
+      expect(request.body, isEmpty);
+    },
+  );
+
+  test(
+    'Moonraker rejects incomplete U1 status and preserves unloaded heads',
+    () async {
+      final log = <_Req>[];
+      var response = <String, Object?>{'status': 503};
+      final server = await _spawn(log, (_, _, _) => response);
+      final config = _cfg(PrintHostType.moonraker, server.port);
+      expect(await client.fetchU1Filaments(config), isNull);
+
+      for (final json in [
+        {
+          'result': {'eventtime': 5, 'status': {}},
+        },
+        u1FilamentResponse(materials: ['PETG', 'ABS', 'TPU']),
+        u1FilamentResponse(colors: ['DEADBEEF', 'DF4251FF', 'bad', '006F17FF']),
+        u1FilamentResponse(loaded: [true, false, null, true]),
+      ]) {
+        response = {'json': json};
+        expect(await client.fetchU1Filaments(config), isNull);
+      }
+
+      response = {
+        'json': u1FilamentResponse(
+          materials: ['NONE', 'ABS', 'NONE', 'PLA'],
+          loaded: [true, false, false, false],
+        ),
+      };
+      expect(await client.fetchU1Filaments(config), isEmpty);
+    },
+  );
+
+  test('U1 reads require Moonraker and an approved LAN destination', () async {
+    final log = <_Req>[];
+    final server = await _spawn(
+      log,
+      (_, _, _) => {'json': u1FilamentResponse()},
+    );
+    final config = _cfg(PrintHostType.moonraker, server.port);
+    expect(
+      await client.fetchU1Filaments(config.copyWith(approvedHttpOrigin: '')),
+      isNull,
+    );
+    expect(
+      await client.fetchU1Filaments(
+        config.copyWith(hostType: PrintHostType.octoprint),
+      ),
+      isNull,
+    );
+    expect(
+      await client.fetchU1Filaments(
+        config.copyWith(host: 'https://public.invalid'),
+      ),
+      isNull,
+    );
+    expect(log, isEmpty);
+  });
 
   test(
     'printer connection test reports redirects without forwarding a key',

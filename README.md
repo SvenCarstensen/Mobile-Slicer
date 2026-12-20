@@ -10,15 +10,16 @@ A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or l
 
 **[Download Mobile Slicer 0.4.2 for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2/Mobile-Slicer-0.4.2-17-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2)
 
-Android slices on the tablet by default. You can also use a [self-hosted Docker server](server/README.md) with OrcaSlicer 2.5.4. The iPad builds from this source require the server for slicing. Earlier TestFlight builds retain their original behavior. No desktop app is required.
+Android slices on the tablet by default. The current iPad source connects to a computer on your home network for slicing. Earlier TestFlight and Android releases retain their original behavior. The helper pairing flow is in development builds.
 
-| Build | Slicing and model processing | Printer connections |
+| Platform | Model processing and slicing | Printer connections |
 | --- | --- | --- |
-| Independent iPad client | Server required for the workspace and profile catalog | Bambu Lab LAN status, controls, and local `.gcode` upload before server setup. HTTP print hosts and file export in the workspace |
-| Community iPad client | Server required for the engine, bundled profile catalog | Direct Bambu Lab LAN and HTTP hosts |
-| Community Android client | On-device by default. Remote slicing is optional. Model editing stays on the tablet | Direct Bambu Lab LAN and HTTP hosts |
+| iPad | Mobile Slicer Helper or self-hosted Docker service, including printer profiles | Bambu Lab LAN status, controls and local `.gcode` upload before setup. HTTP print hosts and file export in the workspace |
+| Android | On-device by default in one APK. Optional remote slicing. Model editing stays on the tablet | Direct Bambu Lab LAN and HTTP hosts |
 
-Use the [prebuilt Docker package for an Intel or AMD NAS](server/README.md#deploy-the-prebuilt-package-on-an-intel-or-amd-nas) or [build the matching server from source](server/README.md#build-from-source). Run the included 20 mm cube check on the server, then open **Settings → Slicing server**. Enter the server URL and access token, test the connection and save it. A remote server receives the model and print settings and generates the machine instructions. Use a server you trust. See [privacy](docs/privacy.md) and [licensing](LICENSING.md).
+**Connect your iPad.** Open [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) on your Mac, Windows PC or Linux computer. On the iPad, tap **Find a computer**, choose its name and compare the two six-digit codes. Approve the matching request on the computer. If discovery is blocked, open **Connect iPad** on the computer and scan its QR code from the app. Keep the computer awake while you work.
+
+**Already using a NAS or server?** The [Docker service](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) remains available. Choose **Manual server setup** and enter its origin and token. Your computer or server receives the model and print settings and generates the machine instructions. See [privacy](docs/privacy.md) and [licensing](LICENSING.md).
 
 Both the iPad and Android tablet platform integrations are implemented in this repository. The 0.4.2 interface supports **English, German, French and Spanish**. Documentation is in English.
 
@@ -31,6 +32,10 @@ Both the iPad and Android tablet platform integrations are implemented in this r
 You can contact `mail@appcreation.de` or [open a GitHub issue](https://github.com/SvenCarstensen/Mobile-Slicer/issues). See [TestFlight preparation](docs/testflight.md), [App Store drafts](docs/app-store-release.md), [export compliance](docs/export-compliance.md), and [privacy information](docs/privacy.md).
 
 Please include your tablet model (iPad or Android tablet), OS version, printer model, and firmware. Feedback on interaction, import/export, slicing, multi-color printing, LAN/Wi-Fi connectivity, AMS, and camera behavior is welcome. Report bugs with reproducible steps and, where useful, a non-confidential model file. Please do not post invitation email addresses or credentials in public issues.
+
+### In development after 0.4.2
+
+The [tablet guide](docs/user-guide.md#painting-volumes-and-cutting) covers Smart Fill, Paint Bucket, Height Range, per-plate pauses and manual filament changes, and optional Snapmaker U1 material and color sync over local Moonraker. For layer events and large fills on iPad or Android with remote slicing, update the [self-hosted server](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md#connect-a-tablet) together with the app.
 
 ## Screenshots
 
@@ -50,18 +55,18 @@ Three captures of Mobile Slicer 0.4.0 running on an Android tablet (`arm64-v8a`)
 
 ## Current capabilities
 
-The table describes the community builds. The independent iPad client also supports Bambu Lab LAN status, camera, AMS, printer controls, and plain `.gcode` upload.
+The table describes the shared workspace and Android engine. The independent iPad client also supports Bambu Lab LAN status, camera, AMS, printer controls, and plain `.gcode` upload.
 
 | Area | Implemented in this snapshot | Limits / remaining work |
 | --- | --- | --- |
 | Workspace | Desktop-style OrcaSlicer dark UI with Prepare, Preview, Device, Project, and Calibration tabs; 25-icon desktop Prepare toolbar; first-run and re-openable printer & nozzle setup wizard; side-by-side multi-plate 3D table view (add, switch, delete plates, move or drag objects between plates) on clean grid-free build plates with GPU-rendered planar plate action icons; top-bar **Print** button next to **Export** when a network printer is configured or connected; undo/redo; long-press plate menu; automatic arrangement/orientation; object labels | Not full desktop feature parity |
 | Touch, Pencil, and stylus | Tap to select and drag to move; direct move, rotate, and scale handles for single or multiple selections; copy/paste, center, fit, align, distribute | Input paths checked automatically and on simulators/emulators; physical Pencil/stylus testing pending |
 | Model editing | Primitives and extruded text; Boolean union, difference, intersection; simplification; splitting; adaptive layer heights; SVG/emboss text, measure, assemble/stack, brim ears, and texture displacement dialogs | No text on curved surfaces or manually painted layer height curve |
-| Painting and volumes | Profile-gated multi-color filament painting (with live color swatches), support, seam, and fuzzy skin painting; editable parts, negative volumes, parameter modifiers, support enforcers/blockers | Paints existing triangles; no Smart Fill or adaptive brush subdivision |
+| Painting and volumes | Brush, Smart Fill, Paint Bucket and Height Range for supported filament, support, seam and fuzzy skin painting. Editable parts, negative volumes, parameter modifiers and support enforcers/blockers | Existing triangles only, without adaptive subdivision |
 | Cuts and connectors | Interactive tilted cut plane; touch/Pencil handles; up to 16 positionable dowels with sockets; one movable/rotatable through dovetail; numeric fit clearances | Parent objects without additional volumes only; cuts reset painting and layer profiles, with undo; printed fits not yet tested |
 | Files and projects | STL import/export; content-aware readers for 3MF (including ZIP64, multi-part/multi-color desktop 3MF assemblies with per-part extruders, filament colors, and modifiers/negative/support volumes), STEP, OBJ, AMF, SVG; tablet 3MF preserves plates, transforms, presets, filaments, colors, painting, volumes, settings | STEP/OBJ/AMF need more test files. Desktop 3MF import does not yet import per-face brush painting or embedded project assets. Tablet plate mapping uses a custom 3MF extension |
 | Presets, multi-color, and slicing | 1,209 printer/nozzle presets, 3,313 process presets, 8,005 filament presets: the pinned OrcaSlicer 2.5.4 catalog plus Bambu H3C/P3C additions; Orca-profile-driven multi-color printing for Bambu AMS, single-extruder MMU/CFS/ACE, dual-nozzle + AMS, and multi-toolhead/IDEX printers (desktop 2-column `Filament` grid, up to 16 physical/mixed filaments, custom filament colors, `+ Add Mixed Filament`, per-extruder/toolhead mapping, color-aware flushing volumes & prime tower, AMS tray auto-matching and sync); **experimental per-extruder mixed nozzle sizes** with automatic percentage (`%`) line-width conversion, shared layer-height clamping, mandatory acknowledgement, and persistent experimental warnings in Prepare, Preview, and print review; local user presets; native slicing of all plates; standard G-code for transfer | Preset availability is not physical compatibility validation. Mixed nozzle sizes remain experimental in OrcaSlicer 2.5.4 (shared layer height across extruders, experimental Prime Tower). Physical printer validation across all toolchanger/AMS firmware combinations is still pending |
-| Preview | Actual G-code moves across all plates; fluid 1-finger 3D rotation and toggleable top view; **two layer handles** with inclusive lower/upper bounds; colors by line type, actual filament color (auto-selected on multi-color plates with toolhead/filament legend), and speed; travel moves | Lines rather than volumetric extrusion tubes; additional desktop filters, pause/color-change editing, detailed costs missing |
+| Preview | Actual G-code across all plates, one-finger rotation, top view, inclusive layer handles, colors by line type, filament or speed, travel moves, pauses and manual filament changes by height | Layer events require compatible profiles. Manual changes require a single filament. Volumetric extrusion, some desktop filters and detailed costs remain open |
 | Network, Device, and AMS | Mobile Slicer MQTT/TLS for Bambu Lab LAN (live status, layers, firmware modules, HMS codes, temperatures, fans, lights, speed, pause/resume/cancel, load/unload, RFID, spool options), plus FTPS file listing and plain `.gcode` upload; per-printer Wi-Fi connection dialog covering Bambu Lab LAN plus all 17 OrcaSlicer 2.5.4 print-host types (`Moonraker (Klipper)`, `Octo/Klipper`, `PrusaLink`, `PrusaConnect`, `Duet`, `UltiMaker`, `FlashAir`, `AstroBox`, `Repetier`, `MKS`, `ESP3D`, `CrealityPrint`, `Obico`, `Flashforge`, `SimplyPrint`, `Elegoo Link`, `3DPrinterOS`) with reachability test; connection-specific Device tab showing live telemetry (including multi-toolhead `T0`–`T5` temperatures), printer controls, G-code console, direct G-code upload & print start (`Moonraker`, `Octo/Klipper`, `PrusaLink`, `Duet`), and an embedded native Android/iOS WebView (`Mainsail`, `Fluidd`, `OctoPrint`, `PrusaLink`, `Duet Web Control`, etc.); top-bar **Send G-code** for Bambu LAN and **Print** for supported HTTP hosts | Start a new Bambu print on the printer after upload. HTTP host workflows include direct upload and start for Moonraker/Klipper, OctoPrint, PrusaLink, and Duet. Other hosts use their embedded web UI or file export. Local simulation and a Klipper/Moonraker host have been checked. Bambu hardware and firmware checks remain open |
 | AMS drying | Detected AMS 2 Pro and AMS HT; temperature, humidity, time remaining, blocking reasons; start/stop gated by firmware telemetry | Offline validation only, no real heating test. No start during printing, rack/multizone dryers, or humidity-controlled programs |
 | Camera | LAN MJPEG and RTSPS/H.264, full screen and reception diagnostics, printer recording and time-lapse controls, and manual listing and sharing of supported MP4/AVI time-lapse clips over FTPS | Local test streams checked. Physical cameras, media storage, and firmware remain to be tested. No cloud live camera or tablet-side recording |
@@ -91,14 +96,9 @@ Before the first Bambu LAN connection in independent iPad build 17, choose **Dow
 - `app/lib`: Flutter UI, shared Dart domain (multi-plate, multi-color/AMS/flushing, Wi-Fi host configs), project state, tools, HTTP print-host client, device controls.
 - `app/ios/Runner`: UIKit/Metal viewport (with planar GPU plate icons and live filament colors), transform/cut handles, embedded `WKWebView` (`DeviceWebView.swift`), file sharing, camera display and Keychain-backed storage.
 - `app/android/app/src/main/kotlin`: OpenGL ES 3.0 viewport on `TextureView` (with planar GPU plate icons, live filament colors, and resume redraw), transform/cut/connector handles, `MediaCodec`/MJPEG camera view, embedded `WebView` (`DeviceWebView.kt`), and Android Keystore-backed AES-256-GCM storage.
-- `server/` runs the authenticated job API, job workers and Linux OrcaSlicer engine. [Installation, protocol and source access](server/README.md).
-- `Core/` provides the C ABI for model editing, project operations and slicing on Linux and Android. Both use FreeType for text outlines.
 - `app/lib/services/bambu/` implements LAN MQTT, FTPS, AMS, JPEG and RTSPS. `app/native/printer_tls.c` handles printer TLS with pinned OpenSSL 3.5.10.
-- `scripts`: reproducible source adjustments, preset preparation, iOS and Android NDK (`android_ndk.py`) native builds, packaging.
-- `Vendor/OrcaSlicer`: unchanged Git submodule at `74449c731fb5ebcbb13dd950aa2016feef83a76c` (v2.5.4), the active engine and profile source.
-- `Vendor/BambuStudio`: retained dependency recipes, supplemental H3C/P3C profiles, and their start-code compatibility definitions, unchanged Git submodule at `cf1945fdbcd4b12545b6c32d6d1bc220a032834e` (02.09.02.62).
-
-Engine adaptations are generated in `Build/orca-engine-source`. The two tablet platforms share their Dart printer code. Platform views render camera frames locally.
+- [Mobile Slicer Core](https://github.com/SvenCarstensen/Mobile-Slicer-Core) owns the AGPL engine integration, desktop installers, Docker service, Android library, upstream submodules, profiles, translations and generated interfaces. The app pins an exact [Core revision](scripts/core_revision.txt).
+- The iPad client uses the versioned HTTPS API. Its build needs no Core checkout. It checks the reviewed [field digest](scripts/portable_field.sha256) before using setting identifiers from a helper.
 
 ## Build it yourself
 
@@ -116,74 +116,27 @@ The independent client currently uses **0.4.2 (17)**. Build 14 and earlier archi
 
 To verify a previously exported distribution package without rebuilding it, run `python3 scripts/build_store_client.py --verify-ipa "/path/to/Mobile Slicer.ipa"`. Review the [signed build 17 findings](docs/independent-ipad-review-17.md) and [license boundaries](LICENSING.md) before distribution. Historical reviews cover [build 16](docs/independent-ipad-review-16.md) and [build 15](docs/independent-ipad-review.md).
 
-### Community iPad build
+### Android with local slicing
 
-Prerequisites: macOS, configured Xcode with iOS Simulator, Flutter with Dart SDK **3.12.2 or newer**, Python 3, Git, Perl, and Ruby/Gem. The first native build needs several GB of storage and takes substantially longer than a Flutter-only build. CMake, Ninja, and native dependencies are pinned in the build scripts.
-
-```sh
-git clone --recurse-submodules https://github.com/SvenCarstensen/Mobile-Slicer.git
-cd Mobile-Slicer
-python3 -m venv .tools
-.tools/bin/pip install cmake==4.5.1 ninja==1.13.2
-GEM_HOME="$PWD/.tools/gems" GEM_PATH="$PWD/.tools/gems" gem install xcodeproj --no-document
-python3 scripts/prepare_profiles.py
-python3 scripts/prepare_profile_fields.py
-python3 scripts/prepare_translations.py
-python3 scripts/build_network.py --sdk iphonesimulator --jobs 8
-python3 scripts/package_engine.py --sdk iphonesimulator
-GEM_HOME="$PWD/.tools/gems" GEM_PATH="$PWD/.tools/gems" ruby scripts/configure_xcode.rb
-cd app
-flutter pub get
-flutter build ios --simulator --debug
-```
-
-For a physical iPad, run again from the project directory:
+Use Flutter, Python 3.12+, Git, CMake, Ninja, a JDK and the Android SDK with NDK 28.2.13676358. Run from the repository root on a build host with the native toolchain. The preparation step fetches the pinned Core revision into `Build/`, checks the field digest, stages the catalog and builds the ARM64 library.
 
 ```sh
-python3 scripts/build_network.py --sdk iphoneos --jobs 8
-python3 scripts/package_engine.py --sdk iphoneos
-cd app
-flutter build ios --release --no-codesign
-open ios/Runner.xcworkspace
-```
-
-Both iOS (`PRODUCT_BUNDLE_IDENTIFIER`) and Android (`applicationId`) use **`de.appcreation.mobileslicer`** (App Store Connect app `6846671348`). For a fork, choose your own signing team and bundle ID in Xcode and adjust `scripts/configure_xcode.rb`. The [TestFlight release guide](docs/testflight.md) documents the signing and TestFlight workflow; [App Store preparation](docs/app-store-release.md) records the company-account setup. An unsigned build cannot be installed directly on a physical iPad. TestFlight also requires Apple signing, App Store Connect configuration, and an approved test build; publishing this repository does not complete those steps.
-
-After changes to `Core/`, rebuild and package the native libraries. Run Flutter/Xcode builds that generate the same SwiftPM files sequentially.
-
-### Android tablet build (`arm64-v8a`)
-
-Additional prerequisites for Android: Android SDK (compile/target SDK 36), Android NDK `28.x` (`ANDROID_NDK_HOME` or installed under `$ANDROID_HOME/ndk/`), and JDK 21.
-
-```sh
-python3 scripts/prepare_profiles.py
-python3 scripts/prepare_profile_fields.py
-python3 scripts/prepare_translations.py
-python3 scripts/build_engine.py --sdk android-arm64 --jobs 8
-python3 scripts/build_network.py --sdk android-arm64 --jobs 8
-python3 scripts/prepare_engine_licenses.py
-python3 scripts/package_engine.py --sdk android-arm64
+python3 scripts/prepare_android.py --jobs 4
 cd app
 flutter pub get
 flutter build apk --debug --target-platform android-arm64
-flutter build apk --release --target-platform android-arm64 -P disable-abi-filtering=true
 ```
 
-The release command keeps the project's ABI filter so that Flutter includes only architectures with a packaged slicer. Release builds are unsigned. Align the APK for 16 KB pages and sign it outside Gradle with the existing release key using APK signature schemes v2 and v3. Generate a SHA-256 sidecar for the signed file. From the repository root, run `python3 scripts/verify_android_release.py "$APK" --checksum-file "$APK.sha256"` before distributing it. The check verifies the package, build number, certificate, signature schemes, architecture and alignment.
-
-`scripts/package_engine.py --sdk android-arm64` links a stripped, 16 KB page-aligned `libplate_bambu.so` (exporting the local `bs_*` slicer and `ms_ftp_*` printer TLS entry points) into `app/android/app/src/main/jniLibs/arm64-v8a/libplate_bambu.so`. Passing `--sdk android-x86_64` builds an `x86_64` binary for x86_64 emulators.
-
-OrcaSlicer supplies the base translations for print settings and help text. The three generated catalogs under `app/assets/l10n/` come from the pinned upstream gettext files. Mobile-specific strings and supplemental translations live in `app/lib/l10n/`.
+Use `--core /path/to/Mobile-Slicer-Core` to reuse an exact, clean local checkout. Use `--reuse-native` only with the matching native build. For Dart-only tests, `python3 scripts/prepare_android.py --assets-only` skips the native build and vendor checkouts. A generated catalog and an Android library are ignored build inputs. Keep signing keys outside both repositories. Use [the Android checks](scripts/verify_android_release.py) and supply the matching source of both repositories when distributing a combined APK.
 
 ## Validation
 
 For LAN tests, follow [the fixture instructions](docs/printer-networking.md#reproduce-the-checks). Start the host FTPS peer and set up Android port forwarding before running the network test or a regression suite that includes it.
 
-For remote integration tests, start a disposable server from this revision. Use a blank, disposable simulator or emulator. Keep a private JSON file outside version control with `ISOLATED_REMOTE_TEST` set to `"true"`, `REMOTE_TEST_URL` set to the test origin and `REMOTE_TEST_TOKEN` set to a temporary token. Set `QA_DEFINES` to its absolute path. Flutter embeds these values in test builds. Rebuild with the normal entry point afterward, remove the test files and discard the test credentials. Never use production credentials.
+For remote integration tests, start a disposable server from the pinned Core revision. Use a blank, disposable simulator or emulator. Keep a private JSON file outside version control with `ISOLATED_REMOTE_TEST` set to `"true"`, `REMOTE_TEST_URL` set to the test origin and `REMOTE_TEST_TOKEN` set to a temporary token. Set `QA_DEFINES` to its absolute path. Flutter embeds these values in test builds. Rebuild with the normal entry point afterward, remove the test files and discard the test credentials. Never use production credentials.
 
 ```sh
 cd app
-flutter test integration_test/remote_slicing_test.dart -d "$IPAD_ID" --dart-define-from-file="$QA_DEFINES"
 flutter test integration_test/remote_slicing_test.dart -d "$ANDROID_ID" --dart-define-from-file="$QA_DEFINES"
 ```
 
@@ -199,12 +152,21 @@ python3 scripts/build_store_client.py --test-stage
   flutter pub get
   flutter test integration_test/store_start_test.dart -d "$IPAD_ID" --dart-define-from-file="$QA_DEFINES"
   flutter test integration_test/remote_slicing_test.dart -d "$IPAD_ID" --dart-define-from-file="$QA_DEFINES"
+  for feature in layer_events paint_tools dense_mesh u1_sync; do
+    flutter test "integration_test/${feature}_test.dart" -d "$IPAD_ID" --dart-define-from-file="$QA_DEFINES"
+  done
   flutter test integration_test/store_print_host_test.dart -d "$IPAD_ID"
 )
 python3 scripts/build_store_client.py --simulator
 ```
 
+Run the same feature tests from `app/` on a disposable Android emulator with `--dart-define=ISOLATED_REMOTE_TEST=true` to exercise local slicing. To run the layer event test against Docker on Android, also supply `--dart-define=LAYER_EVENTS_TEST_REMOTE=true` and the remote test settings.
+
+The U1 test uses a simulated Moonraker server. For an optional read-only check, run `integration_test/u1_live_read_test.dart` with the same options and a local `U1_TEST_ORIGIN` Dart define. Use a U1 with loaded materials supported by the stock 0.4 mm preset. Omit credentials. An HTTP origin explicitly opts in to plaintext on the trusted LAN for this test.
+
 ### Current remote checks
+
+See the [layer event, region painting and U1 checks](docs/desktop-parity.md#layer-events-region-painting-and-u1-filament-sync) for the latest development tests. Each server accepts one active job at a time. Run tests on multiple devices sequentially or use a separate server for each.
 
 The Linux ARM64 Docker service was built from source and installed from its own source download. The iPad Pro M5 simulators (11-inch community client and 13-inch independent client) and an Android ARM64 emulator processed a 20 mm cube. The checks cover G-code, layers, project save and import, protected settings and rejection of an invalid token. Android also produced a local slice. The 13-inch test exercised the setup screen, connection test and printer wizard. The iPad community regression verified all 1,209 printer and nozzle profiles and sliced a representative subset. Hardware printing, a physical tablet, a production HTTPS proxy and Linux x86-64 were outside these runs.
 
@@ -222,26 +184,16 @@ The following measurements and coverage numbers predate the server change. On De
 
 The [archive check](scripts/verify_ios_archive.py) verifies the printer TLS exports in a stripped iPad executable. The independent packaging script also checks for excluded assets and native code. See the [validation history](docs/desktop-parity.md) for previous package and device checks.
 
-### Run the community regression suite
+### Android regression suite
 
-Build the simulator and Android native libraries as described above before testing changes to `Core/`. Set `IPAD_ID` and `ANDROID_ID` to the identifiers of a booted simulator and emulator from `flutter devices`. Use dedicated test devices because Flutter installs a debug test app. The isolated secure-storage test replaces and deletes test credentials. Omit its flag on devices with saved printer settings. Omit `--dart-define=ALL_PRINTER_PROFILES=true` to slice a smaller representative set while still validating every profile.
+Prepare the Android build above. Use a disposable emulator with a matching ABI. The isolated secure-storage test replaces and deletes test credentials. Omit its flag on devices with saved printer settings.
 
 ```sh
 cd app
 flutter analyze --no-fatal-infos
 flutter test --coverage --coverage-path=coverage/unit.info
-flutter test integration_test/orca_regression_test.dart -d "$ANDROID_ID" \
-  --dart-define=ALL_PRINTER_PROFILES=true --dart-define=ISOLATED_SECURITY_STORAGE_TEST=true --coverage --coverage-path=coverage/android.info
-flutter test integration_test/orca_regression_test.dart -d "$IPAD_ID" --dart-define-from-file="$QA_DEFINES" \
-  --dart-define=ALL_PRINTER_PROFILES=true --dart-define=ISOLATED_SECURITY_STORAGE_TEST=true --coverage --coverage-path=coverage/ipad.info
-python3 ../scripts/mobile_coverage.py coverage/unit.info coverage/android.info coverage/ipad.info
-
+flutter test integration_test/orca_regression_test.dart -d "$ANDROID_ID" --dart-define=ALL_PRINTER_PROFILES=true --dart-define=ISOLATED_SECURITY_STORAGE_TEST=true --coverage --coverage-path=coverage/android.info
 (cd android && ./gradlew :app:testDebugUnitTest)
-# Restore the app entry point after running integration_test.
-flutter build ios --simulator --debug -t lib/main.dart
-xcodebuild test -workspace ios/Runner.xcworkspace -scheme Runner -configuration Debug \
-  -destination "platform=iOS Simulator,id=$IPAD_ID" -parallel-testing-enabled NO \
-  -only-testing:RunnerTests -enableCodeCoverage YES
 ```
 
 For comparison, in the December 16 build, Flutter unit and widget tests covered **76.99%** of reported Dart lines, up from **66.13%**. Combining their LCOV data with both integration runs covered **82.69%** (9,031 of 10,922 lines). The report counts each `lib/` source line once across all three runs. Use reports from the same revision. The generated list of printer constants has no separate LCOV entry.
@@ -252,7 +204,7 @@ Automated network checks use local test servers or simulated telemetry. The auto
 
 ## Licensing and attribution
 
-The independent app code is available under the [MIT license](app/LICENSE) within the scope of the [client notice](app/NOTICE.md). The [Docker service](server/LICENSE), Orca integration and community builds that include AGPL components are subject to AGPLv3 terms. Read [LICENSING.md](LICENSING.md) before redistributing. The [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) and [Bambu Studio](https://github.com/bambulab/BambuStudio) sources, dependencies and presets retain their respective licenses. See `app/assets/licenses`, the app license dialog and `app/assets/profiles/sources.json` for notices and provenance.
+The independent app code is available under the [MIT license](LICENSE) within the scope of the [client notice](app/NOTICE.md). The [Core repository](https://github.com/SvenCarstensen/Mobile-Slicer-Core) uses AGPL-3.0 for the engine integration, helper and Docker service. Combined Android builds include AGPL components. Read [LICENSING.md](LICENSING.md) before redistributing. The [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) and [Bambu Studio](https://github.com/bambulab/BambuStudio) sources, dependencies and presets retain their respective licenses. See `app/assets/licenses`, the app license dialog and `app/assets/profiles/sources.json` for notices and provenance.
 
 OrcaSlicer, Bambu Lab, Bambu Studio, and printer brands belong to their respective rights holders. Mobile Slicer is an independent project with its own original app icon (`docs/branding/mobile-slicer-icon-v1.png`). The upstream slicer engine, profiles, and toolbar icons retain their original attribution.
 

@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data' show Int32List;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:plate_studio/domain/mesh.dart';
 import 'package:plate_studio/domain/object_transform.dart';
+import 'package:plate_studio/domain/paint_selection.dart';
 import 'package:plate_studio/platform/model_viewport.dart';
 
 // Emulate only the native end. Flutter still creates and updates the platform
@@ -55,6 +58,78 @@ void main() {
     TargetPlatform.iOS,
     TargetPlatform.android,
   });
+  testWidgets(
+    'a current native paint seed commits packed annotations without replacing geometry',
+    (t) async {
+      final host = _ViewportHost();
+      final mesh = MeshData.demo();
+      final events = <Object>[];
+      final painted = Int32List.fromList([66, 98]);
+      Widget build(int revision) => MaterialApp(
+        home: ModelViewport(
+          mesh: mesh,
+          objects: [
+            {
+              'id': 'part',
+              'paint': revision == 3 ? const {} : {'seam': painted},
+            },
+          ],
+          scale: 1,
+          rotation: 0,
+          bed: 256,
+          revision: revision,
+          cameraReset: 0,
+          paintTool: 'seam',
+          paintValue: 2,
+          paintSelection: PaintSelection.smartFill,
+          paintConfiguration: 4,
+          onPaintRegion: (id, facet, tool, value, rev, config) async {
+            events.add((id, facet, tool, value, rev, config));
+            return true;
+          },
+        ),
+      );
+      await t.pumpWidget(build(3));
+      await t.pumpAndSettle();
+      expect(host.creation['paintSelection'], 'smartFill');
+      expect(host.creation['paintConfiguration'], 4);
+      const event = {
+        'id': 'part',
+        'facet': 2,
+        'tool': 'seam',
+        'value': 2,
+        'revision': 3,
+        'configuration': 4,
+      };
+      for (final invalid in [
+        {'configuration': 2},
+        {'revision': 1},
+        {'value': 1},
+        {'facet': -1},
+        {'facet': 2.0},
+      ]) {
+        expect(await host.send('paintRegion', {...event, ...invalid}), isFalse);
+      }
+      expect(await host.send('paintRegion', event), isTrue);
+      expect(events, [('part', 2, 'seam', 2, 3, 4)]);
+      host.calls.clear();
+      await t.pumpWidget(build(4));
+      await t.pump();
+      final update = host.calls.single;
+      expect(update.method, 'setPaintAnnotations');
+      expect(update.arguments, {
+        'revision': 4,
+        'objects': [
+          {
+            'id': 'part',
+            'paint': {'seam': painted},
+          },
+        ],
+      });
+    },
+    variant: mobile,
+  );
+
   testWidgets(
     'a view refresh updates changed parameters without replacing the mesh',
     (t) async {

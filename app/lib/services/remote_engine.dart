@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'slicing_server_settings.dart';
+import 'slicing_server_transport.dart';
 
 const serverRequired = RemoteEngineError(
   'Set up a slicing server in Settings.',
@@ -43,6 +44,31 @@ class _Payload {
   final Map<String, Object?> request;
   final files = <_Upload>[];
   _Payload(this.request);
+
+  // Avoid uploading a model unless the server understands its annotations.
+  void checkFeatures(Object? features) {
+    bool supported(String name) => features is List && features.contains(name);
+    final options = request['options'];
+    if (options is Map &&
+        options.containsKey('layer_events') &&
+        !supported('layer_events')) {
+      throw const RemoteEngineError(
+        'Update the slicing server to use layer pauses and filament changes.',
+      );
+    }
+    if (supported('dense_facet_paint')) return;
+    for (final section in [request, options, request['tablet']]) {
+      if (section is! Map || section['objects'] is! List) continue;
+      for (final object in section['objects'] as List) {
+        final paint = object is Map ? object['paint'] : null;
+        if (paint is Map && paint.values.any((value) => value is String)) {
+          throw const RemoteEngineError(
+            'Update the slicing server to process large painted regions.',
+          );
+        }
+      }
+    }
+  }
 
   Future<void> attach(Map<String, Object?> owner, String key) async {
     final path = owner[key] as String?;
@@ -110,15 +136,10 @@ class _Payload {
   }
 }
 
-HttpClient _client() => HttpClient()
-  ..connectionTimeout = const Duration(seconds: 10)
-  ..autoUncompress = false
-  ..findProxy = (_) => 'DIRECT';
-
 class RemoteEngine {
   RemoteEngine(this.config);
   final SlicingServerConfig config;
-  final _http = _client();
+  late final _transport = SlicingServerTransport(config);
   bool _cancelled = false;
   String? _job;
   static const _transferTimeout = Duration(minutes: 5);
@@ -128,17 +149,19 @@ class RemoteEngine {
   static Future<String> probe(SlicingServerConfig config) async {
     final instance = RemoteEngine(config);
     try {
-      return await instance._health().timeout(const Duration(seconds: 12));
+      return await instance._health().timeout(
+        config.identity == null ? const Duration(seconds: 12) : _pollTimeout,
+      );
     } on RemoteEngineError {
       rethrow;
     } catch (_) {
       throw _unavailable;
     } finally {
-      instance._http.close(force: true);
+      instance._transport.close();
     }
   }
 
-  Future<String> _health() async {
+  Future<String> _health({_Payload? job}) async {
     final status = await _json('GET', '/v1/health');
     final engine = status['engine'];
     if (status['protocol'] != 1 ||
@@ -149,6 +172,7 @@ class RemoteEngine {
         'The slicing server is incompatible. Update the server and the app.',
       );
     }
+    job?.checkFeatures(status['features']);
     return engine;
   }
 
@@ -169,13 +193,13 @@ class RemoteEngine {
     } catch (_) {
       throw _unavailable;
     } finally {
-      engine._http.close(force: true);
+      engine._transport.close();
     }
   }
 
   void cancel() {
     _cancelled = true;
-    _http.close(force: true);
+    _transport.close();
   }
 
   void _checkCancelled() {
@@ -186,13 +210,10 @@ class RemoteEngine {
     String method,
     String path, {
     _Payload? upload,
-    HttpClient? cleanup,
+    SlicingServerTransport? cleanup,
   }) async {
     if (cleanup == null) _checkCancelled();
-    final req = await (cleanup ?? _http).openUrl(
-      method,
-      config.endpoint.replace(path: path),
-    );
+    final req = await (cleanup ?? _transport).open(method, path);
     req.followRedirects = false;
     req.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${config.token}');
     req.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
@@ -244,9 +265,9 @@ class RemoteEngine {
 
   Future<void> _release() async {
     final job = _job;
-    _http.close(force: true);
+    _transport.close();
     if (job == null) return;
-    final cleanup = _client();
+    final cleanup = _transport.cleanupTransport();
     try {
       final response = await _request(
         'DELETE',
@@ -257,7 +278,7 @@ class RemoteEngine {
     } catch (_) {
       // The service also reaps abandoned jobs after its expiry deadline.
     } finally {
-      cleanup.close(force: true);
+      cleanup.close();
     }
   }
 
@@ -268,7 +289,7 @@ class RemoteEngine {
     void Function(double)? progress,
   }) async {
     try {
-      await _health().timeout(_pollTimeout);
+      await _health(job: body).timeout(_pollTimeout);
       final submitted = await _json(
         'POST',
         '/v1/jobs',

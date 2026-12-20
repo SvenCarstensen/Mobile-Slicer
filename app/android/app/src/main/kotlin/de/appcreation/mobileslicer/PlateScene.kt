@@ -20,6 +20,8 @@ data class PaintStroke(
     val revision: Int,
     val tool: String,
     val value: Int,
+    val configuration: Int,
+    val seed: Int?,
     val faces: MutableSet<Int> = mutableSetOf(),
 )
 
@@ -78,7 +80,7 @@ data class ObjectRange(
     val pivot: Vec3?,
     val rotationDeg: Vec3?,
     val bounds: FloatArray?,
-    val paint: Map<String, List<Pair<Int, Int>>>,
+    val paint: Map<String, IntArray>,
 ) {
     fun isValidFor(vertexCount: Int): Boolean =
         start >= 0 && start <= vertexCount && start % 3 == 0 &&
@@ -178,6 +180,8 @@ class PlateScene {
     var paintTool: String = "none"
     var paintValue: Int = 1
     var brushRadius: Float = 4f
+    private var paintSelection = "brush"
+    private var paintConfiguration = 0
     var paintStroke: PaintStroke? = null
 
     var bedVersion: Long = 0L
@@ -370,18 +374,13 @@ class PlateScene {
             null
         }
 
-        val paintMap = HashMap<String, List<Pair<Int, Int>>>()
-        (map["paint"] as? Map<*, *>)?.forEach { (k, v) ->
-            val key = k as? String ?: return@forEach
-            val rows = (v as? List<*>)?.mapNotNull { row ->
-                val pair = (row as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }
-                if (pair != null && pair.size == 2) pair[0] to pair[1] else null
-            } ?: emptyList()
-            paintMap[key] = rows
-        }
-
-        return ObjectRange(id, name, plate, start, count, filament, volumeType, pivot, rotationDeg, bounds, paintMap)
+        return ObjectRange(id, name, plate, start, count, filament, volumeType, pivot, rotationDeg, bounds, readPaint(map["paint"]))
     }
+
+    private fun readPaint(raw: Any?): Map<String, IntArray> =
+        (raw as? Map<*, *>)?.entries?.mapNotNull { (key, value) ->
+            if (key is String && value is IntArray) key to value else null
+        }?.toMap() ?: emptyMap()
 
     fun plateCenterOffset(plateIndex: Int): Vec2 {
         if (plateCount <= 1) return Vec2(0f, 0f)
@@ -780,6 +779,19 @@ class PlateScene {
         (args["paintTool"] as? String)?.let { paintTool = it }
         (args["paintValue"] as? Number)?.toInt()?.let { paintValue = it }
         (args["brushRadius"] as? Number)?.toFloat()?.let { brushRadius = it.coerceIn(0.5f, 30f) }
+        (args["paintSelection"] as? String)?.let { paintSelection = it }
+        (args["paintConfiguration"] as? Number)?.toInt()?.let { paintConfiguration = it }
+        cancelPaint()
+    }
+
+    fun updatePaintAnnotations(args: Map<*, *>) {
+        val nextRevision = (args["revision"] as? Number)?.toInt() ?: return
+        val changes = (args["objects"] as? List<*>)?.mapNotNull { it as? Map<*, *> } ?: return
+        ranges = ranges.map { range ->
+            val update = changes.firstOrNull { it["id"] == range.id }
+            if (update == null) range else range.copy(paint = readPaint(update["paint"]))
+        }
+        revision = nextRevision
         cancelPaint()
     }
 
@@ -788,15 +800,21 @@ class PlateScene {
         updatePaintColors()
     }
 
-    fun beginPaint(point: Pt, size: Size2D) {
-        if (paintTool == "none") return
-        val hit = pick(point, size, paintableOnly = true) ?: return
-        paintStroke = PaintStroke(id = hit.id, revision = revision, tool = paintTool, value = paintValue)
-        paintHit(hit, point, size)
+    fun beginPaint(point: Pt, size: Size2D): Boolean {
+        if (paintTool == "none") return false
+        val hit = pick(point, size, paintableOnly = true) ?: return false
+        val seed = if (paintSelection == "brush") null else hit.facet
+        paintStroke = PaintStroke(
+            id = hit.id, revision = revision, tool = paintTool, value = paintValue,
+            configuration = paintConfiguration, seed = seed,
+        )
+        if (seed == null) paintHit(hit, point, size)
+        return true
     }
 
     fun continuePaint(point: Pt, size: Size2D) {
-        if (paintStroke == null) return
+        val stroke = paintStroke ?: return
+        if (stroke.seed != null) return
         val hit = pick(point, size, paintableOnly = true) ?: return
         paintHit(hit, point, size)
     }
@@ -873,7 +891,7 @@ class PlateScene {
                 meshTints[off + 3] = tint.w
                 tintedMeshFaces.set(index, state != 0)
             }
-            range.paint[tool]?.forEach { (facet, state) -> tintFace(facet, state) }
+            range.paint[tool]?.forEach { packed -> tintFace(packed shr 5, packed and 31) }
             if (stroke != null && stroke.id == range.id) {
                 for (facet in stroke.faces) tintFace(facet, stroke.value)
             }

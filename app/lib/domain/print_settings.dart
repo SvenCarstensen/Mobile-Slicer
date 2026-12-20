@@ -5,6 +5,8 @@ class PrinterProfile {
   final double originX, originY;
   final List<List<double>> bedShape;
   bool get isBambu => vendor == 'BBL';
+  bool get isSnapmakerU1 =>
+      vendor == 'Snapmaker' && label == 'Snapmaker U1' && extruders == 4;
   List<List<double>> get localBedShape => bedShape.isEmpty
       ? [
           [0, 0],

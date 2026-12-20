@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
 import '../../services/remote_engine.dart';
 import '../../services/slicing_server_settings.dart';
 import 'app_preferences.dart';
+import 'slicing_server_pairing_dialog.dart';
 import 'studio_controller.dart';
 import 'studio_screen.dart';
 import '../device/device_panel.dart';
@@ -97,19 +100,34 @@ class _StoreStartState extends State<StoreStart> {
                   else ...[
                     Text(
                       context.tr(
-                        _error ?? 'Set up a slicing server in Settings.',
+                        _error ?? 'Connect this iPad to Mobile Slicer Helper.',
                       ),
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 18),
-                    FilledButton.icon(
+                    if (Platform.isIOS) ...[
+                      FilledButton.icon(
+                        key: const Key('pair-slicing-server'),
+                        onPressed: () async {
+                          final paired = await showSlicingServerPairing(
+                            context,
+                            SlicingServerSettings.instance,
+                          );
+                          if (paired && mounted) await _connect();
+                        },
+                        icon: const Icon(Icons.computer_outlined),
+                        label: Text(context.tr('Find a computer')),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    OutlinedButton.icon(
                       key: const Key('setup-slicing-server'),
                       onPressed: () async {
                         await showPreferences(context, server: true);
                         if (mounted) await _connect();
                       },
                       icon: const Icon(Icons.dns_outlined),
-                      label: Text(context.tr('Slicing server')),
+                      label: Text(context.tr('Manual server setup')),
                     ),
                     const SizedBox(height: 10),
                     OutlinedButton.icon(

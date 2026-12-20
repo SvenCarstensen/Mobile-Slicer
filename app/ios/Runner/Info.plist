@@ -9,6 +9,12 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Use your local network to send models and settings to your slicing server and connect directly to your 3D printers for status, camera, file uploads and print control.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_mobileslicer._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan the pairing QR code displayed by Mobile Slicer Helper on your computer.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleLocalizations</key>

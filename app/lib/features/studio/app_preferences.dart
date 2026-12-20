@@ -229,9 +229,7 @@ class _PreferencesState extends State<_Preferences> {
                             context: context,
                             applicationName: 'Mobile Slicer',
                             applicationVersion: appVersion,
-                            applicationLegalese: storeClient
-                                ? 'Mobile Slicer · MIT\nOrcaSlicer Server · AGPL-3.0'
-                                : 'Mobile Slicer Community · AGPL-3.0',
+                            applicationLegalese: editionLicenses,
                           ),
                           icon: const Icon(
                             Icons.description_outlined,

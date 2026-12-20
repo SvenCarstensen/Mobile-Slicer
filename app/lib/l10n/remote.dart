@@ -1,4 +1,95 @@
 const remoteStrings = <String, List<String>>{
+  'Connect this iPad to Mobile Slicer Helper.': [
+    'Verbinde dieses iPad mit Mobile Slicer Helper.',
+    'Connectez cet iPad à Mobile Slicer Helper.',
+    'Conecta este iPad a Mobile Slicer Helper.',
+  ],
+  'Find a computer': [
+    'Computer suchen',
+    'Rechercher un ordinateur',
+    'Buscar un ordenador',
+  ],
+  'Pair with a computer': [
+    'Mit einem Computer koppeln',
+    'Jumeler avec un ordinateur',
+    'Vincular con un ordenador',
+  ],
+  'Paired with {0}': [
+    'Mit {0} gekoppelt',
+    'Jumelé avec {0}',
+    'Vinculado con {0}',
+  ],
+  'Manual server setup': [
+    'Server manuell einrichten',
+    'Configurer le serveur manuellement',
+    'Configurar el servidor manualmente',
+  ],
+  'Computer paired.': [
+    'Computer gekoppelt.',
+    'Ordinateur jumelé.',
+    'Ordenador vinculado.',
+  ],
+  'Open Mobile Slicer Helper on a computer connected to the same network as this iPad.': [
+    'Öffne Mobile Slicer Helper auf einem Computer im selben Netzwerk wie dieses iPad.',
+    'Ouvrez Mobile Slicer Helper sur un ordinateur connecté au même réseau que cet iPad.',
+    'Abre Mobile Slicer Helper en un ordenador conectado a la misma red que este iPad.',
+  ],
+  'Finding computers on your network…': [
+    'Suche nach Computern in deinem Netzwerk …',
+    'Recherche d’ordinateurs sur votre réseau…',
+    'Buscando ordenadores en tu red…',
+  ],
+  'No computers found. Try again or scan the pairing QR code shown on your computer.': [
+    'Keine Computer gefunden. Suche erneut oder scanne den Kopplungs-QR-Code auf deinem Computer.',
+    'Aucun ordinateur trouvé. Réessayez ou scannez le code QR de jumelage affiché sur votre ordinateur.',
+    'No se encontró ningún ordenador. Vuelve a buscar o escanea el código QR de vinculación que aparece en tu ordenador.',
+  ],
+  'Scan pairing QR code': [
+    'Kopplungs-QR-Code scannen',
+    'Scanner le code QR de jumelage',
+    'Escanear código QR de vinculación',
+  ],
+  'Search again': ['Erneut suchen', 'Relancer la recherche', 'Volver a buscar'],
+  'That QR code is not a Mobile Slicer pairing code.': [
+    'Dieser QR-Code eignet sich nicht zum Koppeln mit Mobile Slicer.',
+    'Ce code QR ne permet pas de jumeler Mobile Slicer.',
+    'Este código QR no sirve para vincular Mobile Slicer.',
+  ],
+  'The camera is unavailable. Check camera access in iPad Settings.': [
+    'Die Kamera ist nicht verfügbar. Prüfe den Kamerazugriff in den iPad-Einstellungen.',
+    'La caméra est indisponible. Vérifiez l’accès à la caméra dans les réglages de l’iPad.',
+    'La cámara no está disponible. Comprueba el acceso a la cámara en los ajustes del iPad.',
+  ],
+  'Requesting a pairing code…': [
+    'Kopplungscode wird angefordert …',
+    'Demande d’un code de jumelage…',
+    'Solicitando un código de vinculación…',
+  ],
+  'Compare this code with the code on your computer. Approve the request there only if the codes match.': [
+    'Vergleiche diesen Code mit dem Code auf deinem Computer. Bestätige die Anfrage dort nur, wenn beide Codes übereinstimmen.',
+    'Comparez ce code à celui affiché sur votre ordinateur. Approuvez la demande sur l’ordinateur seulement si les codes sont identiques.',
+    'Compara este código con el que aparece en tu ordenador. Aprueba la solicitud allí solo si los códigos coinciden.',
+  ],
+  'Checking the slicing server connection…': [
+    'Verbindung zum Slicing-Server wird geprüft …',
+    'Vérification de la connexion au serveur de découpe…',
+    'Comprobando la conexión con el servidor de laminado…',
+  ],
+  'The slicing server returned an invalid pairing response.': [
+    'Die Kopplungsantwort des Slicing-Servers ist ungültig.',
+    'La réponse de jumelage du serveur de découpe est incorrecte.',
+    'El servidor de laminado devolvió una respuesta de vinculación no válida.',
+  ],
+  'Pairing was declined or expired. Try again on both devices.': [
+    'Die Kopplung wurde abgelehnt oder ist abgelaufen. Versuche es auf beiden Geräten erneut.',
+    'Le jumelage a été refusé ou a expiré. Réessayez sur les deux appareils.',
+    'La vinculación se rechazó o caducó. Inténtalo de nuevo en ambos dispositivos.',
+  ],
+  'Could not verify or reach this computer.': [
+    'Dieser Computer konnte nicht erreicht oder verifiziert werden.',
+    'Impossible de joindre ou de vérifier cet ordinateur.',
+    'No se pudo acceder a este ordenador o verificar su identidad.',
+  ],
   'The printer rejected the FTP {0} (FTP {1}).': [
     'Der Drucker hat {0} abgelehnt (FTP {1}).',
     'L’imprimante a refusé la commande {0} (FTP {1}).',

@@ -51,9 +51,25 @@ class IndependentClientTest(unittest.TestCase):
         stage = self.stage(testing=True)
         self.assertIn("  integration_test:", (stage / "pubspec.yaml").read_text())
         self.assertEqual(
-            {p.relative_to(stage) for p in (stage / "integration_test").glob("*.dart")},
+            {
+                p.relative_to(stage)
+                for root in ("integration_test", "test")
+                for p in (stage / root).rglob("*.dart")
+            },
             set(client.INTEGRATION_TEST_SOURCES),
         )
+        production = self.stage()
+        self.assertFalse((production / "test").exists())
+        self.assertFalse((production / "integration_test").exists())
+
+    def test_debug_kernel_source_has_only_this_edition_license(self):
+        stage = self.stage()
+        flags = (stage / "lib/store_client.dart").read_text()
+        self.assertIn(client.STORE_ATTRIBUTION, flags)
+        self.assertIn("applicationLegalese: editionLicenses",
+                      (stage / "lib/features/studio/app_preferences.dart").read_text())
+        for path in (stage / "lib").rglob("*.dart"):
+            self.assertNotIn(b"AGPL-3.0", client.forbidden_markers(path.read_bytes()))
 
     def test_host_credentials_and_catalog_are_isolated(self):
         stage = self.stage()

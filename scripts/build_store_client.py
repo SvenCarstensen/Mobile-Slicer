@@ -33,9 +33,10 @@ INTEGRATION_TEST_SOURCES = tuple(
     for filename in (
         "camera_test.dart", "camera_fixture.dart", "network_test.dart", "network_fixture.dart", "secure_storage_test.dart",
         "remote_slicing_test.dart", "remote_test_fixture.dart", "store_print_host_test.dart", "store_start_test.dart",
-        "dense_mesh_test.dart", "printer_preset_test.dart",
+        "dense_mesh_test.dart", "printer_preset_test.dart", "discovered_slicing_test.dart",
+        "u1_sync_test.dart", "u1_live_read_test.dart", "paint_tools_test.dart", "layer_events_test.dart",
     )
-)
+) + (Path("test/fixtures/u1_filaments.dart"),)
 ASSETS = {
     Path("assets/licenses/Characters-Unicode.txt"),
     Path("assets/licenses/PrinterTLS.txt"),
@@ -54,6 +55,14 @@ FLUTTER_ASSETS = {
 }
 # Explicitly allow these new Dart files until they are Git-tracked.
 STORE_SOURCES = {
+    Path("ios/Runner/SlicingServerDiscovery.swift"),
+    Path("lib/services/slicing_server_pairing.dart"),
+    Path("lib/services/slicing_server_transport.dart"),
+    Path("lib/features/studio/slicing_server_pairing_dialog.dart"),
+    Path("lib/domain/facet_paint.dart"),
+    Path("lib/domain/layer_events.dart"),
+    Path("lib/domain/paint_selection.dart"),
+    Path("lib/features/studio/layer_events_editor.dart"),
     Path("lib/services/bambu/printer_trust.dart"),
     Path("lib/features/device/printer_trust_setup.dart"),
     Path("lib/features/device/lan_printer_details.dart"),
@@ -67,6 +76,7 @@ STORE_SOURCES = {
     Path("lib/features/studio/studio_icon.dart"),
     Path("lib/features/studio/printer_import.dart"),
     Path("lib/l10n/remote.dart"),
+    Path("lib/l10n/workflows.dart"),
     Path("lib/services/profile_assets.dart"),
     Path("lib/services/orca_printer_import.dart"),
     Path("lib/services/imported_printer.dart"),
@@ -78,6 +88,7 @@ GENERATED_PRINTERS = Path("lib/domain/generated_printers.dart")
 GENERATED_PORTABLE_FIELDS = Path("lib/services/portable_fields.g.dart")
 NATIVE_PROJECT = Path("ios/Runner.xcodeproj/project.pbxproj")
 STORE_DEFINE = "--dart-define=MOBILE_SLICER_STORE_CLIENT=true"
+STORE_ATTRIBUTION = "Mobile Slicer · MIT\nOrcaSlicer Server · AGPL-3.0"
 MACHO_MAGIC = {
     bytes.fromhex(magic)
     for magic in (
@@ -195,23 +206,10 @@ def configure_xcode(project):
 
 
 def portable_field_digest():
-    source = (SOURCE / GENERATED_PORTABLE_FIELDS).read_text(encoding="utf-8")
-    digests = re.findall(r"(?m)^const portableFieldDigest = '([0-9a-f]{64})';$", source)
-    if len(digests) != 1:
-        raise ValueError(f"Expected one portableFieldDigest in {GENERATED_PORTABLE_FIELDS}")
-    digest, = digests
-
-    fields_file = ROOT / "server/fields.json"
-    data = json.loads(fields_file.read_text(encoding="utf-8"))
-    fields = data.get("fields") if isinstance(data, dict) else None
-    if not isinstance(fields, list) or not fields or any(
-        not isinstance(field, str) or re.fullmatch(r"[a-zA-Z0-9_]+", field) is None
-        for field in fields
-    ) or len(set(fields)) != len(fields):
-        raise ValueError("Expected distinct portable field names in server/fields.json")
-    names = json.dumps(fields, separators=(",", ":")).encode("utf-8")
-    if hashlib.sha256(names).hexdigest() != digest:
-        raise ValueError("server/fields.json does not match portableFieldDigest")
+    # The independent build never checks out Core or reads its field catalog.
+    digest = (ROOT / "scripts/portable_field.sha256").read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[a-f0-9]{64}", digest):
+        raise ValueError("Invalid reviewed portable field digest")
     return digest
 
 
@@ -261,7 +259,12 @@ def stage_sources(destination, *, integration_tests=False):
         "const portableFields = <String>{};\n"
         f"const portableFieldDigest = '{digest}';\n"
     )
-    (destination / "lib/store_client.dart").write_text("const bool storeClient = true;\n")
+    # Debug kernel snapshots retain source text, including unreachable branches.
+    # Include only this edition's license notice, with the same literal line break.
+    (destination / "lib/store_client.dart").write_text(
+        "const bool storeClient = true;\n"
+        f"const String editionLicenses = '''{STORE_ATTRIBUTION}''';\n"
+    )
     configure_pubspec(destination / "pubspec.yaml", integration_tests=integration_tests)
     configure_xcode(destination / NATIVE_PROJECT)
     (destination / "ios/Runner/Runner-Bridging-Header.h").write_text('#import "GeneratedPluginRegistrant.h"\n')
@@ -330,9 +333,8 @@ def contains_field_key(data, fingerprints):
 def forbidden_markers(data):
     # The Info screen identifies the *separate* server's license. Allow this
     # exact attribution only. Other AGPL identifiers still fail inspection.
-    attribution = "Mobile Slicer · MIT\nOrcaSlicer Server · AGPL-3.0"
     for codec in ("latin-1", "utf-8", "utf-16le"):
-        data = data.replace(attribution.encode(codec), b"\0")
+        data = data.replace(STORE_ATTRIBUTION.encode(codec), b"\0")
     for marker in sorted(PROHIBITED_MARKERS):
         if marker in data or marker.decode("ascii").encode("utf-16le") in data:
             yield marker

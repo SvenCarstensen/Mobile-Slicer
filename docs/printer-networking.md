@@ -12,7 +12,7 @@ Enter each printer’s address manually. The app does not discover or select pri
 
 ## Upload a G-code file
 
-- **From the workspace.** Slice with the matching machine profile and select **Send G-code** in the toolbar or **Upload .gcode** in **Device**. Review the destination, file, and settings before approving the transfer. Slicing on iPad requires the server. Android also supports on-device slicing. [Slicing server](../server/README.md).
+- **From the workspace.** Slice with the matching machine profile and select **Send G-code** in the toolbar or **Upload .gcode** in **Device**. Review the destination, file, and settings before approving the transfer. Slicing on iPad requires the server. Android also supports on-device slicing. [Slicing server](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md).
 - **From the independent iPad setup screen.** Open **Bambu Lab LAN**, connect, then tap **Choose .gcode file**. Select a local file in Files, confirm it was prepared for the target printer, and tap **Upload**. This standalone route works before slicing server setup.
 
 The app sends the raw text file and saves it with a unique `.gcode` name. `.3mf` and `.gcode.3mf` packages are rejected, including a ZIP archive renamed to `.gcode`. A completed transfer confirms the file was accepted by FTPS. Use **Load printer files** to see the uploaded name, then select and start it on the printer if the firmware allows printing that file from storage. Mobile Slicer uses Bambu Lab LAN for Bambu uploads. The existing workflows for other HTTP print hosts are unchanged.

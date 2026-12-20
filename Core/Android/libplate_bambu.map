@@ -1,7 +1,0 @@
-{
-  global:
-    bs_*;
-    ms_ftp_*;
-  local:
-    *;
-};

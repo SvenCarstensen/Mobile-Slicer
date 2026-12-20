@@ -7,35 +7,48 @@ class SlicingServerConfig {
   final Uri endpoint;
   final String token;
   final bool allowInsecureHttp;
+  final SlicingServerIdentity? identity;
 
-  SlicingServerConfig._(this.endpoint, this.token, this.allowInsecureHttp);
+  SlicingServerConfig._(
+    this.endpoint,
+    this.token,
+    this.allowInsecureHttp,
+    this.identity,
+  );
 
   factory SlicingServerConfig({
     required Uri endpoint,
     required String token,
     bool allowInsecureHttp = false,
+    SlicingServerIdentity? identity,
   }) => SlicingServerConfig.parse(
     endpoint: endpoint.toString(),
     token: token,
     allowInsecureHttp: allowInsecureHttp,
+    identity: identity,
   );
 
   factory SlicingServerConfig.parse({
     required String endpoint,
     required String token,
     bool allowInsecureHttp = false,
+    SlicingServerIdentity? identity,
   }) {
     final origin = parseEndpoint(
       endpoint,
       allowInsecureHttp: allowInsecureHttp,
     );
-    if (origin == null || !isValidToken(token)) {
+    if (origin == null ||
+        !isValidToken(token) ||
+        (identity != null &&
+            (origin.scheme != 'https' || !isCanonicalIpv4(origin.host)))) {
       throw const FormatException('Invalid slicing server settings.');
     }
     return SlicingServerConfig._(
       origin,
       token,
       origin.scheme == 'http' && allowInsecureHttp,
+      identity,
     );
   }
 
@@ -48,6 +61,20 @@ class SlicingServerConfig {
 
   static bool isValidToken(String value) =>
       _token.matchAsPrefix(value)?.end == value.length;
+
+  static bool isCanonicalIpv4(String host) {
+    final address = InternetAddress.tryParse(host);
+    return address?.type == InternetAddressType.IPv4 &&
+        address!.rawAddress.join('.') == host;
+  }
+
+  static bool isPrivateIpv4(String host) {
+    if (!isCanonicalIpv4(host)) return false;
+    final bytes = InternetAddress(host).rawAddress;
+    return bytes[0] == 10 ||
+        (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+        (bytes[0] == 192 && bytes[1] == 168);
+  }
 
   static Uri? parseEndpoint(String value, {required bool allowInsecureHttp}) {
     // Match the supplied authority before Uri normalizes dot segments or escapes.
@@ -99,6 +126,25 @@ class SlicingServerConfig {
   }
 }
 
+class SlicingServerIdentity {
+  SlicingServerIdentity({required this.name, required this.fingerprint}) {
+    if (name.trim().isEmpty ||
+        utf8.encode(name).length > 255 ||
+        _control.hasMatch(name) ||
+        !isDigest(fingerprint)) {
+      throw const FormatException('Invalid slicing server identity.');
+    }
+  }
+
+  static final _digest = RegExp(r'^[0-9a-f]{64}$');
+  static final _control = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+  static bool isDigest(String value) =>
+      _digest.matchAsPrefix(value)?.end == value.length;
+
+  final String name;
+  final String fingerprint;
+}
+
 class SlicingServerSettings extends ChangeNotifier {
   static const _mobile = MethodChannel('plate_studio/mobile');
   static final instance = SlicingServerSettings._(
@@ -132,17 +178,31 @@ class SlicingServerSettings extends ChangeNotifier {
       if (stored == null) return;
       final data = jsonDecode(stored);
       if (data is! Map ||
-          data['version'] != 1 ||
+          (data['version'] != 1 && data['version'] != 2) ||
           data['useRemote'] is! bool ||
           data['endpoint'] is! String ||
           data['token'] is! String ||
           data['allowInsecureHttp'] is! bool) {
         throw const FormatException('Invalid slicing server settings.');
       }
+      final identity = data['identity'];
+      if ((data['version'] == 1 && identity != null) ||
+          (data['version'] == 2 &&
+              (identity is! Map ||
+                  identity['name'] is! String ||
+                  identity['fingerprint'] is! String))) {
+        throw const FormatException('Invalid slicing server identity.');
+      }
       _config = SlicingServerConfig.parse(
         endpoint: data['endpoint'] as String,
         token: data['token'] as String,
         allowInsecureHttp: data['allowInsecureHttp'] as bool,
+        identity: identity is Map
+            ? SlicingServerIdentity(
+                name: identity['name'] as String,
+                fingerprint: identity['fingerprint'] as String,
+              )
+            : null,
       );
       _remoteSelected = data['useRemote'] as bool;
     } catch (_) {
@@ -177,14 +237,20 @@ class SlicingServerSettings extends ChangeNotifier {
     SlicingServerConfig config, {
     required bool useRemote,
   }) async {
+    final identity = config.identity;
     await _storage.invokeMethod<void>(
       'slicingServerWrite',
       jsonEncode({
-        'version': 1,
+        'version': identity == null ? 1 : 2,
         'useRemote': useRemote,
         'endpoint': config.endpoint.toString(),
         'token': config.token,
         'allowInsecureHttp': config.allowInsecureHttp,
+        if (identity != null)
+          'identity': {
+            'name': identity.name,
+            'fingerprint': identity.fingerprint,
+          },
       }),
     );
     _set(config, useRemote: useRemote);

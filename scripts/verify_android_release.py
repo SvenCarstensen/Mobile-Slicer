@@ -158,6 +158,9 @@ def verify_native_libraries(apk: Path) -> None:
         entries = [info for info in archive.infolist() if info.filename.startswith("lib/") and not info.is_dir()]
         if not entries or any(re.fullmatch(r"lib/arm64-v8a/[^/]+\.so", info.filename) is None for info in entries):
             raise VerificationError("Expected native libraries under lib/arm64-v8a only")
+        engine = "lib/arm64-v8a/libplate_bambu.so"
+        if sum(info.filename == engine for info in entries) != 1:
+            raise VerificationError(f"Expected exactly one Android slicing engine at {engine}")
         for info in entries:
             with archive.open(info) as lib:
                 try:

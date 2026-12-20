@@ -12,6 +12,7 @@ import 'printers.dart';
 import 'remote.dart';
 import 'settings.dart';
 import 'studio.dart';
+import 'workflows.dart';
 
 export 'fields.dart' show SettingTextRole;
 
@@ -32,6 +33,7 @@ final translationTables = [
   deviceStrings,
   editingStrings,
   messagesStrings,
+  workflowStrings,
 ];
 final _app = {for (final table in translationTables) ...table};
 final _orca = <String, Map<String, String>>{};

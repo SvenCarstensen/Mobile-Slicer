@@ -58,6 +58,7 @@ const _materialIcons = {
     'delete_filament': Icons.remove_circle_outline,
     'add_filament': Icons.add_circle_outline,
     'ams_fila_sync': Icons.sync,
+    'menu_filament': Icons.account_tree_outlined,
     'settings': Icons.tune,
     'edit': Icons.edit_outlined,
   },

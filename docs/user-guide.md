@@ -4,7 +4,18 @@ This is an early development snapshot. See the [README](../README.md) and [deskt
 
 ## Slicing server
 
-The current development version requires a [self-hosted server](../server/README.md) on iPad. It runs OrcaSlicer for model import, engine-assisted editing, project operations and slicing. The independent iPad build also fetches the printer catalog when it starts. On Android, model editing stays on the tablet and slicing uses the local engine by default.
+On iPad, choose a computer to run OrcaSlicer for model import, engine-assisted editing, projects, profiles and slicing. Android runs the engine on the tablet by default.
+
+### Connect a computer on your home network
+
+1. Install [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) for your computer and open it. Connect the iPad and computer to the same trusted network. Accept local network access when prompted.
+2. On the iPad tap **Find a computer** and select its name. If the computer is missing, choose **Connect iPad** in the helper and **Scan pairing QR code** on the tablet. Allow camera access for scanning.
+3. Compare the six digits on the iPad and the computer. Only confirm a request if both codes match. Once connected, select a printer and import a model. Keep the computer awake.
+4. To remove an iPad, choose it under **Connected devices** in the helper and click **Remove device**. Forget the connection on the iPad under **Settings → Slicing server**. A replacement computer needs a new pairing.
+
+### Use a Docker server
+
+See [the server installation guide](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md). Select **Manual server setup** at startup or use the settings below.
 
 Open **Settings → Slicing server**. On Android enable **Use a self-hosted slicing server**. Enter the HTTPS origin and access token from the server installer. Tap **Test connection**, then **Save**. A different origin requires re-entering the token. If connection fails, check the network, certificate, server version and token. Remote jobs do not fall back to local slicing. On Android switch the option off and save to return to the local engine.
 
@@ -73,7 +84,16 @@ To save a process preset, tap the save icon beside the process name. To save one
 
 ## Painting, volumes, and cutting
 
-**Paint model** supports filament, support, seam, and fuzzy skin painting on existing triangles, with radius, eraser, and undo. Two fingers move the view. Marks reach the original slicer and standard Bambu 3MF data, not only the iPad metadata. Adaptive subdivision and Smart Fill are not implemented.
+In **Prepare → Paint model**, choose filament, support, seam, or fuzzy skin. Pick a value or the eraser, then select a tool. Use one finger or a stylus to paint and two fingers to move the view.
+
+- **Brush** paints along a stroke with an adjustable radius.
+- **Smart Fill** starts at the tapped triangle and grows across shared edges. A smaller angle stops the fill at shallower bends. Increase the angle to follow a rounded surface.
+- **Paint Bucket** replaces a connected area with the same paint value. Tap an unpainted area to fill it up to an existing boundary.
+- **Height Range** uses the two handles to select heights in millimeters above the bed. Tap the model to paint triangles whose centers fall inside that band, including the back of the part.
+
+Each fill can be undone in one step. The tools work on existing triangles, so a large triangle can extend beyond a height boundary. Painting does not subdivide or simplify the model. Marks are saved with the 3MF project and used for slicing.
+
+Large fills use a compact format to keep projects small. Update Mobile Slicer on devices that will reopen the project and update the [slicing server](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md#connect-a-tablet) if you slice remotely.
 
 Additional parts, negative volumes, parameter modifiers, and support enforcers/blockers remain individually editable with handles and follow their parent. Infill density and wall loops can be set locally; other valid settings are available under Object. STL export of projects with additional volumes is rejected with a recommendation to save 3MF, so cutouts/local settings are not silently lost. Lossless re-import applies to the app's own projects, not arbitrary desktop 3MF files.
 
@@ -91,9 +111,19 @@ Preview opens in 3D after slicing or G-code import. Drag with a finger/Pencil to
 
 The vertical slider has two handles. The lower handle selects the first visible layer, the upper handle the last; both are included. The full range shows the complete model. Moving the handles together shows one layer; they can be separated again. A one-layer result remains visible with the slider disabled. Layers outside the range are hidden, and selected layers retain full color. The layer and Z ranges are shown. Camera changes do not alter the range, and preview changes do not alter the model or print file.
 
+### Pauses and manual filament changes
+
+1. Slice the plate, open **Preview**, and set the upper handle to the layer that should start after the pause. The first layer cannot have an event.
+2. Open **Layer events**. Choose **Pause print** or **Change filament** if the printer profile supports it. For a manual change, pick a preview color. The new color appears from that layer onward in **Filament** view. At the printer, change the spool and resume the job manually.
+3. Use **Layer events** to review or remove entries. Choosing another event at the same height replaces the old one. Slice again before exporting or sending. The app checks each event against the generated G-code.
+
+Events belong to the plate and are saved at the exact print height in the Mobile Slicer 3MF project. If you change layer heights and an event no longer matches, remove it and select a new layer. Use layer-by-layer printing with spiral mode off. Manual changes require a single filament in the slice. Imported G-code is read-only. Remote slicing requires a [server with layer event support](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md#connect-a-tablet).
+
 ## Direct printer communication
 
 All current tablet builds include [direct Bambu Lab LAN access](printer-networking.md), HTTP print hosts and file export.
+
+For a **Snapmaker U1**, select its printer profile and save its local Moonraker address in **Wi-Fi**. Choose **Automatically sync U1 filament** to read the loaded materials and colors when you save the connection or select the profile. For a one-time refresh, tap **Sync filament from Snapmaker U1** in the filament header. The app follows the project’s physical toolhead assignments. Empty heads and materials without a matching preset keep their project settings. Review those slots before slicing. Synchronization only reads printer data.
 
 Start with HTTPS. If a local host supports only unencrypted HTTP, enter its full local URL and explicitly approve that address. This approval covers one scheme, host and port. Recheck older configurations after updating. Use a numeric local IP address for the embedded HTTP web view. Credentials sent over plain HTTP can be read on the network.
 

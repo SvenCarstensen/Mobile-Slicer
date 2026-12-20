@@ -99,6 +99,8 @@ class PrintHostActionResult {
   const PrintHostActionResult(this.ok, this.message);
 }
 
+typedef U1ToolheadFilament = ({int toolhead, String material, String colorHex});
+
 /// Live HTTP client for OrcaSlicer network print hosts (Moonraker/Klipper,
 /// OctoPrint, PrusaLink, Duet, UltiMaker, Repetier, Obico, etc.).
 class PrintHostClient {
@@ -255,6 +257,61 @@ class PrintHostClient {
   // ---------------------------------------------------------------------------
   // Moonraker / Klipper
   // ---------------------------------------------------------------------------
+
+  /// Returns loaded U1 filaments in physical toolhead order (T0–T3).
+  /// Null indicates that Moonraker did not return a complete U1 snapshot.
+  Future<List<U1ToolheadFilament>?> fetchU1Filaments(
+    PrinterConnectionConfig config,
+  ) async {
+    if (!config.canReadU1Filaments) return null;
+    final base = config.normalizedBaseUri()!;
+    final response = await _getJson(
+      config,
+      base.resolve(
+        '/printer/objects/query?print_task_config=filament_type,filament_color_rgba,filament_exist',
+      ),
+      lanOnly: true,
+    );
+    if (response.error != null) return null;
+    final result = _asMap(response.json?['result']);
+    final eventTime = result['eventtime'];
+    if (eventTime is! num || !eventTime.isFinite || eventTime < 0) return null;
+    final status = _asMap(result['status']);
+    final state = _asMap(status['print_task_config']);
+    final types = state['filament_type'];
+    final colors = state['filament_color_rgba'];
+    final loaded = state['filament_exist'];
+    const toolheads = 4;
+    if (types is! List ||
+        colors is! List ||
+        loaded is! List ||
+        types.length != toolheads ||
+        colors.length != toolheads ||
+        loaded.length != toolheads) {
+      return null;
+    }
+
+    // The firmware indexes these arrays by physical head. Its separate
+    // extruder_map_table maps logical G-code channels to physical heads.
+    final rgba = RegExp(r'^[0-9a-fA-F]{8}$');
+    final filaments = <U1ToolheadFilament>[];
+    for (var toolhead = 0; toolhead < toolheads; toolhead++) {
+      if (loaded[toolhead] is! bool) return null;
+      if (loaded[toolhead] == false) continue;
+      final rawMaterial = types[toolhead];
+      if (rawMaterial is! String || rawMaterial.trim().isEmpty) return null;
+      final material = rawMaterial.trim().toUpperCase();
+      if (material == 'NONE') continue;
+      final color = colors[toolhead];
+      if (color is! String || !rgba.hasMatch(color)) return null;
+      filaments.add((
+        toolhead: toolhead,
+        material: material,
+        colorHex: '#${color.substring(0, 6).toUpperCase()}',
+      ));
+    }
+    return List.unmodifiable(filaments);
+  }
 
   Future<PrintHostSnapshot> _fetchMoonraker(
     PrinterConnectionConfig config,
@@ -1045,8 +1102,9 @@ class PrintHostClient {
     PrinterConnectionConfig config,
     Uri uri, {
     bool allowNonJson = false,
+    bool lanOnly = false,
   }) async {
-    final client = PrinterHttpTransport(config, timeout);
+    final client = PrinterHttpTransport(config, timeout, lanOnly: lanOnly);
     try {
       final req = await client.open('GET', uri);
       final res = await req.close().timeout(timeout);

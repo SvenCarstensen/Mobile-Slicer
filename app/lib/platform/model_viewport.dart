@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../domain/mesh.dart';
 import '../domain/object_transform.dart';
+import '../domain/paint_selection.dart';
 
 typedef CutViewportPlane =
     bool Function(
@@ -23,6 +24,15 @@ typedef TransformViewportObject =
       TransformTool tool,
       List<double> delta,
       int revision,
+    );
+typedef PaintViewportRegion =
+    Future<bool> Function(
+      String id,
+      int facet,
+      String tool,
+      int value,
+      int revision,
+      int configuration,
     );
 
 /// Projected 4x4 planar homography and screen corners for the 5 desktop-style
@@ -66,7 +76,10 @@ class ModelViewport extends StatefulWidget {
   final String paintTool;
   final int paintValue;
   final double brushRadius;
+  final PaintSelection paintSelection;
+  final int paintConfiguration;
   final bool Function(String, List<int>, String, int, int)? onPaint;
+  final PaintViewportRegion? onPaintRegion;
   final bool movementEnabled;
   final bool showLabels;
   final double scale, rotation, bed;
@@ -99,7 +112,10 @@ class ModelViewport extends StatefulWidget {
     this.paintTool = 'none',
     this.paintValue = 1,
     this.brushRadius = 4,
+    this.paintSelection = PaintSelection.brush,
+    this.paintConfiguration = 0,
     this.onPaint,
+    this.onPaintRegion,
     this.movementEnabled = true,
     this.showLabels = false,
     required this.scale,
@@ -159,6 +175,14 @@ class _ModelViewportState extends State<ModelViewport>
     }
   }
 
+  Map<String, Object?> get _painting => {
+    'paintTool': widget.paintTool,
+    'paintValue': widget.paintValue,
+    'brushRadius': widget.brushRadius,
+    'paintSelection': widget.paintSelection.name,
+    'paintConfiguration': widget.paintConfiguration,
+  };
+
   Map<String, Object?> get _parameters => {
     'language': _language,
     'cutPlane': widget.cutPlane,
@@ -178,9 +202,7 @@ class _ModelViewportState extends State<ModelViewport>
     'revision': widget.revision,
     'movementEnabled': widget.movementEnabled && widget.onMove != null,
     'showLabels': widget.showLabels,
-    'paintTool': widget.paintTool,
-    'paintValue': widget.paintValue,
-    'brushRadius': widget.brushRadius,
+    ..._painting,
     'gizmoTool': widget.onTransform == null
         ? 'none'
         : widget.transformTool.name,
@@ -194,12 +216,10 @@ class _ModelViewportState extends State<ModelViewport>
     }
     if (widget.paintTool != oldWidget.paintTool ||
         widget.paintValue != oldWidget.paintValue ||
-        widget.brushRadius != oldWidget.brushRadius) {
-      _send('setPainting', {
-        'paintTool': widget.paintTool,
-        'paintValue': widget.paintValue,
-        'brushRadius': widget.brushRadius,
-      });
+        widget.brushRadius != oldWidget.brushRadius ||
+        widget.paintSelection != oldWidget.paintSelection ||
+        widget.paintConfiguration != oldWidget.paintConfiguration) {
+      _send('setPainting', _painting);
     }
     if (widget.transformTool != oldWidget.transformTool ||
         (widget.onTransform != null) != (oldWidget.onTransform != null)) {
@@ -227,7 +247,24 @@ class _ModelViewportState extends State<ModelViewport>
         widget.movementEnabled && widget.onMove != null,
       );
     }
-    if (widget.revision != oldWidget.revision ||
+    if (widget.revision != oldWidget.revision &&
+        widget.mesh != null &&
+        identical(widget.mesh, oldWidget.mesh) &&
+        !identical(widget.objects, oldWidget.objects) &&
+        widget.plateCount == oldWidget.plateCount &&
+        widget.objects.length == oldWidget.objects.length) {
+      _send('setPaintAnnotations', {
+        'revision': widget.revision,
+        'objects': [
+          for (var index = 0; index < widget.objects.length; index++)
+            if (!identical(widget.objects[index], oldWidget.objects[index]))
+              {
+                'id': widget.objects[index]['id'],
+                'paint': widget.objects[index]['paint'],
+              },
+        ],
+      });
+    } else if (widget.revision != oldWidget.revision ||
         widget.plateCount != oldWidget.plateCount) {
       _send('setMesh', _parameters);
     } else {
@@ -340,6 +377,32 @@ class _ModelViewportState extends State<ModelViewport>
               args['tool'] as String,
               args['value'] as int,
               args['revision'] as int,
+            ) ??
+            false;
+      }
+      if (call.method == 'paintRegion' && call.arguments is Map) {
+        final args = call.arguments as Map;
+        if (widget.paintSelection == PaintSelection.brush ||
+            widget.paintTool == 'none' ||
+            args['tool'] != widget.paintTool ||
+            args['value'] != widget.paintValue ||
+            args['revision'] != widget.revision ||
+            args['configuration'] != widget.paintConfiguration ||
+            args['id'] is! String ||
+            args['facet'] is! int ||
+            (args['facet'] as int) < 0 ||
+            args['value'] is! int ||
+            args['revision'] is! int ||
+            args['configuration'] is! int) {
+          return false;
+        }
+        return await widget.onPaintRegion?.call(
+              args['id'] as String,
+              args['facet'] as int,
+              widget.paintTool,
+              widget.paintValue,
+              widget.revision,
+              widget.paintConfiguration,
             ) ??
             false;
       }

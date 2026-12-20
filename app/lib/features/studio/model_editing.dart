@@ -3,125 +3,11 @@ part of 'studio_screen.dart';
 extension _ModelEditing on _StudioScreenState {
   Widget _paintBar() => ColoredBox(
     color: studioPanel,
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        child: Row(
+    child: Column(
+      children: [
+        Row(
           children: [
-            const Icon(Icons.brush),
-            const SizedBox(width: 12),
-            DropdownButton<String>(
-              value: c.paintTool,
-              items: [
-                for (final e in {
-                  'material': 'Filament',
-                  'support': 'Supports',
-                  'seam': 'Seam',
-                  'fuzzy': 'Fuzzy Skin',
-                }.entries)
-                  DropdownMenuItem(
-                    value: e.key,
-                    child: Text(context.tr(e.value)),
-                  ),
-              ],
-              onChanged: c.busy
-                  ? null
-                  : (v) => c.configurePaint(tool: v, value: 1),
-            ),
-            const SizedBox(width: 12),
-            if (c.paintTool == 'material') ...[
-              ChoiceChip(
-                label: Text(
-                  context.tr('Eraser'),
-                  style: const TextStyle(fontSize: 11),
-                ),
-                selected: c.paintValue == 0,
-                visualDensity: VisualDensity.compact,
-                onSelected: c.busy ? null : (_) => c.configurePaint(value: 0),
-              ),
-              const SizedBox(width: 6),
-              for (var i = 0; i < c.filamentNames.length; i++) ...[
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: InkWell(
-                    key: Key('paint-filament-${i + 1}'),
-                    borderRadius: BorderRadius.circular(4),
-                    onTap: c.busy ? null : () => c.configurePaint(value: i + 1),
-                    child: Container(
-                      height: 28,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      decoration: BoxDecoration(
-                        color: c.filamentColors[i],
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(
-                          color: c.paintValue == i + 1
-                              ? Colors.white
-                              : Colors.white24,
-                          width: c.paintValue == i + 1 ? 2.2 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            c.filamentIsMixedFlags[i]
-                                ? 'M'
-                                : c.isMultiExtruder
-                                ? '${i + 1} · ${c.toolheadLabelForSlot(i, compact: true)}'
-                                : '${i + 1}',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: FilamentPalette.contrastText(
-                                c.filamentColors[i],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-              if (c.isDynamicMultiMaterial && c.filamentNames.length < 16)
-                IconButton(
-                  tooltip: context.tr('Add filament'),
-                  iconSize: 18,
-                  visualDensity: VisualDensity.compact,
-                  onPressed: c.busy ? null : () => c.addQuickFilament(),
-                  icon: const Icon(Icons.add_circle_outline),
-                ),
-            ] else
-              DropdownButton<int>(
-                value: c.paintValue.clamp(0, 2),
-                items: [
-                  DropdownMenuItem(value: 0, child: Text(context.tr('Eraser'))),
-                  DropdownMenuItem(
-                    value: 1,
-                    child: Text(context.tr('Enforce')),
-                  ),
-                  DropdownMenuItem(value: 2, child: Text(context.tr('Block'))),
-                ],
-                onChanged: c.busy ? null : (v) => c.configurePaint(value: v),
-              ),
-            SizedBox(
-              width: 180,
-              child: Slider(
-                value: c.brushRadius,
-                min: .5,
-                max: 30,
-                onChanged: c.busy ? null : (v) => c.configurePaint(radius: v),
-              ),
-            ),
-            Text('${c.brushRadius.toStringAsFixed(1)} mm'),
-            const SizedBox(width: 16),
-            Text(context.tr('Facet brush · Two fingers: view')),
-            const SizedBox(width: 12),
-            TextButton(
-              onPressed: c.selection == null || c.busy ? null : c.clearPaint,
-              child: Text(context.tr('Clear painting')),
-            ),
+            Expanded(child: _paintModeControls()),
             IconButton(
               tooltip: context.tr('Finish painting'),
               onPressed: () => c.configurePaint(tool: 'none'),
@@ -129,9 +15,211 @@ extension _ModelEditing on _StudioScreenState {
             ),
           ],
         ),
+        _paintSelectionControls(),
+      ],
+    ),
+  );
+
+  Widget _paintModeControls() => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Row(
+        children: [
+          const Icon(Icons.brush),
+          const SizedBox(width: 12),
+          DropdownButton<String>(
+            value: c.paintTool,
+            items: [
+              for (final e in {
+                'material': 'Filament',
+                'support': 'Supports',
+                'seam': 'Seam',
+                'fuzzy': 'Fuzzy Skin',
+              }.entries)
+                DropdownMenuItem(
+                  value: e.key,
+                  child: Text(context.tr(e.value)),
+                ),
+            ],
+            onChanged: c.busy
+                ? null
+                : (v) => c.configurePaint(tool: v, value: 1),
+          ),
+          const SizedBox(width: 12),
+          if (c.paintTool == 'material') ...[
+            ChoiceChip(
+              label: Text(
+                context.tr('Eraser'),
+                style: const TextStyle(fontSize: 11),
+              ),
+              selected: c.paintValue == 0,
+              visualDensity: VisualDensity.compact,
+              onSelected: c.busy ? null : (_) => c.configurePaint(value: 0),
+            ),
+            const SizedBox(width: 6),
+            for (var i = 0; i < c.filamentNames.length; i++) ...[
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: InkWell(
+                  key: Key('paint-filament-${i + 1}'),
+                  borderRadius: BorderRadius.circular(4),
+                  onTap: c.busy ? null : () => c.configurePaint(value: i + 1),
+                  child: Container(
+                    height: 28,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    decoration: BoxDecoration(
+                      color: c.filamentColors[i],
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: c.paintValue == i + 1
+                            ? Colors.white
+                            : Colors.white24,
+                        width: c.paintValue == i + 1 ? 2.2 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          c.filamentIsMixedFlags[i]
+                              ? 'M'
+                              : c.isMultiExtruder
+                              ? '${i + 1} · ${c.toolheadLabelForSlot(i, compact: true)}'
+                              : '${i + 1}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: FilamentPalette.contrastText(
+                              c.filamentColors[i],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            if (c.isDynamicMultiMaterial && c.filamentNames.length < 16)
+              IconButton(
+                tooltip: context.tr('Add filament'),
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                onPressed: c.busy ? null : () => c.addQuickFilament(),
+                icon: const Icon(Icons.add_circle_outline),
+              ),
+          ] else
+            DropdownButton<int>(
+              value: c.paintValue.clamp(0, 2),
+              items: [
+                DropdownMenuItem(value: 0, child: Text(context.tr('Eraser'))),
+                DropdownMenuItem(value: 1, child: Text(context.tr('Enforce'))),
+                DropdownMenuItem(value: 2, child: Text(context.tr('Block'))),
+              ],
+              onChanged: c.busy ? null : (v) => c.configurePaint(value: v),
+            ),
+          const SizedBox(width: 12),
+          TextButton(
+            onPressed: c.selection == null || c.busy ? null : c.clearPaint,
+            child: Text(context.tr('Clear painting')),
+          ),
+        ],
       ),
     ),
   );
+
+  Widget _paintSelectionControls() {
+    final mode = c.paintSelection;
+    final heights = c.paintHeights;
+    String millimeters(double value) => '${value.toStringAsFixed(1)} mm';
+    String degrees(double value) => '${value.round()}°';
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: [
+          DropdownButton<PaintSelection>(
+            key: const Key('paint-selection'),
+            value: mode,
+            items: [
+              for (final (option, label) in [
+                (PaintSelection.brush, context.tr('Brush')),
+                (PaintSelection.smartFill, context.tr('Smart Fill')),
+                (PaintSelection.bucket, context.tr('Paint Bucket')),
+                (PaintSelection.heightRange, context.tr('Height Range')),
+              ])
+                DropdownMenuItem(value: option, child: Text(label)),
+            ],
+            onChanged: c.busy ? null : (v) => c.configurePaint(selection: v),
+          ),
+          if (mode == PaintSelection.brush) ...[
+            SizedBox(
+              width: 180,
+              child: Slider(
+                value: c.brushRadius,
+                min: .5,
+                max: 30,
+                semanticFormatterCallback: millimeters,
+                onChanged: c.busy ? null : (v) => c.configurePaint(radius: v),
+              ),
+            ),
+            Text(millimeters(c.brushRadius)),
+          ],
+          if (mode == PaintSelection.smartFill) ...[
+            Semantics(
+              label: context.tr('Smart Fill angle'),
+              child: SizedBox(
+                width: 180,
+                child: Slider(
+                  key: const Key('smart-fill-angle'),
+                  value: c.smartFillAngle,
+                  max: 180,
+                  divisions: 180,
+                  label: degrees(c.smartFillAngle),
+                  semanticFormatterCallback: degrees,
+                  onChanged: c.busy ? null : (v) => c.configurePaint(angle: v),
+                ),
+              ),
+            ),
+            Text(degrees(c.smartFillAngle)),
+          ],
+          if (mode == PaintSelection.heightRange) ...[
+            Semantics(
+              label: context.tr('Height range above the build plate'),
+              child: SizedBox(
+                width: 180,
+                child: RangeSlider(
+                  key: const Key('paint-height-range'),
+                  values: RangeValues(heights.start, heights.end),
+                  max: c.paintHeightLimit,
+                  labels: RangeLabels(
+                    millimeters(heights.start),
+                    millimeters(heights.end),
+                  ),
+                  semanticFormatterCallback: millimeters,
+                  onChanged: c.busy
+                      ? null
+                      : (v) => c.configurePaint(
+                          heights: (start: v.start, end: v.end),
+                        ),
+                ),
+              ),
+            ),
+            Text(
+              '${heights.start.toStringAsFixed(1)}–${millimeters(heights.end)}',
+            ),
+          ],
+          const SizedBox(width: 16),
+          Text(
+            mode == PaintSelection.brush
+                ? context.tr('Facet brush · Two fingers: view')
+                : context.tr('Tap a facet · Two fingers: view'),
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _volumeDialog() async {
     final object = c.selection;

@@ -6,7 +6,7 @@ This is an independent, unofficial project, not affiliated with or endorsed by O
 
 Build 17 uses OpenSSL for local MQTT, FTPS, and camera connections. Bambu account sign-in, linked-printer status, and cloud history have been removed. On a fresh install, check **Bambu Lab LAN** before server setup. Verify the explicit certificate download or offline import. With a compatible local test printer, check **Refresh status** and upload an existing `.gcode` from Files using **Choose .gcode file**. Confirm that the upload does not start a print. Recheck encryption and privacy declarations against the archive chosen for submission. [Printer setup](printer-networking.md) · [Historical build 16 review](independent-ipad-review-16.md).
 
-Use the independent packaging instructions and provide App Review an isolated, running slicing server. Share access privately in review notes. Review the licensing, privacy, entitlements, and encryption declarations for the exact archive under review. [Packaging](../README.md#independent-ipad-build) · [Server setup](../server/README.md) · [Licensing](../LICENSING.md).
+Use the independent packaging instructions and provide App Review an isolated, running slicing server. Share access privately in review notes. Review the licensing, privacy, entitlements, and encryption declarations for the exact archive under review. [Packaging](../README.md#independent-ipad-build) · [Server setup](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) · [Licensing](../LICENSING.md).
 
 ## Historical local export 0.4.2 (15)
 

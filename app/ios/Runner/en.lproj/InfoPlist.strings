@@ -1,1 +1,2 @@
 "NSLocalNetworkUsageDescription" = "Use your local network to send models and settings to your slicing server and connect directly to your 3D printers for status, camera, file uploads and print control.";
+"NSCameraUsageDescription" = "Scan the pairing QR code displayed by Mobile Slicer Helper on your computer.";

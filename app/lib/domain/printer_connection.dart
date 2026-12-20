@@ -234,6 +234,7 @@ class PrinterConnectionConfig {
   final String? approvedHttpOrigin;
   final String? approvedWebUiHttpOrigin;
   final bool useWebUiInDeviceTab;
+  final bool autoSyncU1Filaments;
 
   const PrinterConnectionConfig({
     required this.hostType,
@@ -249,6 +250,7 @@ class PrinterConnectionConfig {
     this.approvedHttpOrigin,
     this.approvedWebUiHttpOrigin,
     this.useWebUiInDeviceTab = false,
+    this.autoSyncU1Filaments = false,
   });
 
   PrinterConnectionConfig copyWith({
@@ -265,6 +267,7 @@ class PrinterConnectionConfig {
     String? approvedHttpOrigin,
     String? approvedWebUiHttpOrigin,
     bool? useWebUiInDeviceTab,
+    bool? autoSyncU1Filaments,
   }) => PrinterConnectionConfig(
     hostType: hostType ?? this.hostType,
     host: host ?? this.host,
@@ -280,6 +283,7 @@ class PrinterConnectionConfig {
     approvedWebUiHttpOrigin:
         approvedWebUiHttpOrigin ?? this.approvedWebUiHttpOrigin,
     useWebUiInDeviceTab: useWebUiInDeviceTab ?? this.useWebUiInDeviceTab,
+    autoSyncU1Filaments: autoSyncU1Filaments ?? this.autoSyncU1Filaments,
   );
 
   static final _localPrinterName = RegExp(
@@ -344,6 +348,13 @@ class PrinterConnectionConfig {
     return approvedHttpOrigin == uri.origin && isLanHttpUri(uri) ? uri : null;
   }
 
+  bool get canReadU1Filaments {
+    final uri = normalizedBaseUri();
+    return hostType == PrintHostType.moonraker &&
+        uri != null &&
+        isLanPrinterUri(uri);
+  }
+
   bool get usesDigest =>
       hostType.supportsAuthorizationType &&
       authType == PrintHostAuthType.httpDigest;
@@ -404,6 +415,8 @@ class PrinterConnectionConfig {
     if (approvedWebUiHttpOrigin != null)
       'approvedWebUiHttpOrigin': approvedWebUiHttpOrigin,
     if (useWebUiInDeviceTab) 'useWebUiInDeviceTab': true,
+    if (hostType == PrintHostType.moonraker && autoSyncU1Filaments)
+      'autoSyncU1Filaments': true,
   };
 
   static PrinterConnectionConfig? fromJson(Object? raw) {
@@ -436,6 +449,8 @@ class PrinterConnectionConfig {
           ? raw['approvedWebUiHttpOrigin'] as String
           : null,
       useWebUiInDeviceTab: raw['useWebUiInDeviceTab'] == true,
+      autoSyncU1Filaments:
+          type == PrintHostType.moonraker && raw['autoSyncU1Filaments'] == true,
     );
   }
 }
@@ -524,8 +539,10 @@ Uri? parsePrintHostUri(String input) {
 
 /// HTTP DNS names are limited to local domains. The API transport also checks
 /// resolved addresses and connects directly to the selected local address.
-bool isLanHttpUri(Uri uri, {bool requireIp = false}) {
-  if (uri.scheme != 'http') return false;
+bool isLanHttpUri(Uri uri, {bool requireIp = false}) =>
+    uri.scheme == 'http' && isLanPrinterUri(uri, requireIp: requireIp);
+
+bool isLanPrinterUri(Uri uri, {bool requireIp = false}) {
   final address = InternetAddress.tryParse(uri.host);
   if (address != null) return _isLanAddress(address);
   return !requireIp &&
@@ -549,13 +566,13 @@ class PrinterHttpTransport {
   final Duration timeout;
   final HttpClient _client;
 
-  PrinterHttpTransport(this.config, this.timeout)
+  PrinterHttpTransport(this.config, this.timeout, {bool lanOnly = false})
     : _client = HttpClient()..connectionTimeout = timeout {
     final base = config.normalizedBaseUri();
-    if (base?.scheme == 'http') {
+    if (base != null && (base.scheme == 'http' || lanOnly)) {
       _client.findProxy = (_) => 'DIRECT';
       _client.connectionFactory = (uri, _, _) async {
-        if (uri.origin != base!.origin) {
+        if (uri.origin != base.origin) {
           throw const HttpException(
             'Printer connection left its approved origin.',
           );
@@ -567,7 +584,7 @@ class PrinterHttpTransport {
         if (addresses.isEmpty ||
             addresses.any((address) => !_isLanAddress(address))) {
           throw const HttpException(
-            'Printer HTTP address is outside the local network.',
+            'Printer address is outside the local network.',
           );
         }
         return Socket.startConnect(addresses.first, uri.port);

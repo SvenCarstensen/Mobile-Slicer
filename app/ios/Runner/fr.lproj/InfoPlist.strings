@@ -1,1 +1,2 @@
 "NSLocalNetworkUsageDescription" = "Le réseau local permet d’envoyer les modèles et les paramètres à votre serveur de découpe et de se connecter à vos imprimantes 3D pour suivre leur état, voir la caméra, transférer des fichiers et piloter l’impression.";
+"NSCameraUsageDescription" = "Scannez le code QR de jumelage affiché par Mobile Slicer Helper sur votre ordinateur.";

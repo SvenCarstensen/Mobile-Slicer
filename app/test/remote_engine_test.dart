@@ -225,6 +225,79 @@ void main() {
   });
 
   test(
+    'layer events require server support before uploading the model',
+    () async {
+      final job = _JobServer({});
+      await job.start();
+      await expectLater(
+        job.engine.slice(
+          vertices,
+          profile.path,
+          '{"layer_events":[{"z":4000,"kind":"pause"}]}',
+          output.path,
+          (_) {},
+        ),
+        throwsA(
+          isA<RemoteEngineError>().having(
+            (error) => error.message,
+            'message',
+            contains('Update the slicing server'),
+          ),
+        ),
+      );
+      expect(job.requests, ['GET /v1/health']);
+      expect(await output.exists(), isFalse);
+    },
+  );
+
+  test(
+    'legacy servers reject dense project and slice requests before transfer',
+    () async {
+      final mesh = File('${directory.path}/input.stl');
+      await mesh.writeAsBytes([1]);
+      final dense = {
+        'paint': {'material': '1'},
+      };
+      for (final operation in ['slice', 'project', 'tablet']) {
+        final job = _JobServer({});
+        await job.start();
+        final result = operation == 'slice'
+            ? job.engine.slice(
+                vertices,
+                profile.path,
+                jsonEncode({
+                  'objects': [dense],
+                }),
+                output.path,
+                (_) {},
+              )
+            : job.engine.workspace({
+                'operation': 'project',
+                'path': '${directory.path}/output.3mf',
+                'objects': [
+                  {'path': mesh.path, if (operation == 'project') ...dense},
+                ],
+                if (operation == 'tablet')
+                  'tablet': {
+                    'objects': [dense],
+                  },
+              });
+        await expectLater(
+          result,
+          throwsA(
+            isA<RemoteEngineError>().having(
+              (error) => error.message,
+              'message',
+              contains('large painted regions'),
+            ),
+          ),
+        );
+        expect(job.requests, ['GET /v1/health']);
+      }
+    },
+  );
+
+  test(
     'slice uploads the declared bytes and saves only the requested outputs',
     () async {
       final package = File('${directory.path}/print.3mf');

@@ -43,6 +43,7 @@ void main() {
         'delete_filament',
         'add_filament',
         'ams_fila_sync',
+        'menu_filament',
         'settings',
         'edit',
       },

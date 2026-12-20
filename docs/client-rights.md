@@ -4,7 +4,7 @@ On 17 December 2026 the project owner confirmed that AppCreation GmbH has the ri
 
 ## Scope of the permission
 
-The [client MIT grant](../app/LICENSE) covers original app work, including earlier original contributions reused in the client from the project's own Core code and original client code emitted by staging templates. Existing AGPL grants remain in effect. The default license for Core, the Docker service and the packaging scripts remains AGPL-3.0-only. The [distribution boundaries](../LICENSING.md) apply separately to community packages.
+The [client MIT grant](../app/LICENSE) covers original app work, including earlier original contributions reused in the client from the project's own Core code and original client code emitted by staging templates. Existing AGPL grants remain in effect. The original client scripts are covered by the MIT grant. The separate Core repository, including the Docker service and desktop packaging scripts, uses AGPL-3.0-only by default. The [distribution boundaries](../LICENSING.md) apply separately to community packages.
 
 The confirmation excludes work by third parties. In particular it grants no rights over OrcaSlicer, Bambu Studio, Open Bamboo Networking, upstream profiles or artwork, translations, certificates, trademarks or access to a vendor's online services. Each dependency keeps its own terms. Retain the accompanying copyright and license notices.
 

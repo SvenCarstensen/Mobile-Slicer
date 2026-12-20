@@ -332,6 +332,7 @@ class OpenGLViewport(
         synchronized(sceneLock) {
             when (call.method) {
                 "setMesh" -> scene.update(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(), replaceMesh = true)
+                "setPaintAnnotations" -> scene.updatePaintAnnotations(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>())
                 "setTransform" -> scene.update(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(), replaceMesh = false)
                 "setSelection" -> {
                     val sel = call.arguments as? Map<*, *>
@@ -531,8 +532,7 @@ class OpenGLViewport(
                             mode = GestureMode.ORBIT
                         }
                     } else if (scene.paintTool != "none") {
-                        if (movementEnabled && scene.pick(pt, size, paintableOnly = true) != null) {
-                            scene.beginPaint(pt, size)
+                        if (movementEnabled && scene.beginPaint(pt, size)) {
                             mode = GestureMode.PAINT
                         } else {
                             mode = GestureMode.NONE
@@ -790,15 +790,23 @@ class OpenGLViewport(
                             scene.paintStroke
                         }
                         if (stroke != null) {
+                            val args = mutableMapOf<String, Any>(
+                                "id" to stroke.id,
+                                "tool" to stroke.tool,
+                                "value" to stroke.value,
+                                "revision" to stroke.revision,
+                            )
+                            val method = if (stroke.seed != null) {
+                                args["facet"] = stroke.seed
+                                args["configuration"] = stroke.configuration
+                                "paintRegion"
+                            } else {
+                                args["faces"] = stroke.faces.sorted()
+                                "paintFaces"
+                            }
                             channel.invokeMethod(
-                                "paintFaces",
-                                mapOf(
-                                    "id" to stroke.id,
-                                    "faces" to stroke.faces.sorted(),
-                                    "tool" to stroke.tool,
-                                    "value" to stroke.value,
-                                    "revision" to stroke.revision,
-                                ),
+                                method,
+                                args,
                                 object : MethodChannel.Result {
                                     override fun success(accepted: Any?) {
                                         if (accepted != true) {

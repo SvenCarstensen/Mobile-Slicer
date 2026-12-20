@@ -1,6 +1,6 @@
 # Desktop workflow comparison and validation history
 
-**Architecture update.** iPad uses [self-hosted processing](../server/README.md) for the workspace. Android supports local and remote slicing. Both now use a shared Bambu LAN client. Bambu account sign-in, linked-printer status, and cloud history were removed on both platforms. The independent iPad client provisions printer certificates on first use, and community builds include them. Plugin and account references in the dated validation sections below describe earlier builds. [Printer networking](printer-networking.md).
+**Architecture update.** iPad uses [self-hosted processing](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) for the workspace. Android supports local and remote slicing. Both now use a shared Bambu LAN client. Bambu account sign-in, linked-printer status, and cloud history were removed on both platforms. The independent iPad client provisions printer certificates on first use, and community builds include them. Plugin and account references in the dated validation sections below describe earlier builds. [Printer networking](printer-networking.md).
 
 The current engine is **OrcaSlicer 2.5.4** at commit `74449c73`. The comparison below is the historical Bambu-based baseline, as of December 4, 2026. The baseline is the bundled desktop source at `cf1945fdbcd4b12545b6c32d6d1bc220a032834e` (02.09.02.62), not an unchecked later release. The iPad app still **does not have complete desktop feature parity**.
 
@@ -55,13 +55,13 @@ Clipboard exchange is app-local. The app's process and filament library uses its
 | --- | --- | --- |
 | Workspace | Individual/group transforms, mirror X, selection, plates, arrange/orient, object list | Face selection for lay-flat, marquee selection, automatic plate filling, full desktop packing, linked instances, full assembly hierarchy |
 | Model structure | Editable parts, negative volumes, parameter modifiers, support enforcers/blockers; individual/group transforms, duplication, 3MF persistence | One hierarchy level; primitive-based volumes; imported modifier meshes and desktop 3MF volume import missing |
-| Painting | Facet brush for filament/support/seam/fuzzy skin; touch/Pencil, radius, eraser, undo, native annotations, Bambu 3MF output | Existing triangles only; no adaptive subdivision, Smart Fill, height bands, contour brush, texture painting; four repeating preview colors |
+| Painting | Brush, Smart Fill by edge angle, Paint Bucket by connected value and Height Range by facet center. Touch/Pencil, eraser, undo, native annotations and Bambu 3MF output | Existing triangles only. Adaptive subdivision, contour brush and texture painting remain open |
 | Cuts/geometry | Interactive XYZ plane handles and X/Y tilt rings, numeric values, closed cut surfaces, half selection, lay-flat, dowels/sockets, through dovetail and clearances, simplification | No assembly-volume cuts; up to 16 dowels or one movable/rotatable through dovetail, not multiple short dovetail connectors; topology changes reset painting/height profiles (undo restores); no surface smoothing, measurement, brim ears, surface text |
 | Files/projects | STL and native 3MF/STEP/OBJ/AMF/SVG readers; iPad project metadata inside 3MF | Desktop 3MF partially flattened: instances can merge, painting/modifiers/assets missing; custom plate mapping not fully understood by desktop; more STEP/OBJ/AMF coverage needed |
 | Presets | System catalog, native settings, local process/filament presets, desktop printer JSON and `.orca_printer` imports with matching base and nozzle | New machine definitions, desktop process and filament bundle import, comparison, account sync, automatic physical AMS/nozzle inventory matching |
-| Materials/nozzles | Up to 16 project filaments, material changes, AMS sources in print dialog | Complete physical extruder/nozzle mapping, automatic flushing-volume calculation, rack/laser/cutter workflows |
+| Materials/nozzles | Up to 16 project filaments, material changes, AMS sources in print dialog, manual or automatic Snapmaker U1 material and color reads by physical head | Complete physical extruder/nozzle mapping, automatic flushing-volume calculation, rack/laser/cutter workflows |
 | Slicing | Original core, multiple plates, supports, object/process settings, variable/adaptive layers | Manual painting/smoothing of the height curve, finer background scheduling, desktop multiplate packages; 2,097,150 project triangles and 100 MiB per input file |
-| Preview | Actual paths, inclusive two-handle layer range, line/material/speed colors, rotatable 3D lines, plate selection | Volumetric extrusion, complete legends/filters, individual path segments, interactive pauses/color changes, detailed material/cost breakdown |
+| Preview | Actual paths, inclusive two-handle layer range, line/material/speed colors, rotatable 3D lines, plate selection, validated layer pauses and manual color changes for compatible profiles | Volumetric extrusion, complete legends/filters, individual path segments, automatic tool switches at a chosen layer, detailed material/cost breakdown |
 | LAN devices | Dart MQTT/TLS live status, layers, HMS and printer details, manual firmware refresh, temperature/fan/light/speed, pause/resume/cancel, FTPS listing and plain `.gcode` upload, and AMS controls | Start newly uploaded jobs on the printer. Physical validation is pending. Standard filament controls use supported AMS unit/tray addresses. Drying depends on model and firmware permission. General file download and deletion, firmware updates, and automatic discovery are outside this workflow |
 | Camera | LAN MJPEG/RTSPS, full screen, diagnostics, printer recording and time-lapse commands, and manual FTPS listing and sharing of supported MP4/AVI clips | Requires firmware and storage support. Hardware and storage validation pending. Cloud live view and tablet-side recording are outside this workflow |
 | Calibration | Dimensional cube, internal bed/vibration/noise commands | Flow/pressure-advance test series, evaluation, per-material persistence, device-specific assistants |
@@ -110,7 +110,19 @@ The lower handle selects the first visible layer and the upper the last, both in
 
 ## Validation history
 
-These entries describe the snapshots tested at the time, not a claim that every historical suite was rerun for every later change. All physical iPad, Apple Pencil, printer, heating, and printed-fit validation remains pending. Device installation requires signing.
+### Layer events, region painting and U1 filament sync
+
+The independent app ran on 11-inch and 13-inch iPad Pro M5 simulators with iPadOS 27 and a disposable Linux ARM64 Docker server. An Android 17 ARM64 tablet emulator used the local engine and repeated the layer event test against Docker. The three feature tests ran on all three devices. The larger mesh and live printer checks used the 11-inch simulator and Android emulator.
+
+- **Preview** added a pause before the third printed layer of a Bambu A1 job. The test read the embedded G-code from the print package and compared it with the standalone file. A stock U1 profile generated a manual change. An imported Klipper preset generated a pause. Changing the layer height so the event no longer matched prevented export.
+- **Painting** tested Smart Fill, Paint Bucket, Height Range, erasing, undo, reopening a project, native 3MF annotations and two-filament slicing. On both platforms, Smart Fill selected 168,200 triangles on one side of a 20 mm cube with 1,009,200 triangles. The full model was sliced and the annotation survived a 3MF round trip.
+- **U1** tests used a local Moonraker fixture to vary materials, remap heads, leave a head empty and delay or truncate replies. A separate read-only check on both platforms matched four loaded PLA colors to their physical heads on a real Snapmaker U1. No file was sent and no physical print was started.
+
+The tablet tests used simulated devices. Physical stylus input, printer execution of the generated pauses and color changes, heating and printed fit remain unverified.
+
+### Earlier snapshots
+
+These entries describe the checks run for each snapshot. Device installation requires signing.
 
 | Snapshot | Automated/build evidence | Manual simulator evidence |
 | --- | --- | --- |

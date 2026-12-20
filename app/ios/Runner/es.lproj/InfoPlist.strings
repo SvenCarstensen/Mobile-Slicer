@@ -1,1 +1,2 @@
 "NSLocalNetworkUsageDescription" = "La red local permite enviar modelos y ajustes a tu servidor de laminado y conectarse directamente a tus impresoras 3D para consultar su estado, ver la cámara, transferir archivos y controlar la impresión.";
+"NSCameraUsageDescription" = "Escanea el código QR de vinculación que muestra Mobile Slicer Helper en tu ordenador.";

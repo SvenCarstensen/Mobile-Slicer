@@ -5,6 +5,9 @@ import CryptoKit
 
 final class MobileServices: NSObject {
     private var channel: FlutterMethodChannel
+    private let discovery = SlicingServerDiscovery()
+    @MainActor private lazy var scanner = SlicingServerScanner()
+
     init(messenger: FlutterBinaryMessenger) {
         channel = FlutterMethodChannel(name: "plate_studio/mobile", binaryMessenger: messenger)
         super.init()
@@ -12,8 +15,16 @@ final class MobileServices: NSObject {
         if let marker = try? SecureFiles.location("cloud-logout") {
             try? FileManager.default.removeItem(at: marker)
         }
-        channel.setMethodCallHandler { call, result in
+        channel.setMethodCallHandler { [weak self] call, result in
             switch call.method {
+            case "slicingServerDiscover":
+                guard let self else { return result([]) }
+                discovery.browse(result)
+            case "slicingServerScan":
+                guard let self, let cancelLabel = call.arguments as? String else { return result(nil) }
+                Task { @MainActor in
+                    await self.scanner.scan(cancelLabel: cancelLabel, result: result)
+                }
             case "printerConnectionsRead", "printerConnectionsWrite":
                 do {
                     if call.method == "printerConnectionsRead" {

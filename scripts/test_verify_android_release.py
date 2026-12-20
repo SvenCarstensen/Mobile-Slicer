@@ -16,6 +16,7 @@ OTHER_CERTIFICATE = "2" * 64
 SDK = Path("build-tools/37.0.0")
 PACKAGE = "package: name='de.appcreation.mobileslicer' versionCode='14' versionName='0.4.2'"
 MANIFEST = "    E: application (line=45)\n"
+ENGINE = "lib/arm64-v8a/libplate_bambu.so"
 
 
 def signature(*schemes, digest=CERTIFICATE, count=1, label="Signer #1", dn="CN=Release"):
@@ -104,7 +105,7 @@ class AndroidReleaseVerifierTest(unittest.TestCase):
                         verifier.verify_manifest(self.apk, SDK, "0.4.2", "14")
 
     def test_requires_arm64_and_16_kb_elf_alignment(self):
-        native_path = "lib/arm64-v8a/libapp.so"
+        native_path = ENGINE
         self.write_apk({native_path: library()})
         verifier.verify_native_libraries(self.apk)
         cases = (
@@ -121,6 +122,18 @@ class AndroidReleaseVerifierTest(unittest.TestCase):
                 with self.assertRaisesRegex(verifier.VerificationError, message):
                     verifier.verify_native_libraries(self.apk)
 
+    def test_requires_exactly_one_android_engine(self):
+        flutter = "lib/arm64-v8a/libapp.so"
+        self.write_apk({flutter: library()})
+        with self.assertRaisesRegex(verifier.VerificationError, "exactly one Android slicing engine"):
+            verifier.verify_native_libraries(self.apk)
+        self.write_apk({flutter: library(), ENGINE: library()})
+        verifier.verify_native_libraries(self.apk)
+        with ZipFile(self.apk, "a") as archive, self.assertWarns(UserWarning):
+            archive.writestr(ENGINE, library())
+        with self.assertRaisesRegex(verifier.VerificationError, "exactly one Android slicing engine"):
+            verifier.verify_native_libraries(self.apk)
+
     def test_cli_stops_on_bad_digest_before_running_sdk_tools(self):
         self.apk.write_bytes(b"not an APK")
         error = StringIO()
@@ -130,7 +143,7 @@ class AndroidReleaseVerifierTest(unittest.TestCase):
         self.assertIn("does not match the expected checksum", error.getvalue())
 
     def test_cli_uses_project_versions_and_runs_zipalign(self):
-        self.write_apk({"lib/arm64-v8a/libapp.so": library()})
+        self.write_apk({"lib/arm64-v8a/libapp.so": library(), ENGINE: library()})
         app = self.root / "app"
         app.mkdir()
         (app / "pubspec.yaml").write_text("version: 0.4.2+14\n", encoding="utf-8")

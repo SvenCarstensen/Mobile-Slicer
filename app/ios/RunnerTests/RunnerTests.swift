@@ -415,6 +415,37 @@ final class RunnerTests: XCTestCase {
     XCTAssertNil(renderer.paintStroke)
   }
 
+  func testRegionPaintingCommitsOneFacetAndHonorsCancellation() throws {
+    let messenger = ViewportMessenger()
+    let (viewport, renderer) = try viewport(messenger)
+    messenger.deliver("setPainting", [
+      "paintTool": "seam", "paintValue": 2, "paintSelection": "smartFill", "paintConfiguration": 8
+    ])
+    let press = ViewportPress()
+    let point = CGPoint(x: 520, y: 480)
+    func stroke(_ phase: UIGestureRecognizer.State, _ location: CGPoint) {
+      press.phase = phase; press.point = location
+      viewport.perform(NSSelectorFromString("paintModel:"), with: press)
+    }
+
+    stroke(.began, point)
+    let seed = try XCTUnwrap(renderer.paintStroke?.seed)
+    stroke(.changed, CGPoint(x: 480, y: 520))
+    XCTAssertEqual(renderer.paintStroke?.seed, seed)
+    XCTAssertTrue(renderer.paintStroke?.faces.isEmpty == true)
+    stroke(.cancelled, point)
+    XCTAssertTrue(messenger.calls.isEmpty)
+
+    stroke(.began, point)
+    stroke(.ended, point)
+    let args = try XCTUnwrap(messenger.calls.first { $0.method == "paintRegion" }?.arguments as? [String: Any])
+    XCTAssertEqual(args["facet"] as? Int, seed)
+    XCTAssertEqual(args["configuration"] as? Int, 8)
+    XCTAssertEqual(args["revision"] as? Int, 17)
+    XCTAssertEqual(args["value"] as? Int, 2)
+    XCTAssertTrue(messenger.calls.allSatisfy { $0.method != "paintFaces" })
+  }
+
   func testPaintingIgnoresModifiersAndSupportsDirectAndPencilInput() throws {
     let messenger = ViewportMessenger()
     let (viewport, renderer) = try viewport(messenger)

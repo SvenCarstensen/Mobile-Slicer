@@ -5,9 +5,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'studio_icon.dart' show studioAccent, studioMutedText;
 import '../../domain/multicolor.dart';
+import '../../domain/layer_events.dart';
 import '../../domain/plate_layout.dart';
 import '../../domain/toolpath.dart';
 import 'studio_controller.dart';
+import 'layer_events_editor.dart';
 
 class ToolpathView extends StatefulWidget {
   final StudioController controller;
@@ -83,6 +85,8 @@ class _ToolpathViewState extends State<ToolpathView> {
                       icon: const Icon(Icons.layers),
                       label: Text(context.tr('Slice plate')),
                     ),
+                  if (c.layerEvents.isNotEmpty)
+                    LayerEventsButton(controller: c),
                   OutlinedButton.icon(
                     onPressed: c.busy ? null : c.importGcode,
                     icon: const Icon(Icons.folder_open),
@@ -98,7 +102,8 @@ class _ToolpathViewState extends State<ToolpathView> {
     if (!identical(p, _lastToolpath)) {
       _lastToolpath = p;
       _usedExtruders = _detectExtruders(p);
-      if (_usedExtruders.length > 1) {
+      if (_usedExtruders.length > 1 ||
+          c.layerEvents.any((event) => event.color != null)) {
         colorMode = 'Filament';
       }
     }
@@ -150,6 +155,21 @@ class _ToolpathViewState extends State<ToolpathView> {
                 ]),
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
+              if (!c.hasImportedGcode &&
+                  (_usedExtruders.isNotEmpty || c.layerEvents.isNotEmpty))
+                LayerEventsButton(
+                  controller: c,
+                  onFilamentChange: () {
+                    if (mounted) setState(() => colorMode = 'Filament');
+                  },
+                ),
+              if (!c.hasImportedGcode && c.layerEventsNeedSlice)
+                FilledButton.icon(
+                  key: const Key('layer-events-reslice'),
+                  onPressed: c.busy ? null : c.slice,
+                  icon: const Icon(Icons.layers),
+                  label: Text(context.tr('Slice plate')),
+                ),
               DropdownButton<String>(
                 value: colorMode,
                 items: ['Line type', 'Filament', 'Speed']
@@ -251,6 +271,7 @@ class _ToolpathViewState extends State<ToolpathView> {
                       c.plates.length,
                       c.activePlate,
                       c.filamentColors,
+                      c.hasImportedGcode ? const [] : c.layerEvents,
                     );
                     return Listener(
                       onPointerSignal: (event) {
@@ -397,6 +418,7 @@ class _Paths extends CustomPainter {
   final double width, depth, originX, originY;
   final List<List<double>> bedShape;
   final List<Color> filamentColors;
+  final List<LayerEvent> layerEvents;
   final bool travel, spatial;
   final double yaw, pitch;
   final String mode;
@@ -417,6 +439,7 @@ class _Paths extends CustomPainter {
     this.plateCount = 1,
     this.activePlate = 0,
     this.filamentColors = const [],
+    this.layerEvents = const [],
   ]);
   static const colors = [
     Color(0xfff4a340),
@@ -557,8 +580,25 @@ class _Paths extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
     final batches = <int, (Color, double, Path)>{};
+    final eventColors = {
+      if (mode == 'Filament')
+        for (final event in layerEvents)
+          if (event.color != null)
+            event.height: FilamentPalette.parseHex(event.color),
+    };
+    Color? changedColor;
+    if (eventColors.isNotEmpty) {
+      for (var i = firstLayer - 1; i >= 0; i--) {
+        changedColor = eventColors[LayerEvent.heightFor(path.layers[i].z)];
+        if (changedColor != null) break;
+      }
+    }
     for (var i = firstLayer; i <= layer; i++) {
       batches.clear();
+      if (eventColors.isNotEmpty) {
+        changedColor =
+            eventColors[LayerEvent.heightFor(path.layers[i].z)] ?? changedColor;
+      }
       final segs = path.layers[i].segments;
       for (var k = 0; k < segs.length; k++) {
         final v = segs[k];
@@ -573,7 +613,7 @@ class _Paths extends CustomPainter {
           final fPalette = filamentColors.isNotEmpty ? filamentColors : colors;
           final idx = v[8].toInt().abs() % fPalette.length;
           colorId = 200 + idx;
-          color = fPalette[idx];
+          color = changedColor ?? fPalette[idx];
         } else if (mode == 'Speed') {
           final bucket = ((v[9] / 300).clamp(0.0, 1.0) * 15).round();
           colorId = 300 + bucket;
@@ -634,6 +674,7 @@ class _Paths extends CustomPainter {
       old.originX != originX ||
       old.originY != originY ||
       !listEquals(old.filamentColors, filamentColors) ||
+      !listEquals(old.layerEvents, layerEvents) ||
       old.bedShape.length != bedShape.length ||
       List.generate(
         bedShape.length,

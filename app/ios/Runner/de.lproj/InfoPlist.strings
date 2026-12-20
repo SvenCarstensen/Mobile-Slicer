@@ -1,1 +1,2 @@
 "NSLocalNetworkUsageDescription" = "Über dein lokales Netzwerk werden Modelle und Einstellungen an deinen Slicing-Server gesendet. Die App verbindet sich für Status, Kamera, Dateiübertragung und Drucksteuerung direkt mit deinen 3D-Druckern.";
+"NSCameraUsageDescription" = "Scanne den Kopplungs-QR-Code, den Mobile Slicer Helper auf deinem Computer anzeigt.";

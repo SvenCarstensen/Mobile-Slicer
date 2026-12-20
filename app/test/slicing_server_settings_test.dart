@@ -209,6 +209,33 @@ void main() {
     expect(settings.storageUnavailable, isTrue);
   });
 
+  test('paired identity persists and cannot be restored as unpinned', () async {
+    final settings = SlicingServerSettings(requiredRemote: true);
+    final identity = SlicingServerIdentity(
+      name: 'Test computer',
+      fingerprint: 'a' * 64,
+    );
+    final paired = SlicingServerConfig(
+      endpoint: Uri.parse('https://192.168.1.27:8443'),
+      token: token,
+      identity: identity,
+    );
+    await settings.save(paired);
+    final restored = SlicingServerSettings(requiredRemote: true);
+    await restored.load();
+    expect(restored.config?.identity?.name, identity.name);
+    expect(restored.config?.identity?.fingerprint, identity.fingerprint);
+    expect(restored.config?.token, token);
+
+    final stored = jsonDecode(protectedData!) as Map<String, dynamic>;
+    stored.remove('identity');
+    protectedData = jsonEncode(stored);
+    final damaged = SlicingServerSettings(requiredRemote: true);
+    await damaged.load();
+    expect(damaged.config, isNull);
+    expect(damaged.storageUnavailable, isTrue);
+  });
+
   testWidgets('a saved token is masked and stays bound to its origin', (
     tester,
   ) async {
@@ -253,5 +280,111 @@ void main() {
     await tester.enterText(tokenField, 'x' * 32);
     await tester.enterText(endpoint, 'https://third.example');
     expect(tester.widget<TextField>(tokenField).controller!.text, isEmpty);
+  });
+
+  testWidgets('paired iPad separates helper controls from a new manual setup', (
+    tester,
+  ) async {
+    final settings = SlicingServerSettings(requiredRemote: true);
+    addTearDown(settings.dispose);
+    final paired = SlicingServerConfig(
+      endpoint: Uri.parse('https://192.168.1.27:8443'),
+      identity: SlicingServerIdentity(
+        name: 'Test computer',
+        fingerprint: 'a' * 64,
+      ),
+      token: token,
+    );
+    await settings.save(paired);
+    final probes = <SlicingServerConfig>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SlicingServerPreferences(
+            settings: settings,
+            probe: (draft) async {
+              probes.add(draft);
+              return 'Fixture engine';
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final endpoint = find.byKey(const Key('slicing-server-url'));
+    final tokenField = find.byKey(const Key('slicing-server-token'));
+    final http = find.text('Allow unencrypted HTTP to a local IP');
+
+    Future<void> tap(String label) async {
+      final button = find.text(label);
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('Paired with Test computer'), findsOneWidget);
+    expect(find.text('Forget server'), findsOneWidget);
+    expect(endpoint, findsNothing);
+    expect(tokenField, findsNothing);
+    expect(http, findsNothing);
+    expect(find.text('Save'), findsNothing);
+    await tap('Test connection');
+    expect(probes.single, same(paired));
+
+    await tap('Find a computer');
+    expect(find.text('Pair with a computer'), findsOneWidget);
+    await tap('Cancel');
+    expect(settings.config, same(paired));
+    expect(endpoint, findsNothing);
+
+    await tap('Manual server setup');
+    expect(tester.widget<TextField>(endpoint).controller!.text, isEmpty);
+    expect(tester.widget<TextField>(tokenField).controller!.text, isEmpty);
+    expect(
+      tester
+          .widget<SwitchListTile>(
+            find.widgetWithText(
+              SwitchListTile,
+              'Allow unencrypted HTTP to a local IP',
+            ),
+          )
+          .value,
+      isFalse,
+    );
+    await tester.enterText(endpoint, paired.endpoint.toString());
+    await tap('Test connection');
+    expect(probes, hasLength(1));
+    expect(find.textContaining('Enter a token'), findsOneWidget);
+
+    final replacementToken = 'm' * 32;
+    await tester.enterText(tokenField, replacementToken);
+    await tap('Test connection');
+    expect(probes, hasLength(2));
+    expect(probes.last.token, replacementToken);
+    expect(probes.last.identity, isNull);
+    expect(settings.config, same(paired));
+
+    storageUnavailable = true;
+    await tap('Save');
+    expect(
+      find.text('Could not save the protected server settings.'),
+      findsOneWidget,
+    );
+    expect(settings.config, same(paired));
+    await tap('Cancel');
+    expect(endpoint, findsNothing);
+    expect(tokenField, findsNothing);
+    expect(settings.config, same(paired));
+
+    storageUnavailable = false;
+    await tap('Manual server setup');
+    expect(tester.widget<TextField>(endpoint).controller!.text, isEmpty);
+    expect(tester.widget<TextField>(tokenField).controller!.text, isEmpty);
+    await tester.enterText(endpoint, paired.endpoint.toString());
+    await tester.enterText(tokenField, replacementToken);
+    await tap('Save');
+    expect(settings.config?.token, replacementToken);
+    expect(settings.config?.identity, isNull);
+    expect(find.text('Paired with Test computer'), findsNothing);
   });
 }

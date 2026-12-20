@@ -117,6 +117,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             }
             switch call.method {
             case "setMesh": renderer.update(call.arguments as? [String: Any] ?? [:], replaceMesh: true)
+            case "setPaintAnnotations": renderer.updatePaintAnnotations(call.arguments as? [String: Any] ?? [:])
             case "setTransform": renderer.update(call.arguments as? [String: Any] ?? [:], replaceMesh: false)
             case "setSelection":
                 let selection = call.arguments as? [String: Any]
@@ -198,7 +199,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             return renderer?.cutPlane.grips.enabled == true && renderer?.cutPlaneLayout(size:metalView.bounds.size)?.hit(gestureRecognizer.location(in:metalView)) == true
         }
         if renderer?.cutPlane.state != nil && gestureRecognizer !== orbitPan && gestureRecognizer !== zoomPinch { return false }
-        if gestureRecognizer === paintPress { return movementEnabled && renderer?.paintTool != "none" && renderer?.pick(gestureRecognizer.location(in:metalView),size:metalView.bounds.size,paintableOnly:true) != nil }
+        if gestureRecognizer === paintPress { return movementEnabled && renderer?.paintTool != "none" }
         if renderer?.paintTool != "none", gestureRecognizer === movePress || gestureRecognizer === gizmoPress { return false }
         if gestureRecognizer === gizmoPress {
             return movementEnabled && renderer?.gizmoLayout(size:metalView.bounds.size)?.hit(gestureRecognizer.location(in:metalView)) != nil
@@ -328,7 +329,19 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         case .ended:
             renderer.continuePaint(point,size:size)
             if let stroke=renderer.paintStroke {
-                channel.invokeMethod("paintFaces",arguments:["id":stroke.id,"faces":stroke.faces.sorted(),"tool":stroke.tool,"value":stroke.value,"revision":stroke.revision]) { [weak self] accepted in
+                let method: String
+                var args: [String: Any] = [
+                    "id": stroke.id, "tool": stroke.tool, "value": stroke.value, "revision": stroke.revision
+                ]
+                if let seed = stroke.seed {
+                    method = "paintRegion"
+                    args["facet"] = seed
+                    args["configuration"] = stroke.configuration
+                } else {
+                    method = "paintFaces"
+                    args["faces"] = stroke.faces.sorted()
+                }
+                channel.invokeMethod(method,arguments:args) { [weak self] accepted in
                     if accepted as? Bool != true, self?.renderer?.paintStroke?.token == stroke.token {self?.renderer?.cancelPaint();self?.metalView.setNeedsDisplay()}
                 }
             }
@@ -445,7 +458,16 @@ struct PlateIconState: Equatable {
 struct PlateActionHit: Equatable { let plate: Int; let action: String }
 private enum RendererError: Error { case unavailable }
 struct MeshHit { let id: String; let point: SIMD3<Float>; var facet: Int = 0; var plate: Int = 0 }
-struct PaintStroke { let token = UUID(); let id:String; let revision:Int; let tool:String; let value:Int; var faces:Set<Int> = [] }
+struct PaintStroke {
+    let token = UUID()
+    let id: String
+    let revision: Int
+    let tool: String
+    let value: Int
+    let configuration: Int
+    let seed: Int?
+    var faces: Set<Int> = []
+}
 struct ObjectMove {
     let token = UUID()
     let id: String
@@ -837,21 +859,43 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         return hit
     }
     var paintTool="none", paintValue=1, brushRadius:Float=4
+    private var paintSelection = "brush", paintConfiguration = 0
     var paintStroke:PaintStroke?
     func configurePainting(_ args:[String:Any]) {
         if let tool=args["paintTool"] as? String {paintTool=tool}
         if let value=args["paintValue"] as? Int {paintValue=value}
         if let radius=args["brushRadius"] as? NSNumber {brushRadius=max(0.5,min(30,radius.floatValue))}
+        if let selection = args["paintSelection"] as? String { paintSelection = selection }
+        if let config = args["paintConfiguration"] as? Int { paintConfiguration = config }
+        cancelPaint()
+    }
+    func updatePaintAnnotations(_ args: [String: Any]) {
+        guard let revision = args["revision"] as? Int,
+              let changes = args["objects"] as? [[String: Any]] else { return }
+        for change in changes {
+            guard let id = change["id"] as? String,
+                  let index = ranges.firstIndex(where: { $0["id"] as? String == id }) else { continue }
+            ranges[index]["paint"] = change["paint"]
+        }
+        self.revision = revision
         cancelPaint()
     }
     func cancelPaint() {paintStroke=nil;updatePaintColors()}
     func beginPaint(_ point:CGPoint,size:CGSize) {
-        guard paintTool != "none", let hit=pick(point,size:size,paintableOnly:true) else {return}
-        paintStroke=PaintStroke(id:hit.id,revision:revision,tool:paintTool,value:paintValue)
-        paintHit(hit, point: point, size: size)
+        guard paintTool != "none", let hit=pick(point,size:size,paintableOnly:true) else {
+            cancelPaint()
+            return
+        }
+        let seed: Int? = paintSelection == "brush" ? nil : hit.facet
+        paintStroke = PaintStroke(
+            id: hit.id, revision: revision, tool: paintTool, value: paintValue,
+            configuration: paintConfiguration, seed: seed
+        )
+        if seed == nil { paintHit(hit, point: point, size: size) }
     }
     func continuePaint(_ point:CGPoint,size:CGSize) {
-        guard paintStroke != nil, let hit=pick(point,size:size,paintableOnly:true) else {return}
+        guard let stroke = paintStroke, stroke.seed == nil,
+              let hit=pick(point,size:size,paintableOnly:true) else {return}
         paintHit(hit, point: point, size: size)
     }
     private func paintHit(_ hit: MeshHit, point: CGPoint, size: CGSize) {
@@ -929,8 +973,13 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
                 if state == 0 { tintedMeshFaces.remove(startFace + face) }
                 else { tintedMeshFaces.insert(startFace + face) }
             }
-            if let data = range["paint"] as? [String: Any], let rows = data[tool] as? [[Int]] {
-                for row in rows where row.count == 2 { tintFace(row[0], row[1]) }
+            if let data = range["paint"] as? [String: Any],
+               let words = data[tool] as? FlutterStandardTypedData {
+                words.data.withUnsafeBytes { bytes in
+                    for packed in bytes.bindMemory(to: Int32.self) {
+                        tintFace(Int(packed >> 5), Int(packed & 31))
+                    }
+                }
             }
             if let stroke = paintStroke, stroke.id == range["id"] as? String {
                 for face in stroke.faces { tintFace(face, stroke.value) }

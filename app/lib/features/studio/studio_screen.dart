@@ -11,6 +11,7 @@ import 'app_preferences.dart';
 import '../../domain/mesh.dart';
 import '../../domain/multicolor.dart';
 import '../../domain/object_transform.dart';
+import '../../domain/paint_selection.dart';
 import '../../domain/printer_connection.dart' show PrintHostType;
 import '../../domain/printer_models.dart';
 import 'studio_controller.dart';
@@ -1693,7 +1694,10 @@ class _StudioScreenState extends State<StudioScreen>
                       paintTool: c.busy ? 'none' : c.paintTool,
                       paintValue: c.paintValue,
                       brushRadius: c.brushRadius,
+                      paintSelection: c.paintSelection,
+                      paintConfiguration: c.paintConfiguration,
                       onPaint: c.paintFaces,
+                      onPaintRegion: c.paintRegion,
                       onMoveStart: c.selectForDrag,
                       onPlateContextMenu: _showPlateMenu,
                       onMove: c.moveObjectOnPlate,

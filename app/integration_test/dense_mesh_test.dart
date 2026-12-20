@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:plate_studio/domain/paint_selection.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'package:plate_studio/platform/model_viewport.dart';
 import 'package:plate_studio/services/slicing_server_settings.dart';
@@ -74,7 +75,7 @@ Future<File> _denseCube(Directory dir) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
-    'imports, renders and slices all 1,009,200 triangles of a 20 mm cube',
+    'imports, renders, paints and slices all 1,009,200 triangles of a 20 mm cube',
     (tester) async {
       final settings = SlicingServerSettings.instance;
       await settings.load();
@@ -132,6 +133,26 @@ void main() {
         }
       }
       debugPrint('Dense mesh in the native viewport');
+      controller.configurePaint(
+        tool: 'seam',
+        selection: PaintSelection.smartFill,
+        angle: 30,
+        value: 1,
+      );
+      final filled = await controller.paintRegion(
+        cube.id,
+        0,
+        controller.paintTool,
+        controller.paintValue,
+        controller.revision,
+        controller.paintConfiguration,
+      );
+      expect(filled, isTrue);
+      final painted = controller.objects.single;
+      expect(painted.paint['seam'], hasLength(_triangles ~/ 6));
+      expect(painted.paintJson['seam'], isA<String>());
+      await tester.pumpWidget(viewport(true));
+      await tester.pumpAndSettle();
       await controller.slice();
       await tester.pumpAndSettle();
       expect(find.text('The 3D view could not be updated.'), findsNothing);
@@ -142,6 +163,15 @@ void main() {
       expect(controller.toolpath!.segments, greaterThan(100));
       expect(await File(controller.output!).length(), greaterThan(1000));
       expect(await File(controller.printPackage!).length(), greaterThan(1000));
+      await tester.pumpWidget(const SizedBox.shrink());
+      final project = await controller.saveProject();
+      expect(controller.error, isNull);
+      controller.newProject();
+      await controller.importFiles([XFile(project!)]);
+      expect(controller.error, isNull);
+      final restored = controller.objects.single;
+      expect(restored.mesh.triangleCount, _triangles);
+      expect(restored.paintJson['seam'] == painted.paintJson['seam'], isTrue);
     },
     skip: !isolatedRemoteTest || !(Platform.isIOS || Platform.isAndroid),
     timeout: const Timeout(Duration(minutes: 8)),

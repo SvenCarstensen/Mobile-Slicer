@@ -279,6 +279,34 @@ class PlateSceneTest {
     }
 
     @Test
+    fun regionPaintingKeepsOneSeedAndPackedTintsPreserveGeometry() {
+        val scene = createScene()
+        val size = Size2D(1000f, 1000f)
+        scene.configurePainting(mapOf(
+            "paintTool" to "support", "paintValue" to 1,
+            "paintSelection" to "smartFill", "paintConfiguration" to 6,
+        ))
+        assertTrue(scene.beginPaint(Pt(500f, 500f), size))
+        val stroke = scene.paintStroke!!
+        assertNotNull(stroke.seed)
+        assertEquals(6, stroke.configuration)
+        scene.continuePaint(Pt(490f, 510f), size)
+        assertTrue(stroke.faces.isEmpty())
+        val positions = scene.meshPositions
+        val facet = stroke.seed!!
+        scene.updatePaintAnnotations(mapOf(
+            "revision" to 18,
+            "objects" to listOf(mapOf(
+                "id" to stroke.id, "paint" to mapOf("support" to intArrayOf((facet shl 5) or 1)),
+            )),
+        ))
+        assertEquals(18, scene.revision)
+        assertTrue(positions === scene.meshPositions)
+        assertNull(scene.paintStroke)
+        assertEquals(1f, scene.meshTints[facet * PlateScene.MESH_TINT_FLOATS_PER_FACE + 3], 0.001f)
+    }
+
+    @Test
     fun projectedLabelsIncludeSelectedObject() {
         val scene = createScene()
         scene.showLabels = true

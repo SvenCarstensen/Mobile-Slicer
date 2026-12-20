@@ -16,12 +16,15 @@ import '../../domain/plate_layout.dart';
 import '../../domain/cut_plane.dart';
 import '../../domain/scene.dart';
 import '../../domain/object_transform.dart';
+import '../../domain/facet_paint.dart';
+import '../../domain/paint_selection.dart';
 import '../../domain/selection_tools.dart';
 import '../../domain/print_settings.dart';
 import '../../domain/multicolor.dart';
 import '../../domain/printer_connection.dart';
 import '../../domain/preset_catalog.dart';
 import '../../domain/toolpath.dart';
+import '../../domain/layer_events.dart';
 import '../../services/slicer_engine.dart';
 import '../../services/profile_assets.dart';
 import '../../services/slicing_server_settings.dart';
@@ -37,6 +40,17 @@ import '../../services/printer_connection_store.dart';
 import '../../services/print_host_client.dart';
 import '../device/printer_controller.dart';
 
+enum U1FilamentSyncOutcome { unavailable, readFailed, stale, noMatch, synced }
+
+typedef U1FilamentSyncResult = ({U1FilamentSyncOutcome outcome, int count});
+
+typedef _ProfileSchema = ({
+  Set<String> filamentKeys,
+  Set<String> processKeys,
+  List<Map<String, dynamic>> fields,
+  Map<String, String> values,
+});
+
 class StudioController extends ChangeNotifier {
   StudioController({
     this.setupStore,
@@ -48,6 +62,11 @@ class StudioController extends ChangeNotifier {
   final _work = WorkFiles();
   bool _settingsUnavailable = false;
   Future<void> _connectionWrites = Future<void>.value();
+  Object? _u1SyncRequest;
+  bool get syncingU1Filaments => _u1SyncRequest != null;
+  bool get canSyncU1Filaments =>
+      printer.isSnapmakerU1 &&
+      activePrinterConnection?.canReadU1Filaments == true;
 
   List<SceneObject> objects = [];
   List<String> plates = ['Plate 1'];
@@ -387,7 +406,40 @@ class StudioController extends ChangeNotifier {
   String paintTool = 'none';
   int paintValue = 1;
   double brushRadius = 4;
-  void configurePaint({String? tool, int? value, double? radius}) {
+  PaintSelection paintSelection = PaintSelection.brush;
+  double smartFillAngle = 30;
+  double _paintHeightStart = 0, _paintHeightEnd = 10;
+  int paintConfiguration = 0;
+  bool _resolvingPaint = false;
+
+  double get paintHeightLimit {
+    var limit = 1.0;
+    for (final range in _viewportObjects) {
+      if (range['plate'] == activePlate &&
+          range['volumeType'] == 'part' &&
+          (range['count'] as int) > 0) {
+        limit = math.max(limit, (range['bounds'] as List<double>)[5]);
+      }
+    }
+    return limit;
+  }
+
+  ({double start, double end}) get paintHeights {
+    final limit = paintHeightLimit;
+    return (
+      start: math.min(_paintHeightStart, limit),
+      end: math.min(_paintHeightEnd, limit),
+    );
+  }
+
+  void configurePaint({
+    String? tool,
+    int? value,
+    double? radius,
+    PaintSelection? selection,
+    double? angle,
+    ({double start, double end})? heights,
+  }) {
     if (busy) return;
     if (tool != null &&
         ['none', 'material', 'support', 'seam', 'fuzzy'].contains(tool)) {
@@ -397,8 +449,103 @@ class StudioController extends ChangeNotifier {
       0,
       paintTool == 'material' ? filamentNames.length : 2,
     );
-    if (radius != null) brushRadius = radius.clamp(.5, 30);
+    if (radius != null && radius.isFinite) brushRadius = radius.clamp(.5, 30);
+    if (selection != null) paintSelection = selection;
+    if (angle != null && angle.isFinite) smartFillAngle = angle.clamp(0, 180);
+    if (heights != null &&
+        heights.start.isFinite &&
+        heights.end.isFinite &&
+        heights.start <= heights.end) {
+      final limit = paintHeightLimit;
+      _paintHeightStart = heights.start.clamp(0, limit);
+      _paintHeightEnd = heights.end.clamp(0, limit);
+    }
+    paintConfiguration++;
     notifyListeners();
+  }
+
+  SceneObject? _paintTarget(
+    String id,
+    String tool,
+    int value,
+    int sceneRevision,
+  ) {
+    if (_disposed ||
+        busy ||
+        revision != sceneRevision ||
+        tool != paintTool ||
+        value != paintValue ||
+        !['material', 'support', 'seam', 'fuzzy'].contains(tool) ||
+        value < 0 ||
+        value > (tool == 'material' ? filamentNames.length : 2)) {
+      return null;
+    }
+    return objects
+        .where(
+          (o) =>
+              o.id == id &&
+              o.plate == activePlate &&
+              o.printable &&
+              o.volumeType == 'part',
+        )
+        .firstOrNull;
+  }
+
+  Future<bool> paintRegion(
+    String id,
+    int seed,
+    String tool,
+    int value,
+    int sceneRevision,
+    int configuration,
+  ) async {
+    if (_resolvingPaint ||
+        selectedTab != 0 ||
+        paintSelection == PaintSelection.brush ||
+        paintConfiguration != configuration) {
+      return false;
+    }
+    final object = _paintTarget(id, tool, value, sceneRevision);
+    if (object == null || seed < 0 || seed >= object.mesh.triangleCount) {
+      return false;
+    }
+    final paint = object.paint[tool];
+    Uint8List? barriers;
+    if (paintSelection == PaintSelection.bucket &&
+        paint != null &&
+        paint.isNotEmpty) {
+      final unpainted = tool == 'material' ? object.filament : 0;
+      final seedState = paint[seed] ?? unpainted;
+      barriers = Uint8List(object.mesh.triangleCount);
+      if (seedState != unpainted) barriers.fillRange(0, barriers.length, 1);
+      for (final entry in paint.entries) {
+        barriers[entry.key] = entry.value == seedState ? 0 : 1;
+      }
+    }
+    final heights = paintHeights;
+    _resolvingPaint = true;
+    try {
+      final faces = await compute(selectPaintRegion, (
+        vertices: object.mesh.vertices,
+        selection: paintSelection,
+        seed: seed,
+        angle: smartFillAngle,
+        scale: object.scale,
+        rotation: object.rotation,
+        positionZ: object.position[2],
+        minimumZ: heights.start,
+        maximumZ: heights.end,
+        bucketBarriers: barriers,
+      ));
+      if (selectedTab != 0 ||
+          paintConfiguration != configuration ||
+          _paintTarget(id, tool, value, sceneRevision) != object) {
+        return false;
+      }
+      return _applyPaint(object, faces, tool, value);
+    } finally {
+      _resolvingPaint = false;
+    }
   }
 
   bool paintFaces(
@@ -408,55 +555,41 @@ class StudioController extends ChangeNotifier {
     int value,
     int sceneRevision,
   ) {
-    if (busy ||
-        revision != sceneRevision ||
-        tool != paintTool ||
-        value != paintValue ||
-        !['material', 'support', 'seam', 'fuzzy'].contains(tool)) {
+    final o = _paintTarget(id, tool, value, sceneRevision);
+    if (paintSelection != PaintSelection.brush ||
+        o == null ||
+        faces.any((f) => f < 0 || f >= o.mesh.triangleCount)) {
       return false;
     }
-    final o = objects
-        .where(
-          (o) => o.id == id && o.plate == activePlate && o.volumeType == 'part',
-        )
-        .firstOrNull;
-    if (o == null ||
-        faces.isEmpty ||
-        faces.any((f) => f < 0 || f >= o.mesh.triangleCount) ||
-        value < 0 ||
-        value > (tool == 'material' ? filamentNames.length : 2)) {
-      return false;
-    }
-    final data = {...o.paint[tool] ?? <int, int>{}};
-    for (final face in faces) {
-      if (value == 0) {
-        data.remove(face);
-      } else {
-        data[face] = value;
-      }
-    }
-    if (mapEquals(data, o.paint[tool] ?? {})) return false;
+    return _applyPaint(o, faces, tool, value);
+  }
+
+  bool _applyPaint(SceneObject o, List<int> faces, String tool, int value) {
+    final previous = o.paint[tool] ?? const <int, int>{};
+    final data = updateFacetPaint(previous, o.mesh.triangleCount, faces, value);
+    if (identical(data, previous)) return false;
     _checkpoint();
     if (tool == 'support' && value > 0) {
       overrides = {...overrides, 'enable_support': '1'};
     }
-    _replace(
-      o.copyWith(
-        paint: Map.unmodifiable({
-          ...o.paint,
-          tool: Map<int, int>.unmodifiable(data),
-        }),
-      ),
+    final updated = o.copyWith(
+      paint: Map.unmodifiable({
+        ...o.paint,
+        tool: data,
+      }),
     );
-    _changed();
+    _replace(updated);
+    _changed(paintUpdate: updated);
     return true;
   }
 
   void clearPaint() {
-    if (busy || selection == null) return;
+    final object = selection;
+    if (busy || object == null || object.paint.isEmpty) return;
     _checkpoint();
-    _replace(selection!.copyWith(paint: const {}));
-    _changed();
+    final updated = object.copyWith(paint: const {});
+    _replace(updated);
+    _changed(paintUpdate: updated);
   }
 
   bool get hasSelection => _selectedIds.isNotEmpty;
@@ -870,6 +1003,98 @@ class StudioController extends ChangeNotifier {
   List<SceneObject> get selectedObjects =>
       plateObjects.where((o) => selectedIds.contains(o.id)).toList();
   final Map<int, PlateSlice> plateSlices = {};
+  Map<int, List<LayerEvent>> _layerEvents = {};
+  final _layerEventDraftPreviews = <int, String>{};
+  final _layerEventNumbers = <int, Map<int, int>>{};
+
+  int? layerEventNumber(int height) => _layerEventNumbers[activePlate]?[height];
+
+  List<LayerEvent> get layerEvents => _layerEvents[activePlate] ?? const [];
+  bool get layerEventsNeedSlice =>
+      _layerEventDraftPreviews.containsKey(activePlate);
+  bool get canEditLayerEvents =>
+      !busy &&
+      !hasImportedGcode &&
+      toolpath != null &&
+      (plateSlices[activePlate]?.gcode == output && output != null ||
+          layerEventsNeedSlice);
+
+  String? layerEventCommandFor(LayerEventKind kind, {int? plate}) {
+    String effective(String key) =>
+        overrides[key] ?? baseProfile[key]?.toString() ?? '';
+    if (effective('print_sequence') == 'by object' ||
+        effective('spiral_mode') == '1' ||
+        (kind == LayerEventKind.filamentChange &&
+            usedFilamentsOnPlate(plate ?? activePlate).length != 1)) {
+      return null;
+    }
+    return layerEventCommand(
+      kind,
+      pauseGcode: effective('machine_pause_gcode'),
+      flavor: effective('gcode_flavor'),
+      bambu: printer.isBambu,
+    );
+  }
+
+  void setLayerEvent(LayerEventKind kind, {String? color}) {
+    final layers = toolpath?.layers;
+    if (!canEditLayerEvents ||
+        layers == null ||
+        previewLayer < 0 ||
+        previewLayer >= layers.length ||
+        layerEventCommandFor(kind) == null) {
+      return;
+    }
+    final height = LayerEvent.heightFor(layers[previewLayer].z);
+    if ((layerEventNumber(height) ?? 0) <= 1) return;
+    if (layerEvents.any((event) =>
+        event.height == height && event.kind == kind && event.color == color)) {
+      return;
+    }
+    final event = LayerEvent.fromJson(
+      LayerEvent(height, kind, color: color).toJson(),
+    );
+    final updated = [
+      ...layerEvents.where((event) => event.height != height),
+      event,
+    ];
+    if (updated.length > LayerEvent.maximumCount) return;
+    updated.sort((a, b) => a.height.compareTo(b.height));
+    _editLayerEvents(updated);
+  }
+
+  void removeLayerEvent(int height) {
+    if (busy ||
+        hasImportedGcode ||
+        !layerEvents.any((event) => event.height == height)) {
+      return;
+    }
+    _editLayerEvents(
+      layerEvents.where((event) => event.height != height).toList(),
+    );
+  }
+
+  void _editLayerEvents(List<LayerEvent> events) {
+    _checkpoint();
+    if (events.isEmpty) {
+      _layerEvents.remove(activePlate);
+    } else {
+      _layerEvents[activePlate] = List.unmodifiable(events);
+    }
+    final result = plateSlices.remove(activePlate);
+    if (result != null) {
+      _layerEventDraftPreviews[activePlate] = result.preview;
+      unawaited(_work.discard(result.gcode));
+      unawaited(_work.discard(result.package));
+    }
+    revision++;
+    output = null;
+    printPackage = null;
+    error = null;
+    status = 'Slice this plate to apply layer events.';
+    notifyListeners();
+  }
+
   List<String> get filamentNames =>
       (baseProfile['filament_settings_id'] as List? ?? [filamentName])
           .cast<String>();
@@ -1359,6 +1584,7 @@ class StudioController extends ChangeNotifier {
       busy = false;
     }
     notifyListeners();
+    if (error == null) await _autoSyncU1Filaments();
   }
 
   Future<void> applyPrinterSetup(
@@ -1407,6 +1633,9 @@ class StudioController extends ChangeNotifier {
       return;
     }
     await _changeConnection(printer.id, config);
+    if (error == null && identical(activePrinterConnection, config)) {
+      await _autoSyncU1Filaments();
+    }
   }
 
   Future<void> clearPrinterConnection() => _changeConnection(printer.id, null);
@@ -1475,18 +1704,7 @@ class StudioController extends ChangeNotifier {
     }
     if (Platform.isIOS || Platform.isAndroid) {
       final path = await _profileFile();
-      final data = await _native.call({'operation': 'schema', 'profile': path});
-      filamentKeys = (data['filamentKeys'] as List? ?? [])
-          .cast<String>()
-          .toSet();
-      fields = (data['fields'] as List)
-          .cast<Map<String, dynamic>>()
-          .where((f) => allowedProfileFields.contains(f['key']))
-          .toList();
-      processKeys = (data['processKeys'] as List? ?? []).cast<String>().toSet();
-      values = portableSettings(
-        Map<String, String>.from(data['values'] as Map),
-      );
+      _setProfileSchema(await _readProfileSchema(path));
       if (checkCompatibility && catalog != null) {
         final compatible = await _native.call({
           'operation': 'compatible_presets',
@@ -1501,11 +1719,38 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  Future<String> _profileFile() async {
+  Future<_ProfileSchema> _readProfileSchema(String path) async {
+    final data = await _native.call({'operation': 'schema', 'profile': path});
+    return (
+      filamentKeys: (data['filamentKeys'] as List? ?? [])
+          .cast<String>()
+          .toSet(),
+      fields: (data['fields'] as List)
+          .cast<Map<String, dynamic>>()
+          .where((f) => allowedProfileFields.contains(f['key']))
+          .toList(),
+      processKeys: (data['processKeys'] as List? ?? []).cast<String>().toSet(),
+      values: portableSettings(Map<String, String>.from(data['values'] as Map)),
+    );
+  }
+
+  void _setProfileSchema(_ProfileSchema schema) {
+    filamentKeys = schema.filamentKeys;
+    processKeys = schema.processKeys;
+    fields = schema.fields;
+    values = schema.values;
+  }
+
+  Future<String> _profileFile({
+    Map<String, dynamic>? profile,
+    String name = 'studio-profile.json',
+  }) async {
     final directory = await _work.directory;
-    final file = File('${directory.path}/studio-profile.json');
+    final file = File('${directory.path}/$name');
     await file.writeAsString(
-      jsonEncode(escapeOrcaMachineGcode(portableSettings(baseProfile))),
+      jsonEncode(
+        escapeOrcaMachineGcode(portableSettings(profile ?? baseProfile)),
+      ),
       flush: true,
     );
     return file.path;
@@ -1563,13 +1808,18 @@ class StudioController extends ChangeNotifier {
     _redo.clear();
   }
 
-  void _changed({bool clearSlices = true}) {
+  void _changed({bool clearSlices = true, SceneObject? paintUpdate}) {
     revision++;
     if (clearSlices) {
       for (final slice in plateSlices.values) {
         _discardSlice(slice);
       }
       plateSlices.clear();
+      for (final preview in _layerEventDraftPreviews.values) {
+        unawaited(_work.discard(preview));
+      }
+      _layerEventDraftPreviews.clear();
+      _layerEventNumbers.clear();
       unawaited(_work.discard(output));
       unawaited(_work.discard(printPackage));
     }
@@ -1578,8 +1828,21 @@ class StudioController extends ChangeNotifier {
     toolpath = null;
     error = null;
     status = 'Modified';
-    _render();
+    if (paintUpdate == null) {
+      _render();
+    } else {
+      _viewportObjects = [
+        for (final range in _viewportObjects)
+          if (range['id'] == paintUpdate.id)
+            {...range, 'paint': _viewportPaint(paintUpdate)}
+          else
+            range,
+      ];
+    }
     notifyListeners();
+    if (!clearSlices && layerEventsNeedSlice) {
+      unawaited(_restoreLayerEventDraft(activePlate));
+    }
   }
 
   void _render() {
@@ -1625,7 +1888,7 @@ class StudioController extends ChangeNotifier {
         'name': o.name,
         'plate': o.plate,
         'volumeType': o.volumeType,
-        'paint': o.paintJson,
+        'paint': _viewportPaint(o),
         'start': cursor ~/ 3,
         'count': o.printable ? o.mesh.triangleCount * 3 : 0,
         'filament': o.filament,
@@ -1657,6 +1920,18 @@ class StudioController extends ChangeNotifier {
 
   List<Map<String, Object?>> _viewportObjects = [];
   List<Map<String, Object?>> get viewportObjects => _viewportObjects;
+
+  // The native renderer needs only a facet index and a five-bit paint state.
+  // A typed payload also avoids boxing each facet in the platform channel.
+  Map<String, Int32List> _viewportPaint(SceneObject object) =>
+      object.paint.map((tool, faces) {
+        final words = Int32List(faces.length);
+        var index = 0;
+        for (final entry in faces.entries) {
+          words[index++] = (entry.key << 5) | entry.value;
+        }
+        return MapEntry(tool, words);
+      });
 
   void undo() {
     if (!canUndo) return;
@@ -1784,6 +2059,7 @@ class StudioController extends ChangeNotifier {
     _importedProjectProfile = false;
     objects = objects.map((o) => o.copyWith(layerProfile: const [])).toList();
     _changed();
+    await _autoSyncU1Filaments();
   }
 
   Future<void> choosePreset(Map<String, dynamic> preset, bool filament) async {
@@ -2243,6 +2519,177 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _autoSyncU1Filaments() async {
+    if (activePrinterConnection?.autoSyncU1Filaments == true) {
+      await syncFilamentsFromU1(automatic: true);
+    }
+  }
+
+  /// Matches loaded physical toolheads to the project's existing filament map.
+  Future<U1FilamentSyncResult> syncFilamentsFromU1({
+    bool automatic = false,
+  }) async {
+    const unavailable = (outcome: U1FilamentSyncOutcome.unavailable, count: 0);
+    const stale = (outcome: U1FilamentSyncOutcome.stale, count: 0);
+    const failed = (outcome: U1FilamentSyncOutcome.readFailed, count: 0);
+    if (_disposed || busy || !canSyncU1Filaments) return unavailable;
+
+    final pendingConnections = _connectionWrites;
+    final connection = activePrinterConnection!;
+    final selectedPrinter = printer;
+    final profile = baseProfile;
+    final initialRevision = revision;
+    final token = Object();
+    _u1SyncRequest = token;
+    bool isCurrent() =>
+        !_disposed &&
+        !busy &&
+        revision == initialRevision &&
+        identical(baseProfile, profile) &&
+        identical(printer, selectedPrinter) &&
+        identical(activePrinterConnection, connection) &&
+        identical(_connectionWrites, pendingConnections) &&
+        identical(_u1SyncRequest, token);
+    notifyListeners();
+
+    try {
+      await pendingConnections;
+      if (!isCurrent() || (automatic && !connection.autoSyncU1Filaments)) {
+        return stale;
+      }
+      final read = await hostClient.fetchU1Filaments(connection);
+      if (!isCurrent()) return stale;
+      if (read == null) return failed;
+
+      final toolheads = {
+        for (final filament in read) filament.toolhead: filament,
+      };
+      final names = filamentNames;
+      final types = profile['filament_type'];
+      if (types is! List || types.isEmpty) return failed;
+      final colors = filamentColorHexes;
+      final map = filamentExtruderMap;
+      final rawExtruderColors = profile['extruder_colour'];
+      final extruderColors = List<String>.generate(
+        selectedPrinter.extruders,
+        (i) => rawExtruderColors is List && i < rawExtruderColors.length
+            ? '${rawExtruderColors[i]}'
+            : FilamentPalette.defaultHexForSlot(i),
+      );
+      final availablePresets = filaments;
+      final next = Map<String, dynamic>.of(baseProfile);
+      final matchedToolheads = <int>{};
+      final changedPresetKeys = <String>{};
+      var changed = false;
+      for (final slot in physicalFilamentIndices) {
+        final loaded = toolheads[map[slot] - 1];
+        if (loaded == null) continue;
+        final sameMaterial =
+            slot < types.length &&
+            '${types[slot]}'.trim().toUpperCase() == loaded.material;
+        if (!sameMaterial) {
+          final preset = _u1PresetForMaterial(
+            availablePresets,
+            loaded.material,
+          );
+          if (preset == null) continue;
+          final config = preset['config'] as Map;
+          for (final entry in config.entries) {
+            final supplied = entry.value;
+            final existing = next[entry.key];
+            if (supplied is! List ||
+                supplied.isEmpty ||
+                existing is! List ||
+                existing.isEmpty) {
+              continue;
+            }
+            final key = entry.key as String;
+            final vector = List<Object?>.of(existing);
+            while (vector.length <= slot) {
+              vector.add(existing.first);
+            }
+            if (vector[slot] == supplied.first) continue;
+            vector[slot] = supplied.first;
+            next[key] = vector;
+            changedPresetKeys.add(key);
+          }
+          names[slot] = preset['name'] as String;
+        }
+        changed |=
+            colors[slot] != loaded.colorHex ||
+            extruderColors[loaded.toolhead] != loaded.colorHex;
+        colors[slot] = loaded.colorHex;
+        extruderColors[loaded.toolhead] = loaded.colorHex;
+        matchedToolheads.add(loaded.toolhead);
+      }
+
+      if (matchedToolheads.isEmpty) {
+        return (outcome: U1FilamentSyncOutcome.noMatch, count: 0);
+      }
+      final result = (
+        outcome: U1FilamentSyncOutcome.synced,
+        count: matchedToolheads.length,
+      );
+      if (!changed && changedPresetKeys.isEmpty) return result;
+      next['filament_settings_id'] = names;
+      next['filament_colour'] = colors;
+      next['extruder_colour'] = extruderColors;
+      _ProfileSchema? schema;
+      if (changedPresetKeys.isNotEmpty &&
+          (Platform.isAndroid || (Platform.isIOS && !needsSlicingServer))) {
+        final path = await _profileFile(
+          profile: next,
+          name: 'u1-sync-${_id()}.json',
+        );
+        try {
+          if (!isCurrent()) return stale;
+          schema = await _readProfileSchema(path);
+        } finally {
+          await _work.discard(path);
+        }
+        if (!isCurrent()) return stale;
+      }
+
+      _checkpoint();
+      _updateFilamentProfile(next, changedKeys: changedPresetKeys);
+      if (schema != null) _setProfileSchema(schema);
+      filamentName = names.first;
+      _filamentColorVersion++;
+      _changed();
+      return result;
+    } catch (_) {
+      return isCurrent() ? failed : stale;
+    } finally {
+      if (identical(_u1SyncRequest, token)) {
+        _u1SyncRequest = null;
+        if (!_disposed) notifyListeners();
+      }
+    }
+  }
+
+  Map<String, dynamic>? _u1PresetForMaterial(
+    List<Map<String, dynamic>> presets,
+    String material,
+  ) {
+    final matching = presets.where((preset) {
+      final config = preset['config'];
+      final types = config is Map ? config['filament_type'] : null;
+      return types is List &&
+          types.isNotEmpty &&
+          '${types.first}'.trim().toUpperCase() == material;
+    });
+    for (final prefix in ['GENERIC $material', 'SNAPMAKER $material']) {
+      final first = matching
+          .where(
+            (preset) =>
+                '${preset['name']}'.toUpperCase().split(' @').first == prefix,
+          )
+          .firstOrNull;
+      if (first != null) return first;
+    }
+    return matching.firstOrNull;
+  }
+
   /// Synchronizes project filament slots, material presets, and spool colors
   /// from loaded Bambu Lab AMS trays.
   Future<int> syncFilamentsFromAms() async {
@@ -2301,10 +2748,17 @@ class StudioController extends ChangeNotifier {
     Map<String, dynamic> profile, {
     int? replacedSlot,
     int? cloneSlot,
+    Set<String>? changedKeys,
   }) {
     final oldCount = filamentNames.length;
     final count = (profile['filament_settings_id'] as List).length;
-    final editedKeys = overrides.keys.where(filamentKeys.contains).toList();
+    final editedKeys = overrides.keys
+        .where(
+          (key) =>
+              filamentKeys.contains(key) &&
+              (changedKeys?.contains(key) ?? true),
+        )
+        .toList();
     if (editedKeys.isNotEmpty) {
       overrides = {...overrides};
       values = {...values};
@@ -3257,7 +3711,11 @@ class StudioController extends ChangeNotifier {
     toolpath = null;
     error = null;
     notifyListeners();
-    if (result != null) _restorePreview(i, result);
+    if (result != null) {
+      unawaited(_restorePreview(i, result));
+    } else {
+      unawaited(_restoreLayerEventDraft(i));
+    }
   }
 
   void removePlate() => removePlateAt(activePlate);
@@ -3277,6 +3735,29 @@ class StudioController extends ChangeNotifier {
       for (final i in lockedPlates)
         if (i != index) i > index ? i - 1 : i,
     };
+    _layerEvents = {
+      for (final entry in _layerEvents.entries)
+        if (entry.key != index)
+          (entry.key > index ? entry.key - 1 : entry.key): entry.value,
+    };
+    unawaited(_work.discard(_layerEventDraftPreviews.remove(index)));
+    final shiftedDrafts = {
+      for (final entry in _layerEventDraftPreviews.entries)
+        (entry.key > index ? entry.key - 1 : entry.key): entry.value,
+    };
+    _layerEventDraftPreviews
+      ..clear()
+      ..addAll(shiftedDrafts);
+    final shiftedEventNumbers = {
+      for (final entry in _layerEventNumbers.entries)
+        if (entry.key != index)
+          (entry.key > index ? entry.key - 1 : entry.key): entry.value,
+    };
+    _layerEventNumbers
+      ..clear()
+      ..addAll(shiftedEventNumbers);
+    final removed = plateSlices[index];
+    if (removed != null) _discardSlice(removed);
     final shiftedSlices = <int, PlateSlice>{
       for (final entry in plateSlices.entries)
         if (entry.key != index)
@@ -3297,7 +3778,7 @@ class StudioController extends ChangeNotifier {
       output = result.gcode;
       printPackage = result.package;
       notifyListeners();
-      _restorePreview(activePlate, result);
+      unawaited(_restorePreview(activePlate, result));
     }
   }
 
@@ -3305,6 +3786,7 @@ class StudioController extends ChangeNotifier {
     if (busy || plateObjects.isEmpty) return;
     _checkpoint();
     objects = objects.where((o) => o.plate != activePlate).toList();
+    _layerEvents.remove(activePlate);
     selectedId = null;
     _changed();
   }
@@ -3347,6 +3829,10 @@ class StudioController extends ChangeNotifier {
     plates = order.map((i) => plates[i]).toList();
     objects = objects.map((o) => o.copyWith(plate: indices[o.plate]!)).toList();
     lockedPlates = lockedPlates.map((i) => indices[i]!).toSet();
+    _layerEvents = {
+      for (final entry in _layerEvents.entries)
+        indices[entry.key]!: entry.value,
+    };
     activePlate = destination;
     _changed();
   }
@@ -4004,8 +4490,9 @@ class StudioController extends ChangeNotifier {
       directory = await (await getTemporaryDirectory()).createTemp(
         'model-import-',
       );
-      final paths = await const MethodChannel('plate_studio/mobile')
-          .invokeListMethod<String>('openModelDocuments', directory.path);
+      final paths = await const MethodChannel(
+        'plate_studio/mobile',
+      ).invokeListMethod<String>('openModelDocuments', directory.path);
       if (!_disposed && paths != null && paths.isNotEmpty) {
         await importFiles([for (final path in paths) XFile(path)]);
       }
@@ -4430,6 +4917,10 @@ class StudioController extends ChangeNotifier {
             }
             printer = profile;
             plates = names;
+            _layerEvents = LayerEvent.readPlates(
+              tablet['layerEvents'],
+              names.length,
+            );
             final locks = tablet['lockedPlates'];
             lockedPlates = (locks is List ? locks : const [])
                 .whereType<int>()
@@ -4546,11 +5037,12 @@ class StudioController extends ChangeNotifier {
     for (final i in indices) {
       final previous = plateSlices.remove(i);
       if (previous != null) _discardSlice(previous);
+      if (!_layerEventDraftPreviews.containsKey(i)) _layerEventNumbers.remove(i);
     }
     if (indices.contains(activePlate)) {
+      if (!layerEventsNeedSlice || hasImportedGcode) toolpath = null;
       output = null;
       printPackage = null;
-      toolpath = null;
     }
     var completed = 0;
     try {
@@ -4564,10 +5056,11 @@ class StudioController extends ChangeNotifier {
           notifyListeners();
           final items = printableObjects(index);
           final vertices = await compute(_merge, items);
+          final compactPaint = SceneObject.shouldCompactPaint(items);
           var offset = 0;
           final parts = <Map<String, Object?>>[];
           for (final item in items) {
-            final part = item.metadata(offset);
+            final part = item.metadata(offset, compactPaint: compactPaint);
             if (slicingServer.useRemote) {
               part['settings'] = portableSettings(item.overrides);
             }
@@ -4577,6 +5070,17 @@ class StudioController extends ChangeNotifier {
           if (_cancel || _disposed) throw SlicingCancelled();
           final path = '${dir.path}/plate-${index + 1}-${_id()}.gcode';
           final usedSlots = usedFilamentsOnPlate(index);
+          final layerEvents = _layerEvents[index] ?? const <LayerEvent>[];
+          final layerEventCommands = <LayerEventKind, String>{};
+          for (final event in layerEvents) {
+            final command = layerEventCommandFor(event.kind, plate: index);
+            if (command == null) {
+              throw const FormatException(
+                'The printer preset does not support this layer event.',
+              );
+            }
+            layerEventCommands[event.kind] = command;
+          }
           var sliceOverrides = <String, String>{...overrides};
           if (hasMixedNozzleSizes) {
             sliceOverrides = MixedNozzleHelper.buildNozzleAgnosticOverrides(
@@ -4602,6 +5106,10 @@ class StudioController extends ChangeNotifier {
               printer.defaultLayer;
           final data = {
             'objects': parts,
+            if (layerEvents.isNotEmpty)
+              'layer_events': layerEvents
+                  .map((event) => event.toJson())
+                  .toList(),
             if (printer.isBambu) 'package_path': '$path.3mf',
             'origin': [printer.originX, printer.originY],
             'layer_height': effectiveLayerHeight,
@@ -4630,7 +5138,22 @@ class StudioController extends ChangeNotifier {
             if (_cancel || _disposed) throw SlicingCancelled();
             target ??= await _previewFile(path);
             preview = await compute(_parsePreviewFile, target);
+            Map<int, int>? numbers;
+            if (layerEvents.isNotEmpty ||
+                LayerEventKind.values.any(
+                  (kind) => layerEventCommandFor(kind, plate: index) != null,
+                )) {
+              numbers = await readLayerEventOutput(
+                path,
+                preview,
+                layerEvents,
+                layerEventCommands,
+              );
+            }
             if (_cancel || _disposed) throw SlicingCancelled();
+            unawaited(_work.discard(_layerEventDraftPreviews.remove(index)));
+            _layerEventNumbers.remove(index);
+            if (numbers != null) _layerEventNumbers[index] = numbers;
             plateSlices[index] = PlateSlice(
               path,
               printer.isBambu ? '$path.3mf' : null,
@@ -4671,6 +5194,9 @@ class StudioController extends ChangeNotifier {
       if (_cancel) {
         status =
             'Slicing cancelled · $completed/${indices.length} plates complete';
+      }
+      if (toolpath == null && output == null && layerEventsNeedSlice) {
+        unawaited(_restoreLayerEventDraft(activePlate));
       }
       notifyListeners();
     }
@@ -4746,6 +5272,30 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _restoreLayerEventDraft(int plate) async {
+    final path = _layerEventDraftPreviews[plate];
+    if (path == null) return;
+    final version = revision;
+    bool current() =>
+        !_disposed &&
+        revision == version &&
+        activePlate == plate &&
+        _layerEventDraftPreviews[plate] == path &&
+        output == null;
+    try {
+      final data = await compute(_parsePreviewFile, path);
+      if (!current()) return;
+      toolpath = data;
+      previewFirstLayer = 0;
+      previewLayer = math.max(0, data.layers.length - 1);
+    } catch (_) {
+      if (!current()) return;
+      _layerEventDraftPreviews.remove(plate);
+      unawaited(_work.discard(path));
+    }
+    notifyListeners();
+  }
+
   Future<void> importGcode() async {
     if (busy) return;
     final isAndroid = defaultTargetPlatform == TargetPlatform.android;
@@ -4804,6 +5354,11 @@ class StudioController extends ChangeNotifier {
       final path = '${dir.path}/project-${_id()}.3mf';
       try {
         final entries = <Map<String, Object?>>[];
+        final compactPaint = SceneObject.shouldCompactPaint(objects);
+        final annotations = {
+          for (final object in objects)
+            object.id: object.paintMetadata(compact: compactPaint),
+        };
         for (final o in objects) {
           final file = File('${temp.path}/world-${o.id}.stl');
           final local = File('${temp.path}/local-${o.id}.stl');
@@ -4815,7 +5370,7 @@ class StudioController extends ChangeNotifier {
             'id': o.id,
             'parentId': ?o.parentId,
             'volumeType': o.volumeType,
-            'paint': o.paintJson,
+            'paint': annotations[o.id],
             'name': o.name,
             'filament': o.filament,
             'settings': portableSettings(o.overrides),
@@ -4834,6 +5389,13 @@ class StudioController extends ChangeNotifier {
             'name': projectName,
             'plates': plates,
             'lockedPlates': lockedPlates.toList()..sort(),
+            if (_layerEvents.isNotEmpty)
+              'layerEvents': {
+                for (final entry in _layerEvents.entries)
+                  '${entry.key}': entry.value
+                      .map((event) => event.toJson())
+                      .toList(),
+              },
             'activePlate': activePlate,
             'printer': _catalogPrinter.id,
             if (printerIsImported) 'localPrinter': printer.id,
@@ -4845,7 +5407,7 @@ class StudioController extends ChangeNotifier {
                   'id': o.id,
                   'parentId': ?o.parentId,
                   'volumeType': o.volumeType,
-                  'paint': o.paintJson,
+                  'paint': annotations[o.id],
                   'name': o.name,
                   'plate': o.plate,
                   'filament': o.filament,
@@ -4901,6 +5463,7 @@ class StudioController extends ChangeNotifier {
     objects = [];
     plates = ['Plate 1'];
     lockedPlates = {};
+    _layerEvents = {};
     activePlate = 0;
     selectedId = null;
     projectName = 'Untitled';
@@ -5033,6 +5596,7 @@ class _Snapshot {
   final List<SceneObject> objects;
   final List<String> plates;
   final Set<int> lockedPlates;
+  final Map<int, List<LayerEvent>> layerEvents;
   final Set<String> selections;
   final int activePlate;
   final String? selection;
@@ -5049,6 +5613,7 @@ class _Snapshot {
     : objects = List.of(c.objects),
       plates = List.of(c.plates),
       lockedPlates = Set.of(c.lockedPlates),
+      layerEvents = Map.of(c._layerEvents),
       selections = Set.of(c._selectedIds),
       activePlate = c.activePlate,
       selection = c.selectedId,
@@ -5068,6 +5633,7 @@ class _Snapshot {
     c.objects = List.of(objects);
     c.plates = List.of(plates);
     c.lockedPlates = Set.of(lockedPlates);
+    c._layerEvents = Map.of(layerEvents);
     c.activePlate = activePlate;
     c.selectedId = selection;
     c._selectedIds = Set.of(selections);

@@ -23,6 +23,7 @@
 		C47000000000000000000001 /* CutPlaneGizmo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000002 /* CutPlaneGizmo.swift */; };
 		C47000000000000000000003 /* CutConnectorGizmo.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000004 /* CutConnectorGizmo.swift */; };
 		C47000000000000000000005 /* DeviceWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000006 /* DeviceWebView.swift */; };
+		C47000000000000000000007 /* SlicingServerDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = C47000000000000000000008 /* SlicingServerDiscovery.swift */; };
 		FEF824C2EA5906E9CFC43557 /* MetalViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A6B6B128FD855B662D2EC79 /* MetalViewport.swift */; };
 		ADF190C10B7B44B1B03BCC22 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 115B371D2F8547CBAFEE7E31 /* AppLanguage.swift */; };
 		821428C45EEA40CF947B1BB3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 2A21F00165454038A3BA71F8 /* InfoPlist.strings */; };
@@ -78,6 +79,7 @@
 		C47000000000000000000002 /* CutPlaneGizmo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CutPlaneGizmo.swift; sourceTree = "<group>"; };
 		C47000000000000000000004 /* CutConnectorGizmo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CutConnectorGizmo.swift; sourceTree = "<group>"; };
 		C47000000000000000000006 /* DeviceWebView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DeviceWebView.swift; sourceTree = "<group>"; };
+		C47000000000000000000008 /* SlicingServerDiscovery.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SlicingServerDiscovery.swift; sourceTree = "<group>"; };
 		115B371D2F8547CBAFEE7E31 /* AppLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLanguage.swift; sourceTree = "<group>"; };
 		B31BACC77E8B4175934901BA /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		3EB52C984F8E4FF08F8CA8C1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -162,6 +164,7 @@
 				C47000000000000000000002 /* CutPlaneGizmo.swift */,
 				C47000000000000000000004 /* CutConnectorGizmo.swift */,
 				C47000000000000000000006 /* DeviceWebView.swift */,
+				C47000000000000000000008 /* SlicingServerDiscovery.swift */,
 				501F6AD3CFD2326CAA2BB502 /* PrivacyInfo.xcprivacy */,
 			);
 			path = Runner;
@@ -337,6 +340,7 @@
 				C47000000000000000000001 /* CutPlaneGizmo.swift in Sources */,
 				C47000000000000000000003 /* CutConnectorGizmo.swift in Sources */,
 				C47000000000000000000005 /* DeviceWebView.swift in Sources */,
+				C47000000000000000000007 /* SlicingServerDiscovery.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

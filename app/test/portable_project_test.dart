@@ -40,7 +40,7 @@ void main() {
     'server field identifiers must exactly match the reviewed client set',
     () {
       final catalog =
-          jsonDecode(File('../server/fields.json').readAsStringSync())
+          jsonDecode(File('test/fixtures/core_fields.json').readAsStringSync())
               as Map<String, dynamic>;
       final approved = verifyProfileFields(catalog);
       expect(approved, equals(portableFields));

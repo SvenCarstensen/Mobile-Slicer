@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
 import '../../services/remote_engine.dart';
 import '../../services/slicing_server_settings.dart';
+import 'slicing_server_pairing_dialog.dart';
 
 class SlicingServerPreferences extends StatefulWidget {
   const SlicingServerPreferences({
@@ -26,6 +27,7 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
   Uri? _draftOrigin;
   bool _useRemote = false;
   bool _allowHttp = false;
+  bool _manualSetup = false;
   bool _busy = true;
   String? _message;
   bool _error = false;
@@ -38,7 +40,13 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
     allowInsecureHttp: _allowHttp,
   );
 
+  SlicingServerConfig? get _pairedConfig {
+    final saved = _settings.config;
+    return _settings.requiredRemote && saved?.identity != null ? saved : null;
+  }
+
   SlicingServerConfig? get _sameOriginConfig {
+    if (_pairedConfig != null) return null;
     final saved = _settings.config;
     return saved?.endpoint == _origin ? saved : null;
   }
@@ -63,8 +71,9 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
   }
 
   void _readSettings() {
-    final saved = _settings.config;
+    final saved = _pairedConfig == null ? _settings.config : null;
     _useRemote = _settings.useRemote;
+    _manualSetup = false;
     _allowHttp = saved?.allowInsecureHttp ?? false;
     _endpoint.text = saved?.endpoint.toString() ?? '';
     _token.clear();
@@ -101,7 +110,13 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
       );
       return null;
     }
-    final token = _token.text.isEmpty ? _sameOriginConfig?.token : _token.text;
+    final saved = _sameOriginConfig;
+    if (_token.text.isEmpty &&
+        saved != null &&
+        saved.allowInsecureHttp == _allowHttp) {
+      return saved;
+    }
+    final token = _token.text.isEmpty ? saved?.token : _token.text;
     if (token == null || !SlicingServerConfig.isValidToken(token)) {
       _showMessage(
         'Enter a token of 32 to 256 letters, digits, hyphens or underscores.',
@@ -113,6 +128,7 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
       endpoint: endpoint,
       token: token,
       allowInsecureHttp: _allowHttp,
+      identity: saved?.identity,
     );
   }
 
@@ -147,15 +163,17 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
   }
 
   void _testConnection() {
-    final config = _validatedConfig();
+    final paired = _manualSetup ? null : _pairedConfig;
+    final config = paired ?? _validatedConfig();
     if (config == null) return;
     _run(
       () async {
         await widget.probe(config);
       },
       success: 'Connected to the slicing server.',
-      failure:
-          'Could not connect to the slicing server. Check the URL and token.',
+      failure: paired == null
+          ? 'Could not connect to the slicing server. Check the URL and token.'
+          : 'Could not verify or reach this computer.',
     );
   }
 
@@ -186,10 +204,29 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
     refresh: true,
   );
 
+  Future<void> _pair() async {
+    final paired = await showSlicingServerPairing(context, _settings);
+    if (!mounted || !paired) return;
+    _readSettings();
+    _showMessage('Computer paired.', error: false);
+  }
+
+  void _startManualSetup() => setState(() {
+    _manualSetup = true;
+    _message = null;
+  });
+
+  void _cancelManualSetup() => setState(() {
+    _readSettings();
+    _message = null;
+  });
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final saved = _settings.config;
+    final paired = _pairedConfig;
+    final showManualForm = paired == null || _manualSetup;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
       children: [
@@ -205,6 +242,25 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
               'On iPad, the server is required and also handles workspace imports, model editing and project operations.',
             ),
           ),
+          const SizedBox(height: 12),
+          if (paired?.identity case final identity?)
+            Text(context.tr('Paired with {0}', [identity.name])),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _pair,
+                icon: const Icon(Icons.computer_outlined),
+                label: Text(context.tr('Find a computer')),
+              ),
+              if (!showManualForm)
+                TextButton(
+                  onPressed: _busy ? null : _startManualSetup,
+                  child: Text(context.tr('Manual server setup')),
+                ),
+            ],
+          ),
         ] else
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -214,7 +270,7 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
                 ? null
                 : (value) => _edit(() => _useRemote = value),
           ),
-        if (_useRemote) ...[
+        if (_useRemote && showManualForm) ...[
           const SizedBox(height: 14),
           TextField(
             key: const Key('slicing-server-url'),
@@ -278,10 +334,16 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
                 onPressed: _busy ? null : _testConnection,
                 child: Text(context.tr('Test connection')),
               ),
-            FilledButton(
-              onPressed: _busy ? null : _save,
-              child: Text(context.tr('Save')),
-            ),
+            if (_manualSetup)
+              TextButton(
+                onPressed: _busy ? null : _cancelManualSetup,
+                child: Text(context.tr('Cancel')),
+              ),
+            if (showManualForm)
+              FilledButton(
+                onPressed: _busy ? null : _save,
+                child: Text(context.tr('Save')),
+              ),
           ],
         ),
         if (_busy) ...[
