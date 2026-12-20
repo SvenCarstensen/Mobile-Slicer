@@ -8,7 +8,6 @@ final class SlicingServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServ
     private let browser = NetServiceBrowser()
     private var completions: [FlutterResult] = []
     private var resolving = Set<NetService>()
-    private var records: [NetService: [String: Any]] = [:]
     private var timeout: Timer?
 
     func browse(_ completion: @escaping FlutterResult) {
@@ -27,15 +26,15 @@ final class SlicingServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServ
         completions.removeAll()
         timeout?.invalidate()
         timeout = nil
-        browser.stop()
-        for service in resolving { service.stop() }
+        let services = resolving
         resolving.removeAll()
-        let found = records.values.sorted {
+        let found = services.compactMap(Self.record).sorted {
             let firstName = $0["name"] as? String ?? ""
             let secondName = $1["name"] as? String ?? ""
             return firstName.localizedStandardCompare(secondName) == .orderedAscending
         }
-        records.removeAll()
+        browser.stop()
+        for service in services { service.stop() }
         for callback in callbacks { callback(found) }
     }
 
@@ -44,34 +43,40 @@ final class SlicingServerDiscovery: NSObject, NetServiceBrowserDelegate, NetServ
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
-        guard !completions.isEmpty, resolving.count + records.count < 64,
-              records[service] == nil, resolving.insert(service).inserted else { return }
+        guard !completions.isEmpty, resolving.count < 64,
+              resolving.insert(service).inserted else { return }
         service.delegate = self
         service.resolve(withTimeout: 3)
     }
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         resolving.remove(service)?.stop()
-        records.removeValue(forKey: service)
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
         resolving.remove(sender)
     }
 
-    func netServiceDidResolveAddress(_ sender: NetService) {
-        guard resolving.remove(sender) != nil,
-              (1...65535).contains(sender.port),
-              let txtData = sender.txtRecordData() else { return }
+    private static func record(_ service: NetService) -> [String: Any]? {
+        guard (1...65535).contains(service.port),
+              let txtData = service.txtRecordData() else { return nil }
         let txt = NetService.dictionary(fromTXTRecord: txtData)
         guard txt["v"] == Data("1".utf8),
               let digest = txt["fp"], digest.count == 64,
-              digest.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              let host = sender.addresses?.lazy.compactMap(Self.ipv4).first else { return }
-        records[sender] = [
-            "name": sender.name,
-            "host": host,
-            "port": sender.port,
+              digest.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        var hosts: [String] = []
+        var seen = Set<String>()
+        for data in (service.addresses ?? []).prefix(64) {
+            if let host = Self.ipv4(data), seen.insert(host).inserted {
+                hosts.append(host)
+                if hosts.count == 4 { break }
+            }
+        }
+        guard !hosts.isEmpty else { return nil }
+        return [
+            "name": service.name,
+            "hosts": hosts,
+            "port": service.port,
             "fingerprint": String(decoding: digest, as: UTF8.self),
         ]
     }

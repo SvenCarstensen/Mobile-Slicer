@@ -90,6 +90,7 @@ class _PairingDialogState extends State<_PairingDialog> {
   }
 
   Future<void> _pair(DiscoveredSlicingServer server) async {
+    if (_pairing != null || _scanning || _leaving) return;
     final pairing = SlicingServerPairing(server);
     setState(() {
       _pairing = pairing;
@@ -132,11 +133,13 @@ class _PairingDialogState extends State<_PairingDialog> {
   }
 
   Widget _serverTile(DiscoveredSlicingServer server) => ListTile(
-    key: ValueKey((server.endpoint, server.identity.fingerprint)),
+    key: ValueKey(('slicing-server-candidate', server.identity.fingerprint)),
     contentPadding: EdgeInsets.zero,
     leading: const Icon(Icons.computer_outlined),
     title: Text(server.identity.name),
-    subtitle: Text(server.endpoint.authority),
+    subtitle: server.endpoints.length == 1
+        ? Text(server.endpoints.single.authority)
+        : null,
     trailing: const Icon(Icons.chevron_right),
     onTap: _scanning ? null : () => _pair(server),
   );
@@ -146,7 +149,6 @@ class _PairingDialogState extends State<_PairingDialog> {
     final paired = _pairing;
     final code = _code;
     final scanned = _scanned;
-    final scannedEndpoint = scanned?.endpoint;
     final scheme = Theme.of(context).colorScheme;
     return PopScope(
       canPop: !_saving && !_scanning,
@@ -184,9 +186,8 @@ class _PairingDialogState extends State<_PairingDialog> {
                   ),
                 if (scanned != null) _serverTile(scanned),
                 for (final server in _servers)
-                  if (server.endpoint != scannedEndpoint ||
-                      server.identity.fingerprint !=
-                          scanned?.identity.fingerprint)
+                  if (server.identity.fingerprint !=
+                      scanned?.identity.fingerprint)
                     _serverTile(server),
                 const SizedBox(height: 12),
                 Wrap(

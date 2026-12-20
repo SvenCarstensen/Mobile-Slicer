@@ -28,11 +28,10 @@ class SlicingServerPairing {
   static const _requestTimeout = Duration(seconds: 8);
 
   final DiscoveredSlicingServer server;
-  late final _client = slicingServerHttpClient(
-    server.endpoint,
-    server.identity,
-  );
+  HttpClient? _client;
+  Uri? _endpoint;
   String? _id;
+  bool _started = false;
   bool _closed = false;
   Timer? _timer;
   Completer<void>? _delay;
@@ -67,12 +66,13 @@ class SlicingServerPairing {
     final port = int.tryParse(portText);
     if (!SlicingServerConfig.isPrivateIpv4(host) ||
         port == null ||
+        port < 1 ||
+        port > 65535 ||
         portText != port.toString()) {
       throw invalid;
     }
     return DiscoveredSlicingServer(
-      host: host,
-      port: port,
+      endpoints: [Uri(scheme: 'https', host: host, port: port)],
       identity: SlicingServerIdentity(
         name: params['name']!.single,
         fingerprint: params['fp']!.single,
@@ -91,10 +91,10 @@ class SlicingServerPairing {
 
   Future<String> start() async {
     _checkOpen();
-    final (status, data) = await _request(
-      'POST',
-      '/v1/pair/start',
-    ).timeout(_requestTimeout);
+    if (_started) throw StateError('Pairing has already started.');
+    _started = true;
+    final request = await _openStart();
+    final (status, data) = await _request(request).timeout(_requestTimeout);
     final id = data['id'];
     if (status != HttpStatus.ok ||
         id is! String ||
@@ -107,6 +107,7 @@ class SlicingServerPairing {
 
   Future<SlicingServerConfig> waitForApproval() async {
     final id = _id ?? (throw StateError('Pairing has not started.'));
+    final endpoint = _endpoint!;
     final elapsed = Stopwatch()..start();
     while (elapsed.elapsed < const Duration(minutes: 2)) {
       _checkOpen();
@@ -116,11 +117,7 @@ class SlicingServerPairing {
       _timer = null;
       _delay = null;
       _checkOpen();
-      final (status, data) = await _request(
-        'GET',
-        '/v1/pair/status',
-        id: id,
-      ).timeout(_requestTimeout);
+      final (status, data) = await _poll(endpoint, id).timeout(_requestTimeout);
       if (status == HttpStatus.forbidden) throw _expired;
       if (status == HttpStatus.accepted && data['state'] == 'pending') {
         continue;
@@ -132,7 +129,7 @@ class SlicingServerPairing {
         throw _invalid;
       }
       return SlicingServerConfig(
-        endpoint: server.endpoint,
+        endpoint: endpoint,
         token: token,
         identity: server.identity,
       );
@@ -140,15 +137,45 @@ class SlicingServerPairing {
     throw _expired;
   }
 
+  Future<HttpClientRequest> _openStart() async {
+    Object? lastFailure;
+    for (final endpoint in server.endpoints) {
+      _checkOpen();
+      final client = _client = slicingServerHttpClient(
+        endpoint,
+        server.identity,
+      );
+      try {
+        // Opening verifies TLS. Closing the request sends the pairing POST.
+        final request = await client
+            .postUrl(endpoint.replace(path: '/v1/pair/start'))
+            .timeout(slicingServerPinnedConnectTimeout);
+        _checkOpen();
+        _endpoint = endpoint;
+        return request;
+      } catch (error) {
+        client.close(force: true);
+        _client = null;
+        _checkOpen();
+        if (error is! IOException && error is! TimeoutException) rethrow;
+        lastFailure = error;
+      }
+    }
+    throw lastFailure ?? _invalid;
+  }
+
+  Future<(int, Map<String, dynamic>)> _poll(Uri endpoint, String id) async {
+    final request = await _client!.getUrl(
+      endpoint.replace(path: '/v1/pair/status'),
+    );
+    return _request(request, id: id);
+  }
+
   Future<(int, Map<String, dynamic>)> _request(
-    String method,
-    String path, {
+    HttpClientRequest request, {
     String? id,
   }) async {
-    final request = await _client.openUrl(
-      method,
-      server.endpoint.replace(path: path),
-    );
+    _checkOpen();
     request.followRedirects = false;
     request.contentLength = 0;
     if (id != null) {
@@ -186,6 +213,6 @@ class SlicingServerPairing {
     _timer?.cancel();
     final delay = _delay;
     if (delay != null && !delay.isCompleted) delay.complete();
-    _client.close(force: true);
+    _client?.close(force: true);
   }
 }

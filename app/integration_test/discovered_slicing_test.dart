@@ -45,7 +45,9 @@ void main() {
           findsOneWidget,
         );
         await tester.tap(pair);
-        final candidate = find.byKey(ValueKey((origin, _fixturePin)));
+        final candidate = find.byKey(
+          const ValueKey(('slicing-server-candidate', _fixturePin)),
+        );
         await _waitFor(
           tester,
           candidate,
