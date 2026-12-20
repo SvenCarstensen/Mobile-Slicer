@@ -23,7 +23,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "app"
 STAGING = ROOT / "Build/independent-client"
-STORE_BUILD_NUMBER = "17"
+STORE_BUILD_NUMBER = "18"
 CLIENT_BUNDLE_IDENTIFIER = "de.appcreation.mobileslicer"
 APP_STORE_EXPORT_METHODS = ("app-store", "app-store-connect")
 VERSION_LINE = re.compile(r"(?m)^version: (\d+\.\d+\.\d+)\+\d+$")
@@ -233,6 +233,7 @@ def configure_pubspec(pubspec, *, integration_tests):
     if count != 1:
         raise ValueError("Expected one Flutter assets list in pubspec.yaml")
     pubspec.write_text(contents)
+    return version, build_number
 
 
 def stage_sources(destination, *, integration_tests=False):
@@ -265,7 +266,16 @@ def stage_sources(destination, *, integration_tests=False):
         "const bool storeClient = true;\n"
         f"const String editionLicenses = '''{STORE_ATTRIBUTION}''';\n"
     )
-    configure_pubspec(destination / "pubspec.yaml", integration_tests=integration_tests)
+    version, build_number = configure_pubspec(destination / "pubspec.yaml", integration_tests=integration_tests)
+    preferences = destination / "lib/features/studio/app_preferences.dart"
+    contents, count = re.subn(
+        r"(?m)^const appVersion = '[^'\n]*';$",
+        f"const appVersion = '{version} ({build_number})';",
+        preferences.read_text(),
+    )
+    if count != 1:
+        raise ValueError("Expected one appVersion declaration in app_preferences.dart")
+    preferences.write_text(contents)
     configure_xcode(destination / NATIVE_PROJECT)
     (destination / "ios/Runner/Runner-Bridging-Header.h").write_text('#import "GeneratedPluginRegistrant.h"\n')
 
@@ -362,6 +372,13 @@ def verify_bundle(bundle, stage, platform, *, signed):
         raise ValueError(f"Expected Store version {expected_version[0]} ({expected_version[1]})")
     if metadata.get("CFBundleIdentifier") != CLIENT_BUNDLE_IDENTIFIER:
         raise ValueError("Unexpected client bundle identifier")
+    services = metadata.get("NSBonjourServices")
+    if not isinstance(services, list) or "_mobileslicer._tcp" not in services:
+        raise ValueError("Expected NSBonjourServices to include _mobileslicer._tcp for helper discovery")
+    for key in ("NSLocalNetworkUsageDescription", "NSCameraUsageDescription"):
+        description = metadata.get(key)
+        if not isinstance(description, str) or not description.strip():
+            raise ValueError(f"Expected a non-empty purpose string for {key}")
     executable = bundle / metadata["CFBundleExecutable"]
     inspected = set()
     fingerprints = read_field_fingerprints()

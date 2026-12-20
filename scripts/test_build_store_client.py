@@ -57,12 +57,12 @@ class StorePackagingTest(unittest.TestCase):
             (bundle / "Info.plist").write_bytes(plistlib.dumps({
                 "CFBundleSupportedPlatforms": ["iPhoneOS"],
                 "CFBundleShortVersionString": "1.2.3",
-                "CFBundleVersion": "14",
+                "CFBundleVersion": "17",
                 "UIDeviceFamily": [2],
             }))
-            (bundle / "pubspec.yaml").write_text("version: 1.2.3+14\n")
+            (bundle / "pubspec.yaml").write_text("version: 1.2.3+17\n")
             with patch.object(client, "SOURCE", bundle):
-                with self.assertRaisesRegex(ValueError, r"Expected Store version 1\.2\.3 \(17\)"):
+                with self.assertRaisesRegex(ValueError, r"Expected Store version 1\.2\.3 \(18\)"):
                     client.verify_bundle(bundle, bundle, "iPhoneOS", signed=False)
 
     def test_device_bundle_rejects_non_ipad_families(self):
@@ -76,6 +76,54 @@ class StorePackagingTest(unittest.TestCase):
                     }))
                     with self.assertRaisesRegex(ValueError, "Expected an iPad-only client"):
                         client.verify_bundle(bundle, bundle, "iPhoneOS", signed=True)
+
+    def test_device_bundle_requires_helper_discovery_and_qr_permissions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            (stage / "pubspec.yaml").write_text("version: 1.2.3+17\n")
+            bundle = stage / "Example.app"
+            framework = bundle / "Frameworks/App.framework"
+            framework.mkdir(parents=True)
+            for binary in (bundle / "Runner", framework / "App"):
+                binary.write_bytes(bytes.fromhex("cffaedfe"))
+            metadata = {
+                "CFBundleSupportedPlatforms": ["iPhoneOS"],
+                "CFBundleShortVersionString": "1.2.3",
+                "CFBundleVersion": "18",
+                "CFBundleIdentifier": client.CLIENT_BUNDLE_IDENTIFIER,
+                "CFBundleExecutable": "Runner",
+                "UIDeviceFamily": [2],
+                "NSBonjourServices": ["_mobileslicer._tcp"],
+                "NSLocalNetworkUsageDescription": "Find your slicing server.",
+                "NSCameraUsageDescription": "Scan a pairing QR code.",
+            }
+            info = bundle / "Info.plist"
+            for key, invalid_values in (
+                ("NSBonjourServices", (None, "_mobileslicer._tcp", ["_example._tcp"])),
+                ("NSLocalNetworkUsageDescription", (None, " \t", False)),
+                ("NSCameraUsageDescription", (None, "", True)),
+            ):
+                for value in invalid_values:
+                    with self.subTest(key=key, value=value):
+                        invalid = metadata.copy()
+                        if value is None:
+                            del invalid[key]
+                        else:
+                            invalid[key] = value
+                        info.write_bytes(plistlib.dumps(invalid))
+                        with patch.object(client, "SOURCE", stage), self.assertRaisesRegex(ValueError, key):
+                            client.verify_bundle(bundle, stage, "iPhoneOS", signed=True)
+
+            info.write_bytes(plistlib.dumps(metadata))
+            with (
+                patch.object(client, "SOURCE", stage),
+                patch.object(client, "run", return_value=SimpleNamespace(stdout=b"")),
+                patch.object(client, "verify_assets") as verify_assets,
+                patch.object(abi, "verify_printer_exports"),
+                patch("builtins.print"),
+            ):
+                client.verify_bundle(bundle, stage, "iPhoneOS", signed=True)
+            verify_assets.assert_called_once_with(bundle, stage)
 
     def test_ipa_verification_checks_signature_after_bundle_policy(self):
         with tempfile.TemporaryDirectory() as directory:

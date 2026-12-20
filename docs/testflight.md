@@ -2,6 +2,14 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Independent iPad client 0.4.2 (18)
+
+On December 20, 2026, App Store Connect confirmed the upload of build 18 and began processing it. Check the build number in TestFlight before testing. An upload alone does not confirm availability to external testers.
+
+Install [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) on a computer on your private network. On your iPad choose **Find a computer**, allow local network access and select the computer. Confirm the matching six digits in **Connect iPad** on the computer. Try a 20 mm cube, check the layer preview, and reopen the app to test reconnection. Remove the paired device on the computer and confirm that the old connection no longer works. You can also scan the pairing QR code or choose **Manual server setup** for Docker. Keep credentials and pairing codes out of screenshots.
+
+The signed iPad-only export passed local signature, distribution entitlement, bundle, Bonjour and purpose string checks. The 11-inch and 13-inch iPad simulators exercised discovery, pairing and remote slicing. Testing the permission prompts and QR camera on physical iPads is still pending. The app requires a separate computer or server for slicing.
+
 ## Unreleased independent iPad client 0.4.2 (17)
 
 Build 17 uses OpenSSL for local MQTT, FTPS, and camera connections. Bambu account sign-in, linked-printer status, and cloud history have been removed. On a fresh install, check **Bambu Lab LAN** before server setup. Verify the explicit certificate download or offline import. With a compatible local test printer, check **Refresh status** and upload an existing `.gcode` from Files using **Choose .gcode file**. Confirm that the upload does not start a print. Recheck encryption and privacy declarations against the archive chosen for submission. [Printer setup](printer-networking.md) · [Historical build 16 review](independent-ipad-review-16.md).

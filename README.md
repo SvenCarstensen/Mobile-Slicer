@@ -10,7 +10,7 @@ A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or l
 
 **[Download Mobile Slicer 0.4.2 for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2/Mobile-Slicer-0.4.2-17-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2)
 
-Android slices on the tablet by default. The current iPad source connects to a computer on your home network for slicing. Earlier TestFlight and Android releases retain their original behavior. The helper pairing flow is in development builds.
+Android slices on the tablet by default. The current iPad source connects to a computer on your home network for slicing. Earlier TestFlight and Android releases retain their original behavior. Pairing requires iPad build **0.4.2 (18)** or later. [Build 18 was uploaded to TestFlight](docs/testflight.md). Check the build number in TestFlight before testing discovery.
 
 | Platform | Model processing and slicing | Printer connections |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ The requested **P1S, P2S, X1 Carbon, H2D, H3C, A1, and A1 mini** are in the pres
 
 **Local printer presets.** Open the printer picker and choose **Import OrcaSlicer printer preset …** to review a desktop `.json` or `.orca_printer` bundle. The app saves the selected printer as a separate copy of a matching catalog printer and nozzle. Review the machine start and end G-code before using a preset with custom firmware. See the [import guide](docs/user-guide.md#import-a-desktop-printer-preset) for supported settings and limits.
 
-**Large models.** The app preserves up to 2,097,150 triangles per project and displays a performance notice starting at 500,000 triangles. There is no automatic simplification. Each input file can be up to 100 MiB. Archive limits, the 300,000-triangle Boolean operation limit and the three-million-segment preview limit still apply. Remote slicing of large models requires the matching Docker image.
+**Large models.** The app preserves up to 2,097,150 triangles per project and displays a performance notice starting at 500,000 triangles. There is no automatic simplification. Each input file can be up to 100 MiB. Archive limits, the 300,000-triangle Boolean operation limit and the three-million-segment preview limit still apply. For remote slicing of large models, use a current Helper or Docker image.
 
 Details: [Desktop parity and validation](docs/desktop-parity.md) · [User guide and workflows](docs/user-guide.md).
 
@@ -89,7 +89,7 @@ The app connects directly to Bambu printers on the local network. The former Bam
 
 Open **Device** with a Bambu printer selected. Enter the printer IP, serial number and LAN code. For a saved connection, use the printer’s Wi-Fi settings and **Test**. On the independent iPad setup page, **Bambu Lab LAN** opens a temporary connection before slicing server setup. Use **Choose .gcode file** to upload a compatible file from Files. In the workspace use **Send G-code** or **Upload .gcode**. Start the new print on the printer after upload. [LAN setup, capability matrix, and tests](docs/printer-networking.md).
 
-Before the first Bambu LAN connection in independent iPad build 17, choose **Download certificates** or **Import file** in the app. It verifies and stores the public printer certificates for its own connections. Community builds include the printer roots. Available controls depend on firmware and LAN permissions. The app blocks controls when vendor-signed commands are required. **Printer details** shows the active AMS tray or external spool when reported. Enter the printer address manually. Other printer types use supported HTTP APIs, web interfaces or file export. [Set up printer certificates](docs/printer-networking.md#one-time-certificate-setup-on-the-independent-ipad-client).
+Before the first Bambu LAN connection in the independent iPad client, choose **Download certificates** or **Import file** in the app. It verifies and stores the public printer certificates for its own connections. Community builds include the printer roots. Available controls depend on firmware and LAN permissions. The app blocks controls when vendor-signed commands are required. **Printer details** shows the active AMS tray or external spool when reported. Enter the printer address manually. Other printer types use supported HTTP APIs, web interfaces or file export. [Set up printer certificates](docs/printer-networking.md#one-time-certificate-setup-on-the-independent-ipad-client).
 
 ## Technical architecture
 
@@ -112,9 +112,9 @@ python3 scripts/build_store_client.py --device --no-codesign
 python3 scripts/build_store_client.py --ipa
 ```
 
-The independent client currently uses **0.4.2 (17)**. Build 14 and earlier archives can include the embedded engine. Use the independent packaging path for distribution review. Each build recreates `Build/independent-client/app`. The script checks the assets, native symbols, test plugins and compiled field text. The IPA command requires an Apple signing configuration and exports locally.
+The independent iPad client currently uses **0.4.2 (18)**. Android remains on build 17. Build 14 and earlier archives can include the embedded engine. Use the independent packaging path for distribution review. Each build recreates `Build/independent-client/app`. The script checks the assets, native symbols, test plugins, compiled field text, Bonjour service and permission descriptions for the local network and QR camera. The IPA command requires an Apple signing configuration and exports locally.
 
-To verify a previously exported distribution package without rebuilding it, run `python3 scripts/build_store_client.py --verify-ipa "/path/to/Mobile Slicer.ipa"`. Review the [signed build 17 findings](docs/independent-ipad-review-17.md) and [license boundaries](LICENSING.md) before distribution. Historical reviews cover [build 16](docs/independent-ipad-review-16.md) and [build 15](docs/independent-ipad-review.md).
+To verify a distribution package that matches the current iPad version without rebuilding it, run `python3 scripts/build_store_client.py --verify-ipa "/path/to/Mobile Slicer.ipa"`. Review the [signed build 17 findings](docs/independent-ipad-review-17.md) and [license boundaries](LICENSING.md) before distribution. Historical reviews cover [build 16](docs/independent-ipad-review-16.md) and [build 15](docs/independent-ipad-review.md).
 
 ### Android with local slicing
 
