@@ -434,12 +434,14 @@ class _DevicePanelState extends State<DevicePanel> {
                                 onChanged: onRemember,
                                 semanticLabel: context.tr('Remember printer'),
                               ),
-                              ExcludeSemantics(
-                                child: InkWell(
-                                  onTap: onRemember == null
-                                      ? null
-                                      : () => onRemember(!_rememberPrinter),
-                                  child: Text(context.tr('Remember printer')),
+                              Flexible(
+                                child: ExcludeSemantics(
+                                  child: InkWell(
+                                    onTap: onRemember == null
+                                        ? null
+                                        : () => onRemember(!_rememberPrinter),
+                                    child: Text(context.tr('Remember printer')),
+                                  ),
                                 ),
                               ),
                             ],

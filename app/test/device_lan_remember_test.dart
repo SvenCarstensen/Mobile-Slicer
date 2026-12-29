@@ -224,6 +224,25 @@ void main() {
 
   for (final standalone in [false, true]) {
     final scope = standalone ? 'Standalone Device' : 'Profile Device';
+    testWidgets('$scope fits the remember control on a narrow screen', (
+      tester,
+    ) async {
+      final studio = await newStudio(tester);
+      tester.view.physicalSize = const Size(320, 568);
+      await start(tester, studio, standalone: standalone);
+      final label = find.text('Remember printer');
+      await tester.dragUntilVisible(
+        label,
+        find.byType(ListView),
+        const Offset(0, -180),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(label);
+      await tester.pump();
+      expect(tester.widget<Checkbox>(_remember).value, isFalse);
+    });
+
     testWidgets(
       '$scope restores its authenticated connection after a restart',
       (tester) async {
