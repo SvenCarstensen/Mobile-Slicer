@@ -2,6 +2,10 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (21)
+
+Build 21 adds shaded extrusion paths to Preview and restores remembered LAN printer settings after an app restart. Test it by zooming in on a sliced layer, then connecting a LAN printer with **Remember printer** selected and reopening the app. [Public TestFlight group](https://testflight.apple.com/join/wng8ykQH) · [Release notes](releases/0.4.2.md#build-21-on-ipad-and-android).
+
 ## Local-capable iPad build 0.4.2 (19)
 
 Build 19 slices on the iPad by default and supports the Helper from **Settings → Slicing server**. Integration tests using this client and Core on an 11-inch iPad Pro (M5) simulator running iPadOS 27 completed first-run printer setup, sliced a 20 mm cube locally, and verified the G-code, packaged print file and layer preview. The simulator also paired with a Helper through Bonjour, sliced remotely, and exercised switching back to on-device slicing with the project open. The signed Apple Distribution IPA passed checks for its signature, entitlements, native exports and bundled profiles. App Store Connect marked the upload complete on December 29, 2026. At verification, no tester group was assigned to build 19. Testing on a physical iPad remains pending. See the [build instructions](../README.md#ipad-with-local-slicing).
