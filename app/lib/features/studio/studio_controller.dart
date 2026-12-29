@@ -60,7 +60,13 @@ class StudioController extends ChangeNotifier {
   }) : _native = workspaceEngine ?? const WorkspaceEngine();
   final PrintHostClient hostClient;
   final _work = WorkFiles();
+  static const _printerConnectionsUnavailable =
+      'Unlock your device to load saved printer connections and retry.';
   bool _settingsUnavailable = false;
+  bool get savedPrinterConnectionsUnavailable => _settingsUnavailable;
+  bool _printerConnectionsLoaded = false;
+  Future<void>? _printerConnectionsLoad;
+  bool get loadingPrinterConnections => _printerConnectionsLoad != null;
   Future<void> _connectionWrites = Future<void>.value();
   Object? _u1SyncRequest;
   bool get syncingU1Filaments => _u1SyncRequest != null;
@@ -611,6 +617,17 @@ class StudioController extends ChangeNotifier {
   PrinterSetupStore? setupStore;
   PrinterConnectionStore? connectionStore;
   Map<String, PrinterConnectionConfig> printerConnections = const {};
+
+  // The Device form remembers a physical printer independently of the
+  // Wi-Fi settings that tie a print job destination to a slicing profile.
+  static String _bambuDeviceKey(String? printerId) =>
+      ':bambu-device:${printerId ?? ''}';
+
+  PrinterConnectionConfig? rememberedBambuLanConnection(String? printerId) {
+    final config = printerConnections[_bambuDeviceKey(printerId)];
+    return config?.hostType == PrintHostType.bambuLan ? config : null;
+  }
+
   PrinterConnectionConfig? get activePrinterConnection {
     final active = printerConnections[printer.id];
     if (active == null ||
@@ -1549,6 +1566,7 @@ class StudioController extends ChangeNotifier {
   Future<void> initialize({bool restoreSavedPrinter = false}) async {
     busy = true;
     try {
+      await loadPrinterConnections();
       await slicingServer.load();
       catalog = await PresetCatalog.load();
       if (storeClient) {
@@ -1559,16 +1577,10 @@ class StudioController extends ChangeNotifier {
           orElse: () => PrinterProfile.values.first,
         );
       }
-      if ((setupStore == null || connectionStore == null) &&
-          (Platform.isIOS || Platform.isAndroid)) {
+      if (setupStore == null && (Platform.isIOS || Platform.isAndroid)) {
         final docs = await getApplicationDocumentsDirectory();
         await WorkFiles.cleanLegacy(docs);
-        setupStore ??= PrinterSetupStore(
-          File('${docs.path}/printer-setup.json'),
-        );
-        connectionStore ??= PrinterConnectionStore(
-          File('${docs.path}/printer-connections.json'),
-        );
+        setupStore = PrinterSetupStore(File('${docs.path}/printer-setup.json'));
       }
       if (setupStore != null) {
         final setup = await setupStore!.read();
@@ -1578,16 +1590,6 @@ class StudioController extends ChangeNotifier {
         if (restoreSavedPrinter && setup.completed) {
           final preferred = setup.resolveActive();
           if (preferred != null) printer = preferred;
-        }
-      }
-      if (connectionStore != null) {
-        try {
-          printerConnections = await connectionStore!.read();
-          _settingsUnavailable = false;
-        } catch (_) {
-          _settingsUnavailable = true;
-          error =
-              'Unlock your device to load saved printer connections and retry.';
         }
       }
       try {
@@ -1610,6 +1612,40 @@ class StudioController extends ChangeNotifier {
     }
     notifyListeners();
     if (error == null) await _autoSyncU1Filaments();
+  }
+
+  Future<PrinterConnectionStore?> _openPrinterConnectionStore() async {
+    if (connectionStore == null && (Platform.isIOS || Platform.isAndroid)) {
+      final docs = await getApplicationDocumentsDirectory();
+      connectionStore = PrinterConnectionStore(
+        File('${docs.path}/printer-connections.json'),
+      );
+    }
+    return connectionStore;
+  }
+
+  Future<void> loadPrinterConnections() {
+    final pending = _printerConnectionsLoad;
+    if (pending != null) return pending;
+    final load = _connectionWrites.then((_) async {
+      try {
+        if (_disposed) return;
+        final store = await _openPrinterConnectionStore();
+        if (store != null) printerConnections = await store.read();
+        _printerConnectionsLoaded = true;
+        _settingsUnavailable = false;
+        if (error == _printerConnectionsUnavailable) error = null;
+      } catch (_) {
+        _settingsUnavailable = true;
+        error = _printerConnectionsUnavailable;
+      } finally {
+        _printerConnectionsLoad = null;
+        notifyListeners();
+      }
+    });
+    _printerConnectionsLoad = load;
+    notifyListeners();
+    return load;
   }
 
   Future<void> applyPrinterSetup(
@@ -1663,19 +1699,31 @@ class StudioController extends ChangeNotifier {
     }
   }
 
-  Future<void> clearPrinterConnection() => _changeConnection(printer.id, null);
+  Future<void> clearPrinterConnection() async {
+    await _changeConnection(printer.id, null);
+  }
 
-  Future<void> _changeConnection(String id, PrinterConnectionConfig? config) {
+  Future<bool> rememberBambuLanConnection(
+    String? printerId,
+    PrinterConnectionConfig config,
+  ) => _changeConnection(_bambuDeviceKey(printerId), config);
+
+  Future<bool> forgetBambuLanConnection(String? printerId) =>
+      _changeConnection(_bambuDeviceKey(printerId), null);
+
+  Future<bool> _changeConnection(String id, PrinterConnectionConfig? config) {
     // Capture the selected printer now, but compute each update from the last
     // successfully committed map. Never overwrite an unreadable vault.
-    return _connectionWrites = _connectionWrites.then((_) async {
-      if (_disposed) return;
+    final loading = _printerConnectionsLoad;
+    final change = _connectionWrites.then((_) async {
+      if (loading != null) await loading;
+      if (_disposed) return false;
       try {
-        if (connectionStore == null && (Platform.isIOS || Platform.isAndroid)) {
-          throw StateError('Secure storage unavailable');
-        }
-        if (_settingsUnavailable) {
-          printerConnections = await connectionStore!.read();
+        final store = await _openPrinterConnectionStore();
+        if (store != null &&
+            (!_printerConnectionsLoaded || _settingsUnavailable)) {
+          printerConnections = await store.read();
+          _printerConnectionsLoaded = true;
           _settingsUnavailable = false;
         }
         final next = Map<String, PrinterConnectionConfig>.of(
@@ -1683,22 +1731,27 @@ class StudioController extends ChangeNotifier {
         );
         if (config != null) {
           next[id] = config;
-        } else {
-          if (next.remove(id) == null) return;
+        } else if (next.remove(id) == null) {
+          return true;
         }
-        await connectionStore?.write(next);
+        await store?.write(next);
         printerConnections = Map.unmodifiable(next);
         status = config == null
             ? 'Wi-Fi settings removed'
             : '${config.hostType.label} Wi-Fi settings saved';
         error = null;
+        return true;
       } catch (_) {
         status = 'Wi-Fi settings unchanged';
         error =
             'Could not securely update printer settings. Unlock your device and retry.';
+        return false;
+      } finally {
+        notifyListeners();
       }
-      notifyListeners();
     });
+    _connectionWrites = change.then<void>((_) {});
+    return change;
   }
 
   Future<void> _loadProfile() async {
@@ -1996,7 +2049,8 @@ class StudioController extends ChangeNotifier {
     final current = printer;
     if (current is! ImportedPrinter ||
         _settingsUnavailable ||
-        printerConnections.containsKey(current.id)) {
+        printerConnections.containsKey(current.id) ||
+        rememberedBambuLanConnection(current.id) != null) {
       throw StateError('Remove the saved printer connection first.');
     }
     await _activatePrinter(

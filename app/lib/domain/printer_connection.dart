@@ -231,6 +231,7 @@ class PrinterConnectionConfig {
   final String portOrPrinter;
   final String serialNumber;
   final String accessCode;
+  final String bambuModel;
   final String? approvedHttpOrigin;
   final String? approvedWebUiHttpOrigin;
   final bool useWebUiInDeviceTab;
@@ -247,6 +248,7 @@ class PrinterConnectionConfig {
     this.portOrPrinter = '',
     this.serialNumber = '',
     this.accessCode = '',
+    this.bambuModel = '',
     this.approvedHttpOrigin,
     this.approvedWebUiHttpOrigin,
     this.useWebUiInDeviceTab = false,
@@ -264,6 +266,7 @@ class PrinterConnectionConfig {
     String? portOrPrinter,
     String? serialNumber,
     String? accessCode,
+    String? bambuModel,
     String? approvedHttpOrigin,
     String? approvedWebUiHttpOrigin,
     bool? useWebUiInDeviceTab,
@@ -279,6 +282,7 @@ class PrinterConnectionConfig {
     portOrPrinter: portOrPrinter ?? this.portOrPrinter,
     serialNumber: serialNumber ?? this.serialNumber,
     accessCode: accessCode ?? this.accessCode,
+    bambuModel: bambuModel ?? this.bambuModel,
     approvedHttpOrigin: approvedHttpOrigin ?? this.approvedHttpOrigin,
     approvedWebUiHttpOrigin:
         approvedWebUiHttpOrigin ?? this.approvedWebUiHttpOrigin,
@@ -411,6 +415,8 @@ class PrinterConnectionConfig {
       'serialNumber': serialNumber.trim(),
     if (hostType == PrintHostType.bambuLan && accessCode.trim().isNotEmpty)
       'accessCode': accessCode.trim(),
+    if (hostType == PrintHostType.bambuLan && bambuModel.trim().isNotEmpty)
+      'bambuModel': bambuModel.trim(),
     if (approvedHttpOrigin != null) 'approvedHttpOrigin': approvedHttpOrigin,
     if (approvedWebUiHttpOrigin != null)
       'approvedWebUiHttpOrigin': approvedWebUiHttpOrigin,
@@ -441,6 +447,9 @@ class PrinterConnectionConfig {
           : '',
       accessCode: raw['accessCode'] is String
           ? raw['accessCode'] as String
+          : '',
+      bambuModel: type == PrintHostType.bambuLan && raw['bambuModel'] is String
+          ? raw['bambuModel'] as String
           : '',
       approvedHttpOrigin: raw['approvedHttpOrigin'] is String
           ? raw['approvedHttpOrigin'] as String
