@@ -584,12 +584,28 @@ class _ModelViewportState extends State<ModelViewport>
       );
     }
     if (defaultTargetPlatform == TargetPlatform.android) {
-      return AndroidView(
-        viewType: 'plate_studio/viewport',
-        creationParams: _parameters,
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: recognizers,
-        onPlatformViewCreated: _onPlatformViewCreated,
+      // AndroidView forwards touch gestures but does not forward wheel signals.
+      return Listener(
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent &&
+              event.kind == PointerDeviceKind.mouse &&
+              event.scrollDelta.dy != 0) {
+            GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+              _send('zoomAtPointer', {
+                'x': event.localPosition.dx,
+                'y': event.localPosition.dy,
+                'scrollDeltaY': event.scrollDelta.dy,
+              });
+            });
+          }
+        },
+        child: AndroidView(
+          viewType: 'plate_studio/viewport',
+          creationParams: _parameters,
+          creationParamsCodec: const StandardMessageCodec(),
+          gestureRecognizers: recognizers,
+          onPlatformViewCreated: _onPlatformViewCreated,
+        ),
       );
     }
     return const Center(

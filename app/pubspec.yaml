@@ -2,7 +2,7 @@ name: plate_studio
 description: "Mobile Slicer: an independent tablet slicer with on-device and optional remote slicing for iPad and Android."
 publish_to: 'none'
 
-version: 0.4.2+19
+version: 0.4.2+20
 
 environment:
   sdk: ^3.12.2

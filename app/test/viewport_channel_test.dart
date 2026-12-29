@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data' show Int32List;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -58,6 +59,52 @@ void main() {
     TargetPlatform.iOS,
     TargetPlatform.android,
   });
+  testWidgets(
+    'Android forwards wheel zoom with the cursor in viewport coordinates',
+    (t) async {
+      final host = _ViewportHost();
+      await t.pumpWidget(
+        const MaterialApp(
+          home: Center(
+            child: SizedBox(
+              width: 300,
+              height: 200,
+              child: ModelViewport(
+                scale: 1,
+                rotation: 0,
+                bed: 256,
+                revision: 0,
+                cameraReset: 0,
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      final origin = t.getTopLeft(find.byType(AndroidView));
+      final position = origin + const Offset(45, 70);
+      for (final delta in [
+        const Offset(0, -48),
+        const Offset(0, 24),
+        const Offset(32, 0),
+      ]) {
+        await t.sendEventToBinding(
+          PointerScrollEvent(position: position, scrollDelta: delta),
+        );
+      }
+      await t.pump();
+      expect(
+        host.calls
+            .where((c) => c.method == 'zoomAtPointer')
+            .map((c) => c.arguments),
+        [
+          {'x': 45.0, 'y': 70.0, 'scrollDeltaY': -48.0},
+          {'x': 45.0, 'y': 70.0, 'scrollDeltaY': 24.0},
+        ],
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
   testWidgets(
     'a current native paint seed commits packed annotations without replacing geometry',
     (t) async {

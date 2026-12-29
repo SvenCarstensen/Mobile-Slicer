@@ -58,6 +58,8 @@ The app keeps the full mesh on import. Starting at 500,000 triangles across the 
 
 Touch and hold an object for approximately 0.35 seconds with a finger or Apple Pencil, then drag it on the plate. Height and orientation are preserved; releasing creates one undo step. A brief drag rotates the view, and two fingers zoom. **New project** opens an empty plate without an import overlay. **Import** and **Example cube** remain available in the toolbar.
 
+With a mouse on Android, including Samsung DeX, hold the middle button (press the wheel) and drag to pan the view. Scroll up to zoom in or down to zoom out. The point under the pointer stays in place. These controls work in **Prepare** and **Preview**.
+
 Select one object, or use **Select all** in the plate menu, then activate **Move**, **Rotate**, or **Scale**. Red/green/blue represent X/Y/Z. Arrows move along printer axes; rings rotate about those axes through the model center. Square handles scale along local model axes; the white XYZ handle scales uniformly. Touch targets are at least 44 points wide. Camera-parallel axes use offset handles with dashed connections. Drag a handle directly, without holding first; an overlay displays millimeters, degrees, or percentages. Tap the active tool again to hide its handles.
 
 For multiple objects, handles appear at the center of the combined world bounds. Move, rotate, axis scaling, and uniform scaling affect the whole selection, including spacing. Group scaling uses printer axes. **Enter transform values** displays absolute values for individual objects and relative changes for groups.

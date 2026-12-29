@@ -10,6 +10,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 
 data class MeshHit(val id: String, val point: Vec3, val facet: Int = 0, val plate: Int = 0)
@@ -100,6 +101,10 @@ class PlateScene {
         internal const val MESH_TINT_FLOATS_PER_FACE = 4
         const val FLOATS_PER_VERTEX = 12
         const val FLOATS_PER_ICON_VERTEX = 6 // x, y, z, u, v, alpha
+        private const val MIN_CAMERA_DISTANCE = 35f
+        private const val MAX_CAMERA_DISTANCE = 2800f
+        private const val WHEEL_ZOOM_FACTOR = 1.12
+        private val projectionYScale = Mat4.perspective(1f).m[5]
         val PLATE_ACTIONS = arrayOf("remove", "orient", "arrange", "lock", "settings")
         val FILAMENT_COLORS = listOf(
             Vec4(0.25f, 0.75f, 0.42f, 1f),
@@ -176,6 +181,13 @@ class PlateScene {
     var modelHeight: Float = 0f
     var viewportAspect: Float = 1f
     private var cameraInitialized: Boolean = false
+    private var cameraOffset = Vec3.ZERO
+
+    private val cameraTarget: Vec3
+        get() = Vec3(0f, min(modelHeight * scale / 2f, 80f), 0f) + cameraOffset
+
+    private val cameraBack: Vec3
+        get() = Vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 
     var paintTool: String = "none"
     var paintValue: Int = 1
@@ -399,12 +411,17 @@ class PlateScene {
         cameraInitialized = true
         yaw = 0.65f
         pitch = 0.75f
+        cameraOffset = Vec3.ZERO
+        distance = fitDistance()
+    }
+
+    private fun fitDistance(): Float {
         val spanFactor = when {
             plateCount <= 1 -> 2.55f
             plateCount == 2 -> 3.05f
             else -> 3.65f
         }
-        distance = max(bed, bedDepth) * spanFactor / min(1f, max(0.25f, viewportAspect))
+        return max(bed, bedDepth) * spanFactor / min(1f, max(0.25f, viewportAspect))
     }
 
     fun setCamera(name: String) {
@@ -426,14 +443,60 @@ class PlateScene {
 
     fun zoom(factor: Float) {
         if (factor > 0f && factor.isFinite()) {
-            distance = (distance / factor).coerceIn(35f, 2800f)
+            distance = (distance / factor).coerceIn(MIN_CAMERA_DISTANCE, MAX_CAMERA_DISTANCE)
         }
+    }
+
+    fun panAnchor(point: Pt, size: Size2D): Vec3? {
+        if (size.width <= 0f || size.height <= 0f) return null
+        computeProjectionView(size.width / size.height)
+        pick(point, size)?.let { return it.point }
+        return bedPoint(point, size)?.takeIf { plateAt(it) != null }
+    }
+
+    fun pan(from: Pt, to: Pt, size: Size2D, anchor: Vec3? = null): Boolean {
+        if (from == to) return false
+        val depth = anchor?.let { distance + (cameraTarget - it).dot(cameraBack) }
+        val dragDepth = depth?.takeIf { it in 1f..4000f } ?: distance
+        val movement = screenPlaneOffset(to.x - from.x, to.y - from.y, size, dragDepth) ?: return false
+        cameraOffset -= movement
+        return true
+    }
+
+    fun zoomAt(point: Pt, size: Size2D, steps: Float): Boolean {
+        if (!steps.isFinite() || steps == 0f) return false
+        // A fit on a tall viewport can start farther out than the normal zoom limit.
+        val maxDistance = max(MAX_CAMERA_DISTANCE, fitDistance())
+        val nextDistance = (distance / WHEEL_ZOOM_FACTOR.pow(steps.toDouble()))
+            .coerceIn(MIN_CAMERA_DISTANCE.toDouble(), maxDistance.toDouble())
+            .toFloat()
+        if (nextDistance == distance) return false
+        // Move the eye along the cursor ray so points at every visible depth stay under it.
+        val movement = screenPlaneOffset(
+            point.x - size.width / 2f,
+            point.y - size.height / 2f,
+            size,
+            distance - nextDistance,
+        ) ?: return false
+        cameraOffset += movement
+        distance = nextDistance
+        return true
+    }
+
+    private fun screenPlaneOffset(dx: Float, dy: Float, size: Size2D, depth: Float): Vec3? {
+        if (!size.width.isFinite() || size.width <= 0f || !size.height.isFinite() || size.height <= 0f) {
+            return null
+        }
+        val right = Vec3(cos(yaw), 0f, -sin(yaw))
+        val up = cameraBack.cross(right)
+        val worldPerPixel = 2f * depth / (size.height * projectionYScale)
+        return (right * (dx * worldPerPixel) - up * (dy * worldPerPixel)).takeIf { it.isFinite() }
     }
 
     fun computeProjectionView(aspect: Float): Mat4 {
         val safeAspect = if (aspect > 0f && aspect.isFinite()) aspect else 1f
-        val target = Vec3(0f, min(modelHeight * scale / 2f, 80f), 0f)
-        val eye = target + Vec3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * distance
+        val target = cameraTarget
+        val eye = target + cameraBack * distance
         val pv = Mat4.perspective(safeAspect) * Mat4.lookAt(eye, target)
         lastProjection = pv
         return pv
@@ -928,21 +991,22 @@ class PlateScene {
     }
 
     fun isOnBed(point: Pt, size: Size2D): Boolean {
-        val (origin, direction) = ray(point, size) ?: return false
-        if (abs(direction.y) <= 0.0001f) return false
-        val t = -origin.y / direction.y
-        if (t <= 0f || !t.isFinite()) return false
-        val p = origin + direction * t
+        val p = bedPoint(point, size) ?: return false
         val off = plateCenterOffset(activePlate)
         return plateContains(Vec2(p.x - off.x, p.z - off.y))
     }
 
-    fun pickPlate(point: Pt, size: Size2D): Int? {
+    private fun bedPoint(point: Pt, size: Size2D): Vec3? {
         val (origin, direction) = ray(point, size) ?: return null
         if (abs(direction.y) <= 0.0001f) return null
         val t = -origin.y / direction.y
         if (t <= 0f || !t.isFinite()) return null
-        val p = origin + direction * t
+        return origin + direction * t
+    }
+
+    fun pickPlate(point: Pt, size: Size2D): Int? = bedPoint(point, size)?.let(::plateAt)
+
+    private fun plateAt(p: Vec3): Int? {
         for (i in 0 until plateCount) {
             val off = plateCenterOffset(i)
             if (plateContains(Vec2(p.x - off.x, p.z - off.y))) {

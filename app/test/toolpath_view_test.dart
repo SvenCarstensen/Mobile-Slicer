@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -42,14 +43,12 @@ Future<StudioController> preview(WidgetTester tester) async {
 
 InteractiveViewer viewer(WidgetTester tester) =>
     tester.widget<InteractiveViewer>(find.byType(InteractiveViewer));
-CustomPainter drawing(WidgetTester tester) => tester
-    .widget<CustomPaint>(
-      find.descendant(
-        of: find.byType(InteractiveViewer),
-        matching: find.byType(CustomPaint),
-      ),
-    )
-    .painter!;
+final canvasFinder = find.descendant(
+  of: find.byType(InteractiveViewer),
+  matching: find.byType(CustomPaint),
+);
+CustomPainter drawing(WidgetTester tester) =>
+    tester.widget<CustomPaint>(canvasFinder).painter!;
 
 Future<void> orbit(WidgetTester tester, PointerDeviceKind kind) async {
   final gesture = await tester.startGesture(
@@ -177,7 +176,11 @@ void main() {
     expect(find.text('Layers 1–1 / 1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.stylus]) {
+  for (final kind in [
+    PointerDeviceKind.touch,
+    PointerDeviceKind.stylus,
+    PointerDeviceKind.mouse,
+  ]) {
     testWidgets('preview rotates immediately with $kind and resets camera', (
       tester,
     ) async {
@@ -204,6 +207,123 @@ void main() {
       expect(drawing(tester).shouldRepaint(initial), isFalse);
       expect(tester.takeException(), isNull);
     });
+  }
+  for (final mode in ['3D', 'Top view']) {
+    testWidgets('$mode middle mouse drag pans in viewport coordinates', (
+      tester,
+    ) async {
+      await preview(tester);
+      await tester.tap(find.widgetWithText(ChoiceChip, mode));
+      await tester.pumpAndSettle();
+      final initialDrawing = drawing(tester);
+      final viewport = tester.getRect(find.byType(InteractiveViewer));
+      final controller = viewer(tester).transformationController!;
+      final mouse = TestPointer(41, PointerDeviceKind.mouse);
+      final anchor = viewport.center + const Offset(-110, 75);
+      await tester.sendEventToBinding(mouse.hover(anchor));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -80)));
+      await tester.pump();
+      final zoom = controller.value.getMaxScaleOnAxis();
+      expect(zoom, greaterThan(1.0));
+      final canvas = tester.renderObject<RenderBox>(canvasFinder);
+      final point = canvas.globalToLocal(anchor);
+      await tester.sendEventToBinding(
+        mouse.down(anchor, buttons: kMiddleMouseButton),
+      );
+      final firstMove = anchor + const Offset(4, -3);
+      await tester.sendEventToBinding(mouse.move(firstMove));
+      await tester.pump();
+      expect(canvas.localToGlobal(point), offsetMoreOrLessEquals(firstMove));
+      final outside = viewport.topLeft - const Offset(30, 20);
+      await tester.sendEventToBinding(mouse.move(outside));
+      await tester.pump();
+      expect(canvas.localToGlobal(point), offsetMoreOrLessEquals(outside));
+      expect(controller.value.getMaxScaleOnAxis(), zoom);
+      expect(drawing(tester).shouldRepaint(initialDrawing), isFalse);
+
+      final afterRelease = controller.value.clone();
+      await tester.sendEventToBinding(mouse.up());
+      await tester.sendEventToBinding(mouse.hover(anchor));
+      await tester.pumpAndSettle();
+      expect(controller.value, afterRelease);
+
+      await tester.sendEventToBinding(
+        mouse.down(anchor, buttons: kMiddleMouseButton),
+      );
+      await tester.sendEventToBinding(
+        mouse.move(
+          firstMove,
+          buttons: kMiddleMouseButton | kPrimaryMouseButton,
+        ),
+      );
+      final beforeButtonRelease = controller.value.clone();
+      expect(beforeButtonRelease, isNot(afterRelease));
+      await tester.sendEventToBinding(
+        mouse.move(outside, buttons: kPrimaryMouseButton),
+      );
+      expect(controller.value, beforeButtonRelease);
+      await tester.sendEventToBinding(mouse.up());
+      await tester.sendEventToBinding(
+        mouse.down(anchor, buttons: kMiddleMouseButton),
+      );
+      await tester.sendEventToBinding(mouse.move(firstMove));
+      final beforeCancel = controller.value.clone();
+      expect(beforeCancel, isNot(beforeButtonRelease));
+      await tester.sendEventToBinding(mouse.cancel());
+      await tester.sendEventToBinding(mouse.hover(anchor));
+      await tester.pumpAndSettle();
+      expect(controller.value, beforeCancel);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant({TargetPlatform.android}));
+
+    testWidgets('$mode mouse wheel zoom stays anchored at the cursor', (
+      tester,
+    ) async {
+      await preview(tester);
+      await tester.tap(find.widgetWithText(ChoiceChip, mode));
+      await tester.pumpAndSettle();
+      final initialDrawing = drawing(tester);
+      final viewport = tester.getRect(find.byType(InteractiveViewer));
+      final controller = viewer(tester).transformationController!;
+      final canvas = tester.renderObject<RenderBox>(canvasFinder);
+      final mouse = TestPointer(41, PointerDeviceKind.mouse);
+      final anchor = viewport.topLeft + const Offset(140, 180);
+      final point = canvas.globalToLocal(anchor);
+      await tester.sendEventToBinding(mouse.hover(anchor));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -20)));
+      await tester.pump();
+      expect(
+        controller.value.getMaxScaleOnAxis(),
+        closeTo(math.exp(20 / kDefaultMouseScrollToScaleFactor), 1e-10),
+      );
+      expect(canvas.localToGlobal(point), offsetMoreOrLessEquals(anchor));
+
+      final movedAnchor = viewport.bottomRight - const Offset(100, 160);
+      final movedPoint = canvas.globalToLocal(movedAnchor);
+      await tester.sendEventToBinding(mouse.hover(movedAnchor));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, -4000)));
+      await tester.pump();
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(12, 1e-10));
+      expect(
+        canvas.localToGlobal(movedPoint),
+        offsetMoreOrLessEquals(movedAnchor),
+      );
+
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 4000)));
+      await tester.pump();
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(.5, 1e-10));
+      expect(
+        canvas.localToGlobal(movedPoint),
+        offsetMoreOrLessEquals(movedAnchor),
+      );
+      final atMin = controller.value.clone();
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 20)));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(20, 0)));
+      await tester.pump();
+      expect(controller.value, atMin);
+      expect(drawing(tester).shouldRepaint(initialDrawing), isFalse);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant({TargetPlatform.android}));
   }
   testWidgets(
     'pinch, layer slider and top view preserve independent controls',

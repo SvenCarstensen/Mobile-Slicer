@@ -8,9 +8,11 @@ Open the link on your iPad. No email invitation is needed. If you see “Loading
 
 A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**.
 
-**[Download Mobile Slicer 0.4.2 (19) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-19/Mobile-Slicer-0.4.2-19-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-19)
+**[Download Mobile Slicer 0.4.2 (20) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-20/Mobile-Slicer-0.4.2-20-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-20)
 
-Build 19 for iPad and Android slices on the tablet by default. Choose a printer, import a model and slice without a computer or network connection. To offload slicing, open **Settings → Slicing server**. An existing enabled server connection stays selected after an update.
+Android build 20 adds mouse navigation for desktop setups such as Samsung DeX. Hold the middle mouse button and drag to pan, or scroll to zoom around the pointer. Both controls work in **Prepare** and in **Preview**, including its **Top view**. Synthetic mouse input was verified on an Android emulator. Physical Samsung DeX validation is pending.
+
+iPad build 19 and Android build 20 slice on the tablet by default. Choose a printer, import a model and slice without a computer or network connection. To offload slicing, open **Settings → Slicing server**. An existing enabled server connection stays selected after an update.
 
 | Platform | Slicing options | Printer connections |
 | --- | --- | --- |
@@ -25,7 +27,7 @@ Both the iPad and Android tablet platform integrations are implemented in this r
 
 ## Early development snapshot — testers wanted
 
-**Android 0.4.2 (19)** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
+**Android 0.4.2 (20)** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
 
 **Version 0.4.1** fixes issues with 3MF modifier settings and closing editing dialogs. This is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was used to check slicing and layer preview in 0.4.0. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
@@ -33,9 +35,9 @@ You can contact `mail@appcreation.de` or [open a GitHub issue](https://github.co
 
 Please include your tablet model (iPad or Android tablet), OS version, printer model, and firmware. Feedback on interaction, import/export, slicing, multi-color printing, LAN/Wi-Fi connectivity, AMS, and camera behavior is welcome. Report bugs with reproducible steps and, where useful, a non-confidential model file. Please do not post invitation email addresses or credentials in public issues.
 
-### Project compatibility in build 19
+### Project compatibility
 
-The [tablet guide](docs/user-guide.md#painting-volumes-and-cutting) covers Smart Fill, Paint Bucket, Height Range, per-plate pauses and manual filament changes, and optional Snapmaker U1 material and color sync over local Moonraker. Use build 19 on both tablets when exchanging 3MF projects with layer events or dense painting. The [desktop Helper 0.4.2](https://github.com/SvenCarstensen/Mobile-Slicer-Core/releases/tag/v0.4.2) already supports both features. Older Docker deployments need a [server](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md#connect-a-tablet) that advertises `layer_events` and `dense_facet_paint`.
+The [tablet guide](docs/user-guide.md#painting-volumes-and-cutting) covers Smart Fill, Paint Bucket, Height Range, per-plate pauses and manual filament changes, and optional Snapmaker U1 material and color sync over local Moonraker. Use build 19 or later on both tablets when exchanging 3MF projects with layer events or dense painting. The [desktop Helper 0.4.2](https://github.com/SvenCarstensen/Mobile-Slicer-Core/releases/tag/v0.4.2) already supports both features. Older Docker deployments need a [server](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md#connect-a-tablet) that advertises `layer_events` and `dense_facet_paint`.
 
 ## Screenshots
 
@@ -101,6 +103,8 @@ Before the first Bambu LAN connection in the independent iPad client, choose **D
 - The optional independent, remote-only iPad edition uses the versioned HTTPS API. That edition builds without a Core checkout. It checks the reviewed [field digest](scripts/portable_field.sha256) before using setting identifiers from a helper.
 
 ## Build it yourself
+
+Flutter builds run directly from `app/` share the default version in `app/pubspec.yaml`. The iPad packaging commands below set their own build numbers when staging each edition.
 
 ### iPad with local slicing
 

@@ -20,12 +20,16 @@ class ToolpathView extends StatefulWidget {
 
 class _ToolpathViewState extends State<ToolpathView> {
   static const initialYaw = .55, initialPitch = .65;
+  static const minScale = .5, maxScale = 12.0;
   bool travel = false, spatial = true;
   double yaw = initialYaw, pitch = initialPitch;
   String colorMode = 'Line type';
   Toolpath? _lastToolpath;
   List<int> _usedExtruders = const [];
   final transform = TransformationController();
+  final _middleMouseGesture = EagerGestureRecognizer();
+  int? _middleMousePointer;
+  Matrix4? _pointerSignalTransform;
 
   static List<int> _detectExtruders(Toolpath p) {
     final seen = <int>{};
@@ -41,8 +45,69 @@ class _ToolpathViewState extends State<ToolpathView> {
     return seen.toList()..sort();
   }
 
+  void _startMousePan(PointerDownEvent event) {
+    if (event.kind == PointerDeviceKind.mouse &&
+        event.buttons & kMiddleMouseButton != 0) {
+      // Claim the drag before the viewer can interpret it as an orbit or pan.
+      _middleMouseGesture.addPointer(event);
+      _middleMousePointer = event.pointer;
+    }
+  }
+
+  void _updateMousePan(PointerMoveEvent event) {
+    if (event.pointer != _middleMousePointer) return;
+    if (event.buttons & kMiddleMouseButton == 0) {
+      _middleMousePointer = null;
+      return;
+    }
+    final delta = event.localDelta;
+    transform.value = transform.value.clone()
+      ..leftTranslateByDouble(delta.dx, delta.dy, 0, 1);
+  }
+
+  void _endMousePan(PointerEvent event) {
+    if (event.pointer == _middleMousePointer) _middleMousePointer = null;
+  }
+
+  void _startInteraction(ScaleStartDetails details) {
+    // InteractiveViewer reports wheel and other pointer signals with no
+    // tracked gesture pointers.
+    if (details.pointerCount == 0) _pointerSignalTransform = transform.value;
+  }
+
+  void _updateInteraction(ScaleUpdateDetails details) {
+    if (details.pointerCount == 0) {
+      final before = _pointerSignalTransform;
+      _pointerSignalTransform = null;
+      if (before == null || details.scale == 1) return;
+      final current = before.getMaxScaleOnAxis();
+      final next = (current * details.scale).clamp(minScale, maxScale);
+      if (next == current) {
+        transform.value = before;
+        return;
+      }
+      final relative = next / current;
+      final focal = details.localFocalPoint;
+      // Reapply the zoom from before InteractiveViewer's boundary correction
+      // so the projected point under the cursor stays fixed.
+      transform.value = Matrix4.identity()
+        ..translateByDouble(focal.dx, focal.dy, 0, 1)
+        ..scaleByDouble(relative, relative, relative, 1)
+        ..translateByDouble(-focal.dx, -focal.dy, 0, 1)
+        ..multiply(before);
+      return;
+    }
+    if (spatial && details.pointerCount == 1) {
+      setState(() {
+        yaw += details.focalPointDelta.dx * .008;
+        pitch = (pitch + details.focalPointDelta.dy * .008).clamp(.05, 1.55);
+      });
+    }
+  }
+
   @override
   void dispose() {
+    _middleMouseGesture.dispose();
     transform.dispose();
     super.dispose();
   }
@@ -53,6 +118,7 @@ class _ToolpathViewState extends State<ToolpathView> {
     if (p == null || p.layers.isEmpty) {
       _lastToolpath = null;
       _usedExtruders = const [];
+      _middleMousePointer = null;
       return Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(12),
@@ -274,27 +340,10 @@ class _ToolpathViewState extends State<ToolpathView> {
                       c.hasImportedGcode ? const [] : c.layerEvents,
                     );
                     return Listener(
-                      onPointerSignal: (event) {
-                        if (event is PointerScrollEvent &&
-                            event.scrollDelta.dy != 0) {
-                          final factor = event.scrollDelta.dy < 0
-                              ? 1.12
-                              : 1 / 1.12;
-                          final currentScale = transform.value
-                              .getMaxScaleOnAxis();
-                          final nextScale = (currentScale * factor).clamp(
-                            0.5,
-                            12.0,
-                          );
-                          final rel = nextScale / currentScale;
-                          final focal = event.localPosition;
-                          final m = transform.value.clone()
-                            ..leftTranslateByDouble(focal.dx, focal.dy, 0, 1)
-                            ..scaleByDouble(rel, rel, 1, 1)
-                            ..leftTranslateByDouble(-focal.dx, -focal.dy, 0, 1);
-                          setState(() => transform.value = m);
-                        }
-                      },
+                      onPointerDown: _startMousePan,
+                      onPointerMove: _updateMousePan,
+                      onPointerUp: _endMousePan,
+                      onPointerCancel: _endMousePan,
                       child: GestureDetector(
                         behavior: HitTestBehavior.translucent,
                         onTapUp: c.plates.length > 1
@@ -318,18 +367,10 @@ class _ToolpathViewState extends State<ToolpathView> {
                           boundaryMargin: spatial
                               ? EdgeInsets.zero
                               : const EdgeInsets.all(160),
-                          onInteractionUpdate: (details) {
-                            if (spatial && details.pointerCount == 1) {
-                              setState(() {
-                                yaw += details.focalPointDelta.dx * .008;
-                                pitch =
-                                    (pitch + details.focalPointDelta.dy * .008)
-                                        .clamp(.05, 1.55);
-                              });
-                            }
-                          },
-                          minScale: .5,
-                          maxScale: 12,
+                          onInteractionStart: _startInteraction,
+                          onInteractionUpdate: _updateInteraction,
+                          minScale: minScale,
+                          maxScale: maxScale,
                           child: CustomPaint(
                             size: constraints.biggest,
                             painter: painter,

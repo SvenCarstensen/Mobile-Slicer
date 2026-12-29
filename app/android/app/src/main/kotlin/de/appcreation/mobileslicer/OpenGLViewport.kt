@@ -20,6 +20,7 @@ import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.TextureView
@@ -53,7 +54,7 @@ class OpenGLViewportFactory(
 }
 
 /**
- * Android OpenGL ES 3.0 3D build-plate viewport with touch/stylus gestures,
+ * Android OpenGL ES 3.0 3D build-plate viewport with touch, stylus, and mouse controls,
  * direct transform/cut/connector gizmos, face painting, and floating object labels.
  */
 class OpenGLViewport(
@@ -89,7 +90,12 @@ class OpenGLViewport(
     private var twoFingerLastX = 0f
     private var twoFingerLastY = 0f
     private var twoFingerActive = false
-    private val touchSlopDp = ViewConfiguration.get(context).scaledTouchSlop / density
+    private val viewConfiguration = ViewConfiguration.get(context)
+    private val touchSlopDp = viewConfiguration.scaledTouchSlop / density
+    private data class MousePan(var last: Pt, var anchor: Vec3? = null, var dragging: Boolean = false)
+    private var mousePan: MousePan? = null
+    private var mouseTouchDown = false
+    private var suppressMouseGesture = false
     private var longPressRunnable: Runnable? = null
     private val resumeCallbacks = ArrayList<Runnable>()
     @Volatile private var disposed = false
@@ -104,6 +110,9 @@ class OpenGLViewport(
             super.onWindowVisibilityChanged(visibility)
             if (visibility == View.VISIBLE) {
                 scheduleResumeRedraw()
+            } else {
+                mousePan = null
+                mouseTouchDown = false
             }
         }
 
@@ -111,20 +120,27 @@ class OpenGLViewport(
             super.onWindowFocusChanged(hasWindowFocus)
             if (hasWindowFocus) {
                 scheduleResumeRedraw()
+            } else {
+                mousePan = null
+                mouseTouchDown = false
             }
         }
 
-        override fun onTouchEvent(event: MotionEvent): Boolean = handleTouch(event)
+        override fun onTouchEvent(event: MotionEvent): Boolean =
+            handleMousePan(event) || handleTouch(event)
+
+        override fun onHoverEvent(event: MotionEvent): Boolean =
+            handleMousePan(event) || super.onHoverEvent(event)
+
         override fun onGenericMotionEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_SCROLL) {
-                val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                if (vScroll != 0f) {
-                    val factor = if (vScroll > 0f) 1.12f else 1f / 1.12f
-                    synchronized(sceneLock) { scene.zoom(factor) }
-                    requestFrame()
+                val steps = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                if (steps.isFinite() && steps != 0f) {
+                    zoomAtPointer(toLogicalPt(event.x, event.y), steps)
                     return true
                 }
             }
+            if (handleMousePan(event)) return true
             if (event.actionButton == MotionEvent.BUTTON_SECONDARY ||
                 (event.buttonState and MotionEvent.BUTTON_SECONDARY) != 0
             ) {
@@ -135,6 +151,7 @@ class OpenGLViewport(
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             if (w > 0 && h > 0) {
+                mousePan = null
                 synchronized(sceneLock) {
                     scene.cancelMove()
                     scene.gizmo.cancel()
@@ -308,6 +325,9 @@ class OpenGLViewport(
         cancelPendingLongPress()
         gestureMode = GestureMode.NONE
         showingPlateMenu = false
+        pendingSelectedMove = false
+        twoFingerActive = false
+        mousePan = null
         synchronized(sceneLock) {
             scene.cancelPaint()
             scene.cancelMove()
@@ -329,11 +349,28 @@ class OpenGLViewport(
             result.success(null)
             return
         }
+        if (call.method == "zoomAtPointer") {
+            val args = call.arguments as? Map<*, *>
+            val x = (args?.get("x") as? Number)?.toFloat()
+            val y = (args?.get("y") as? Number)?.toFloat()
+            val scroll = (args?.get("scrollDeltaY") as? Number)?.toFloat()
+            if (x != null && y != null && scroll != null) {
+                // Flutter scales Android's wheel axis by the vertical scroll factor and sends dp.
+                zoomAtPointer(Pt(x, y), -scroll * density / viewConfiguration.scaledVerticalScrollFactor)
+            }
+            result.success(null)
+            return
+        }
         synchronized(sceneLock) {
             when (call.method) {
-                "setMesh" -> scene.update(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(), replaceMesh = true)
+                "setMesh", "setTransform" -> {
+                    mousePan = null
+                    scene.update(
+                        call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(),
+                        replaceMesh = call.method == "setMesh",
+                    )
+                }
                 "setPaintAnnotations" -> scene.updatePaintAnnotations(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>())
-                "setTransform" -> scene.update(call.arguments as? Map<*, *> ?: emptyMap<Any, Any>(), replaceMesh = false)
                 "setSelection" -> {
                     val sel = call.arguments as? Map<*, *>
                     scene.gizmo.cancel()
@@ -368,6 +405,7 @@ class OpenGLViewport(
                     }
                 }
                 "resetCamera" -> {
+                    mousePan = null
                     scene.cancelPaint()
                     scene.cancelMove()
                     scene.gizmo.cancel()
@@ -375,6 +413,7 @@ class OpenGLViewport(
                     scene.resetCamera()
                 }
                 "setCamera" -> {
+                    mousePan = null
                     scene.cancelPaint()
                     scene.cancelMove()
                     scene.gizmo.cancel()
@@ -455,6 +494,89 @@ class OpenGLViewport(
     private fun cancelPendingLongPress() {
         longPressRunnable?.let { mainHandler.removeCallbacks(it) }
         longPressRunnable = null
+    }
+
+    private fun zoomAtPointer(point: Pt, steps: Float) {
+        val changed = synchronized(sceneLock) { scene.zoomAt(point, logicalSize(), steps) }
+        if (changed) requestFrame()
+    }
+
+    private fun beginMousePan(event: MotionEvent, point: Pt) {
+        val cancel = MotionEvent.obtain(event)
+        try {
+            cancel.action = MotionEvent.ACTION_CANCEL
+            scaleDetector.onTouchEvent(cancel)
+            tapDetector.onTouchEvent(cancel)
+        } finally {
+            cancel.recycle()
+        }
+        if (gestureMode != GestureMode.NONE) cancelActiveInteractions()
+        suppressMouseGesture = true
+        mousePan = MousePan(point)
+    }
+
+    private fun handleMousePan(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+            (event.pointerCount == 0 || event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE)
+        ) return false
+        val middleHeld = (event.buttonState and MotionEvent.BUTTON_TERTIARY) != 0
+        val middleChanged = event.actionButton == MotionEvent.BUTTON_TERTIARY
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                mouseTouchDown = true
+                mousePan = null
+                suppressMouseGesture = false
+                if (!middleHeld) return false
+                beginMousePan(event, toLogicalPt(event.x, event.y))
+                return true
+            }
+            MotionEvent.ACTION_BUTTON_PRESS -> {
+                if (!middleChanged) return mousePan != null
+                if (mousePan == null) beginMousePan(event, toLogicalPt(event.x, event.y))
+                return true
+            }
+            MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (!middleChanged) return mousePan != null
+                // The platform view may still be receiving earlier moves through Flutter.
+                if (!mouseTouchDown) mousePan = null
+                return true
+            }
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_HOVER_MOVE -> {
+                if (!middleHeld) {
+                    if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+                        mousePan = null
+                        return suppressMouseGesture
+                    }
+                    if (!mouseTouchDown) mousePan = null
+                    return false
+                }
+                val point = toLogicalPt(event.x, event.y)
+                val pan = mousePan
+                if (pan == null) {
+                    beginMousePan(event, point)
+                } else if (point != pan.last) {
+                    val size = logicalSize()
+                    val changed = synchronized(sceneLock) {
+                        if (!pan.dragging) {
+                            pan.anchor = scene.panAnchor(pan.last, size)
+                            pan.dragging = true
+                        }
+                        scene.pan(pan.last, point, size, pan.anchor)
+                    }
+                    pan.last = point
+                    if (changed) requestFrame()
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val handled = suppressMouseGesture
+                mouseTouchDown = false
+                suppressMouseGesture = false
+                mousePan = null
+                return handled
+            }
+        }
+        return false
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {
