@@ -2,12 +2,15 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/toolpath.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
 import 'package:plate_studio/features/studio/toolpath_view.dart';
 
-Future<StudioController> preview(WidgetTester tester) async {
+const _previewCapture = ValueKey('toolpath-preview-capture');
+
+Future<StudioController> preview(WidgetTester tester, {Toolpath? path}) async {
   tester.view.physicalSize = const Size(1210, 834);
   tester.view.devicePixelRatio = 1;
   addTearDown(() {
@@ -15,25 +18,30 @@ Future<StudioController> preview(WidgetTester tester) async {
     tester.view.resetDevicePixelRatio();
   });
   final c = StudioController()
-    ..toolpath = Toolpath(
-      [
-        for (var i = 1; i <= 4; i++)
-          ToolpathLayer(i * .2, [
-            [100, 100, i * .2, 150, 100, i * .2, .4, 1, 0, 50],
-            [150, 100, i * .2, 150, 150, i * .2, .4, 1, 0, 50],
-          ]),
-      ],
-      60,
-      8,
-    )
-    ..previewLayer = 3;
+    ..toolpath =
+        path ??
+        Toolpath(
+          [
+            for (var i = 1; i <= 4; i++)
+              ToolpathLayer(i * .2, [
+                [100, 100, i * .2, 150, 100, i * .2, .4, 1, 0, 50],
+                [150, 100, i * .2, 150, 150, i * .2, .4, 1, 0, 50],
+              ]),
+          ],
+          60,
+          8,
+        )
+    ..previewLayer = path == null ? 3 : path.layers.length - 1;
   addTearDown(c.dispose);
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: ListenableBuilder(
-          listenable: c,
-          builder: (_, _) => ToolpathView(controller: c),
+        body: RepaintBoundary(
+          key: _previewCapture,
+          child: ListenableBuilder(
+            listenable: c,
+            builder: (_, _) => ToolpathView(controller: c),
+          ),
         ),
       ),
     ),
@@ -50,22 +58,28 @@ final canvasFinder = find.descendant(
 CustomPainter drawing(WidgetTester tester) =>
     tester.widget<CustomPaint>(canvasFinder).painter!;
 
-Future<void> orbit(WidgetTester tester, PointerDeviceKind kind) async {
+Future<void> orbit(
+  WidgetTester tester,
+  PointerDeviceKind kind, {
+  Offset delta = const Offset(90, 40),
+}) async {
   final gesture = await tester.startGesture(
     tester.getCenter(find.byType(InteractiveViewer)),
     kind: kind,
   );
   await gesture.moveBy(const Offset(35, 0));
   await tester.pump();
-  await gesture.moveBy(const Offset(90, 40));
+  await gesture.moveBy(delta);
   await tester.pump();
   await gesture.up();
   await tester.pumpAndSettle();
 }
 
-// Inspect the rendered pixels, so the regression checks actual lower layers
-// rather than just the selected slider value or a camera setting.
-Future<Set<int>> renderedColors(WidgetTester tester) async {
+// Match the role hues so shaded and anti-aliased extrusion pixels count.
+Future<Set<int>> _visibleRoleColors(
+  WidgetTester tester,
+  Set<int> palette,
+) async {
   return (await tester.runAsync(() async {
     final recorder = ui.PictureRecorder();
     drawing(tester).paint(Canvas(recorder), const Size(600, 600));
@@ -84,11 +98,264 @@ Future<Set<int>> renderedColors(WidgetTester tester) async {
     }
     image.dispose();
     picture.dispose();
-    return colors;
+    final visibleHues = colors
+        .map((rgb) => HSVColor.fromColor(Color(0xff000000 | rgb)))
+        .where((color) => color.saturation > .25)
+        .map((color) => color.hue)
+        .toSet();
+    return palette.where((rgb) {
+      final roleHue = HSVColor.fromColor(Color(0xff000000 | rgb)).hue;
+      return visibleHues.any((hue) => (hue - roleHue).abs() < 15);
+    }).toSet();
   }))!;
 }
 
+// Parallel roads of the same role, width, filament and speed.
+Toolpath _roads(
+  List<double> positions, {
+  bool split = false,
+  double z = .2,
+  double width = .4,
+}) {
+  final segments = <List<double>>[
+    for (final y in positions) ...[
+      [120, y, z, split ? 128 : 136, y, z, width, 1, 0, 50],
+      if (split) [128, y, z, 136, y, z, width, 1, 0, 50],
+    ],
+  ];
+  return Toolpath([ToolpathLayer(z, segments)], 1, segments.length);
+}
+
+Toolpath _parallelRoads(double spacing) =>
+    _roads([128 - spacing / 2, 128 + spacing / 2]);
+
+const _captureRatio = 2.0;
+const _roadChromaThreshold = 30;
+
+Future<List<int>> _renderedRoadChroma(WidgetTester tester) async {
+  final capture = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(_previewCapture),
+  );
+  final viewport = tester
+      .getRect(find.byType(InteractiveViewer))
+      .shift(-capture.localToGlobal(Offset.zero));
+  final x = (viewport.center.dx * _captureRatio).floor();
+  return (await tester.runAsync(() async {
+    final image = await capture.toImage(pixelRatio: _captureRatio);
+    try {
+      final bytes = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      return [
+        for (
+          var y = (viewport.top * _captureRatio).ceil();
+          y < (viewport.bottom * _captureRatio).floor();
+          y++
+        )
+          // Yellow extrusion gives the road profile strong positive chroma.
+          bytes.getUint8(4 * (y * image.width + x)) -
+              bytes.getUint8(4 * (y * image.width + x) + 2),
+      ];
+    } finally {
+      image.dispose();
+    }
+  }))!;
+}
+
+Future<List<int>> _zoomToRoads(
+  WidgetTester tester,
+  String mode, {
+  Offset? orbitDelta,
+}) async {
+  await tester.tap(find.widgetWithText(ChoiceChip, mode));
+  await tester.pumpAndSettle();
+  if (orbitDelta != null) {
+    await orbit(tester, PointerDeviceKind.touch, delta: orbitDelta);
+  }
+  final profile = await _renderedRoadChroma(tester);
+  final first = profile.indexWhere((value) => value > _roadChromaThreshold);
+  final last = profile.lastIndexWhere((value) => value > _roadChromaThreshold);
+  expect(
+    first,
+    greaterThanOrEqualTo(0),
+    reason: 'extrusion at the initial zoom',
+  );
+  final viewport = tester.getRect(find.byType(InteractiveViewer));
+  final anchor = Offset(
+    viewport.center.dx,
+    viewport.top + (first + last) / (2 * _captureRatio),
+  );
+  final mouse = TestPointer(41, PointerDeviceKind.mouse);
+  await tester.sendEventToBinding(mouse.hover(anchor));
+  await tester.sendEventToBinding(mouse.scroll(const Offset(0, -400)));
+  await tester.pumpAndSettle();
+  expect(
+    viewer(tester).transformationController!.value.getMaxScaleOnAxis(),
+    greaterThan(6),
+  );
+  return _renderedRoadChroma(tester);
+}
+
+List<({int start, int end})> _roadBands(List<int> profile) {
+  final bands = <({int start, int end})>[];
+  int? start;
+  for (var i = 0; i < profile.length; i++) {
+    if (profile[i] > _roadChromaThreshold) {
+      start ??= i;
+    } else if (start != null) {
+      bands.add((start: start, end: i));
+      start = null;
+    }
+  }
+  if (start != null) bands.add((start: start, end: profile.length));
+  return bands;
+}
+
 void main() {
+  final ios = TargetPlatformVariant({TargetPlatform.iOS});
+  for (final mode in ['Top view', '3D']) {
+    testWidgets('$mode projects the road width with the road spacing', (
+      tester,
+    ) async {
+      const spacing = 1.5;
+      await preview(tester, path: _parallelRoads(spacing));
+      final bands = _roadBands(
+        await _zoomToRoads(
+          tester,
+          mode,
+          orbitDelta: mode == '3D' ? const Offset(0, 150) : null,
+        ),
+      );
+      expect(bands, hasLength(2));
+      final (first, second) = (bands[0], bands[1]);
+      final projectedSpacing =
+          (second.start + second.end - first.start - first.end) / 2;
+      for (final band in bands) {
+        // A near-overhead view isolates the footprint. Its width and parallel
+        // road spacing scale together at the same projection and zoom.
+        expect(
+          (band.end - band.start) / projectedSpacing,
+          closeTo(.4 / spacing, .055),
+        );
+      }
+    }, variant: ios);
+
+    testWidgets('$mode shows the seam between adjacent same-color roads', (
+      tester,
+    ) async {
+      await preview(tester, path: _parallelRoads(.37));
+      final profile = await _zoomToRoads(tester, mode);
+      final bands = _roadBands(profile);
+      expect(bands, isNotEmpty);
+      final start = bands.first.start;
+      final span = bands.last.end - start;
+      expect(span, greaterThan(8));
+      List<int> across(double from, double to) => profile.sublist(
+        start + (span * from).floor(),
+        start + (span * to).ceil(),
+      );
+      final firstRoad = across(.12, .4).reduce(math.max);
+      final seam = across(.4, .6).reduce(math.min);
+      final secondRoad = across(.6, .88).reduce(math.max);
+      expect(math.min(firstRoad, secondRoad) - seam, greaterThan(14));
+    }, variant: ios);
+
+    testWidgets('$mode keeps a collinear extrusion continuous across moves', (
+      tester,
+    ) async {
+      final c = await preview(tester, path: _roads([128]));
+      final continuous = await _zoomToRoads(tester, mode);
+      final band = _roadBands(continuous).single;
+
+      c.toolpath = _roads([128], split: true);
+      c.setPreviewLayer(0);
+      await tester.pumpAndSettle();
+      final splitAtCenter = await _renderedRoadChroma(tester);
+      final margin = (band.end - band.start) ~/ 4;
+      final maximumDifference = [
+        for (var y = band.start + margin; y < band.end - margin; y++)
+          (continuous[y] - splitAtCenter[y]).abs(),
+      ].reduce(math.max);
+      expect(maximumDifference, lessThanOrEqualTo(12));
+    }, variant: ios);
+  }
+
+  testWidgets('3D shows the height of the extruded road at a shallow angle', (
+    tester,
+  ) async {
+    final thick = _roads([128], z: .3, width: .6);
+    final c = await preview(tester, path: thick);
+    await _zoomToRoads(tester, '3D');
+    await orbit(tester, PointerDeviceKind.touch, delta: const Offset(0, -150));
+    final thickBand = _roadBands(await _renderedRoadChroma(tester)).single;
+
+    // Keep the road's top and width fixed. A previous layer 0.1 mm below
+    // its top gives the visible extrusion a thinner cross section.
+    final previous = _roads([128], z: .2, width: .6);
+    c.toolpath = Toolpath([...previous.layers, ...thick.layers], 2, 2);
+    c.setPreviewRange(1, 1);
+    await tester.pumpAndSettle();
+    final thinBand = _roadBands(await _renderedRoadChroma(tester)).single;
+
+    expect(
+      thickBand.end - thickBand.start,
+      greaterThan((thinBand.end - thinBand.start) * 1.6),
+    );
+  }, variant: ios);
+
+  testWidgets('3D lights opposing flanks differently after orbiting', (
+    tester,
+  ) async {
+    await preview(tester, path: _roads([128], z: .3, width: .6));
+    await _zoomToRoads(tester, '3D');
+    await orbit(tester, PointerDeviceKind.touch, delta: const Offset(0, -150));
+
+    double meanFlankChroma(List<int> profile) {
+      final band = _roadBands(profile).single;
+      final margin = (band.end - band.start) ~/ 4;
+      final flank = profile.sublist(band.start + margin, band.end - margin);
+      expect(flank.length, greaterThanOrEqualTo(3));
+      return flank.reduce((a, b) => a + b) / flank.length;
+    }
+
+    final nearSide = meanFlankChroma(await _renderedRoadChroma(tester));
+    // Orbit about half a turn around the vertical axis at the same pitch.
+    await orbit(tester, PointerDeviceKind.touch, delta: const Offset(393, 0));
+    final farSide = meanFlankChroma(await _renderedRoadChroma(tester));
+    expect((nearSide - farSide).abs(), greaterThan(8));
+  }, variant: ios);
+
+  testWidgets('3D depth orders a narrow vertical move at a road crossing', (
+    tester,
+  ) async {
+    final c = await preview(
+      tester,
+      path: const Toolpath(
+        [
+          ToolpathLayer(.4, [
+            [120, 128, .4, 136, 128, .4, .7, 1, 0, 50],
+          ]),
+          ToolpathLayer(.8, [
+            [128, 128, .2, 128, 128, .8, .14, 2, 0, 50],
+          ]),
+        ],
+        1,
+        2,
+      ),
+    );
+    c.setPreviewRange(0, 0);
+    final alone = await _zoomToRoads(tester, '3D');
+    final horizontal = _roadBands(alone).single;
+
+    c.setPreviewRange(0, 1);
+    await tester.pumpAndSettle();
+    final crossing = await _renderedRoadChroma(tester);
+    // At the center column cyan pixels have negative red-minus-blue chroma.
+    // The thin riser should be visible in front of the thicker yellow road.
+    final foreground = crossing.sublist(horizontal.start, horizontal.end);
+    expect(foreground.where((chroma) => chroma < -20).length, greaterThan(1));
+  }, variant: ios);
+
   testWidgets(
     'range slider renders only layers between both inclusive handles',
     (tester) async {
@@ -120,24 +387,19 @@ void main() {
         final slider = tester.getRect(find.byType(RangeSlider));
         final bottom = Offset(slider.center.dx, slider.bottom - 24);
         final top = Offset(slider.center.dx, slider.top + 24);
-        expect((await renderedColors(tester)).intersection(palette), palette);
+        expect(await _visibleRoleColors(tester, palette), palette);
         expect(find.text('Layers 1–3 / 3'), findsOneWidget);
         await tester.dragFrom(bottom, slider.center - bottom, kind: kind);
         await tester.pumpAndSettle();
         expect(c.previewFirstLayer, 1);
         expect(c.previewLayer, 2);
-        expect((await renderedColors(tester)).intersection(palette), {
-          0x56c8e8,
-          0xbd83ea,
-        });
+        expect(await _visibleRoleColors(tester, palette), {0x56c8e8, 0xbd83ea});
         expect(find.text('Layers 2–3 / 3'), findsOneWidget);
         await tester.dragFrom(top, slider.center - top, kind: kind);
         await tester.pumpAndSettle();
         expect(c.previewFirstLayer, 1);
         expect(c.previewLayer, 1);
-        expect((await renderedColors(tester)).intersection(palette), {
-          0x56c8e8,
-        });
+        expect(await _visibleRoleColors(tester, palette), {0x56c8e8});
         // Both thumbs meet at one layer, then can be separated again.
         await tester.dragFrom(slider.center, top - slider.center, kind: kind);
         await tester.pumpAndSettle();
@@ -149,7 +411,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(c.previewFirstLayer, 0);
-        expect((await renderedColors(tester)).intersection(palette), palette);
+        expect(await _visibleRoleColors(tester, palette), palette);
       }
       expect(tester.takeException(), isNull);
     },

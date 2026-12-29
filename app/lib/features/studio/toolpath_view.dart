@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:plate_studio/l10n/strings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -10,6 +12,10 @@ import '../../domain/plate_layout.dart';
 import '../../domain/toolpath.dart';
 import 'studio_controller.dart';
 import 'layer_events_editor.dart';
+
+part 'toolpath_mesh.dart';
+
+typedef _PreviewDetail = ({double zoom, int column, int row});
 
 class ToolpathView extends StatefulWidget {
   final StudioController controller;
@@ -26,23 +32,25 @@ class _ToolpathViewState extends State<ToolpathView> {
   String colorMode = 'Line type';
   Toolpath? _lastToolpath;
   List<int> _usedExtruders = const [];
+  double _widestExtrusion = 0;
   final transform = TransformationController();
+  final _detail = ValueNotifier<_PreviewDetail>((zoom: 1.0, column: 0, row: 0));
   final _middleMouseGesture = EagerGestureRecognizer();
   int? _middleMousePointer;
   Matrix4? _pointerSignalTransform;
 
-  static List<int> _detectExtruders(Toolpath p) {
+  static (List<int>, double) _measureExtrusions(Toolpath p) {
     final seen = <int>{};
+    var widest = 0.0;
     for (final layer in p.layers) {
       for (final seg in layer.segments) {
         if (seg[7] >= 0) {
-          seen.add(seg[8].toInt());
-          if (seen.length >= 16) break;
+          if (seen.length < 16) seen.add(seg[8].toInt());
+          widest = math.max(widest, seg[6]);
         }
       }
-      if (seen.length >= 16) break;
     }
-    return seen.toList()..sort();
+    return (seen.toList()..sort(), widest);
   }
 
   void _startMousePan(PointerDownEvent event) {
@@ -106,9 +114,29 @@ class _ToolpathViewState extends State<ToolpathView> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    transform.addListener(_updateDetail);
+  }
+
+  void _updateDetail() {
+    final matrix = transform.value;
+    final zoom = matrix.getMaxScaleOnAxis();
+    final step = (math.log(zoom) * 2 / math.ln2).floor();
+    final detailZoom = math.pow(2, step / 2).toDouble();
+    final cell = _ExtrusionMesh.viewportCell / detailZoom;
+    _detail.value = (
+      zoom: detailZoom,
+      column: (-matrix.storage[12] / zoom / cell).floor(),
+      row: (-matrix.storage[13] / zoom / cell).floor(),
+    );
+  }
+
+  @override
   void dispose() {
     _middleMouseGesture.dispose();
     transform.dispose();
+    _detail.dispose();
     super.dispose();
   }
 
@@ -167,7 +195,9 @@ class _ToolpathViewState extends State<ToolpathView> {
     }
     if (!identical(p, _lastToolpath)) {
       _lastToolpath = p;
-      _usedExtruders = _detectExtruders(p);
+      final (used, widest) = _measureExtrusions(p);
+      _usedExtruders = used;
+      _widestExtrusion = widest;
       if (_usedExtruders.length > 1 ||
           c.layerEvents.any((event) => event.color != null)) {
         colorMode = 'Filament';
@@ -334,6 +364,8 @@ class _ToolpathViewState extends State<ToolpathView> {
                       c.printer.localBedShape,
                       c.printer.originX,
                       c.printer.originY,
+                      _detail,
+                      _widestExtrusion,
                       c.plates.length,
                       c.activePlate,
                       c.filamentColors,
@@ -371,9 +403,11 @@ class _ToolpathViewState extends State<ToolpathView> {
                           onInteractionUpdate: _updateInteraction,
                           minScale: minScale,
                           maxScale: maxScale,
-                          child: CustomPaint(
-                            size: constraints.biggest,
-                            painter: painter,
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              size: constraints.biggest,
+                              painter: painter,
+                            ),
                           ),
                         ),
                       ),
@@ -454,6 +488,7 @@ class _ToolpathViewState extends State<ToolpathView> {
 }
 
 class _Paths extends CustomPainter {
+  static const _spatialScale = .8;
   final Toolpath path;
   final int firstLayer, layer, plateCount, activePlate;
   final double width, depth, originX, originY;
@@ -463,6 +498,8 @@ class _Paths extends CustomPainter {
   final bool travel, spatial;
   final double yaw, pitch;
   final String mode;
+  final ValueListenable<_PreviewDetail> detail;
+  final double widestExtrusion;
   _Paths(
     this.path,
     this.firstLayer,
@@ -476,12 +513,14 @@ class _Paths extends CustomPainter {
     this.pitch,
     this.bedShape,
     this.originX,
-    this.originY, [
+    this.originY,
+    this.detail,
+    this.widestExtrusion, [
     this.plateCount = 1,
     this.activePlate = 0,
     this.filamentColors = const [],
     this.layerEvents = const [],
-  ]);
+  ]) : super(repaint: detail);
   static const colors = [
     Color(0xfff4a340),
     Color(0xffffd04d),
@@ -496,6 +535,22 @@ class _Paths extends CustomPainter {
     16,
     (i) => HSVColor.fromAHSV(1, 240 - (i / 15) * 240, .8, .95).toColor(),
   );
+
+  (int, Color) _style(List<double> v, Color? changedColor) {
+    final kind = v[7];
+    if (kind < 0) return (100, const Color(0xff60656d));
+    if (mode == 'Filament') {
+      final palette = filamentColors.isNotEmpty ? filamentColors : colors;
+      final index = v[8].toInt().abs() % palette.length;
+      return (200 + index, changedColor ?? palette[index]);
+    }
+    if (mode == 'Speed') {
+      final index = ((v[9] / 300).clamp(0.0, 1.0) * 15).round();
+      return (300 + index, _speedColors[index]);
+    }
+    final index = kind.toInt() % colors.length;
+    return (index, colors[index]);
+  }
 
   ({double s, double ox, double oy, double totalW, double totalD}) _layout(
     Size size,
@@ -523,7 +578,7 @@ class _Paths extends CustomPainter {
     final lay = _layout(size);
     final cosY = math.cos(yaw), sinY = math.sin(yaw);
     final sinP = math.sin(pitch);
-    final s3 = lay.s * .8;
+    final s3 = lay.s * _spatialScale;
     final cx = size.width / 2, cy = size.height * .6;
     final halfW = width / 2, halfD = depth / 2;
 
@@ -557,9 +612,10 @@ class _Paths extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final lay = _layout(size);
     final s = lay.s;
+    if (s <= 0) return;
     final cosY = math.cos(yaw), sinY = math.sin(yaw);
     final sinP = math.sin(pitch), cosP = math.cos(pitch);
-    final s3 = s * .8;
+    final s3 = s * _spatialScale;
     final cx = size.width / 2, cy = size.height * .6;
     final halfW = width / 2, halfD = depth / 2;
 
@@ -614,87 +670,180 @@ class _Paths extends CustomPainter {
     );
     final adx = activeOff[0], ady = activeOff[1];
 
-    // Batch segments per layer by color & quantized stroke width into Path
-    // objects so Z painter's order stays exact while cutting 60k+ drawLine calls
-    // down to a few batched drawPath calls per layer for fluid finger rotation.
+    final scale = spatial ? s3 : s;
+    final view = detail.value;
+    final zoom = view.zoom;
+    final minExtrusionWidth = .65 / (scale * zoom);
+    // Stroke in the bed plane so both the centerlines and their widths undergo
+    // the same projection, including the foreshortening at shallow angles.
+    final plane = spatial
+        ? (Matrix4.diagonal3Values(scale * cosY, -scale * cosY * sinP, 1)
+            ..setEntry(0, 1, -scale * sinY)
+            ..setEntry(1, 0, -scale * sinY * sinP))
+        : Matrix4.diagonal3Values(scale, -scale, 1);
+    // A Z change projects along the view's Y axis. Express it as an equivalent
+    // offset within the layer plane to retain ramps and spiral-vase moves.
+    final heightShiftX = spatial ? sinY * cosP / sinP : 0.0;
+    final heightShiftY = spatial ? cosY * cosP / sinP : 0.0;
+
+    // Batch by layer, color and width to preserve layer order and keep the
+    // number of draw calls independent of the number of segments in a batch.
     final linePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-    final batches = <int, (Color, double, Path)>{};
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final batches = <(int, int), _StrokeBatch>{};
     final eventColors = {
       if (mode == 'Filament')
         for (final event in layerEvents)
           if (event.color != null)
             event.height: FilamentPalette.parseHex(event.color),
     };
-    Color? changedColor;
+    final changedColors = <Color?>[];
     if (eventColors.isNotEmpty) {
-      for (var i = firstLayer - 1; i >= 0; i--) {
+      Color? changedColor;
+      for (var i = firstLayer - 1; i >= 0 && changedColor == null; i--) {
         changedColor = eventColors[LayerEvent.heightFor(path.layers[i].z)];
-        if (changedColor != null) break;
       }
-    }
-    for (var i = firstLayer; i <= layer; i++) {
-      batches.clear();
-      if (eventColors.isNotEmpty) {
+      for (var i = firstLayer; i <= layer; i++) {
         changedColor =
             eventColors[LayerEvent.heightFor(path.layers[i].z)] ?? changedColor;
+        changedColors.add(changedColor);
       }
-      final segs = path.layers[i].segments;
-      for (var k = 0; k < segs.length; k++) {
-        final v = segs[k];
-        final kind = v[7];
-        if (kind < 0 && !travel) continue;
-        final Color color;
-        final int colorId;
-        if (kind < 0) {
-          color = const Color(0xff60656d);
-          colorId = 100;
-        } else if (mode == 'Filament') {
-          final fPalette = filamentColors.isNotEmpty ? filamentColors : colors;
-          final idx = v[8].toInt().abs() % fPalette.length;
-          colorId = 200 + idx;
-          color = changedColor ?? fPalette[idx];
-        } else if (mode == 'Speed') {
-          final bucket = ((v[9] / 300).clamp(0.0, 1.0) * 15).round();
-          colorId = 300 + bucket;
-          color = _speedColors[bucket];
-        } else {
-          final idx = kind.toInt() % colors.length;
-          colorId = idx;
-          color = colors[idx];
+    }
+
+    Color? layerColor(int i) =>
+        changedColors.isEmpty ? null : changedColors[i - firstLayer];
+
+    final meshed = <int, Set<List<double>>>{};
+    _ExtrusionMesh? mesh;
+    final detailSize = zoom >= 2 ? 2.5 : 4.0;
+    if (spatial && widestExtrusion * s3 * zoom >= detailSize) {
+      final cell = _ExtrusionMesh.viewportCell / zoom;
+      final region = Rect.fromLTWH(
+        (view.column - 1) * cell,
+        (view.row - 1) * cell,
+        size.width / zoom + 3 * cell,
+        size.height / zoom + 3 * cell,
+      );
+      mesh = _ExtrusionMesh(
+        projectWithOffset(-originX, -originY, 0, adx, ady),
+        s3,
+        cosY,
+        sinY,
+        sinP,
+        cosP,
+        region,
+      );
+      // Spend the mesh budget on visible roads, starting at the selected top
+      // layer. Unmeshed segments retain the same batched overview rendering.
+      for (var i = layer; i >= firstLayer && mesh.hasRoom; i--) {
+        final currentLayer = path.layers[i];
+        final previousZ = i > 0 ? path.layers[i - 1].z : 0.0;
+        final layerHeight = currentLayer.z - previousZ;
+        final height = layerHeight > 0 ? layerHeight : .2;
+        final color = layerColor(i);
+        for (final move in currentLayer.segments) {
+          if (!mesh.hasRoom) break;
+          if (move[7] < 0 ||
+              move[6] <= 1e-6 ||
+              !mesh.intersectsViewport(move)) {
+            mesh.finishRoad();
+            continue;
+          }
+          final detailed = move[6] * s3 * zoom >= detailSize;
+          if (mesh.add(
+            move,
+            _style(move, color).$2,
+            height,
+            detailed: detailed,
+          )) {
+            meshed.putIfAbsent(i, Set<List<double>>.identity).add(move);
+          }
         }
-        final strokeW = math.max(.65, v[6] * s);
-        final widthBucket = (strokeW * 4).round();
-        final batchKey = (colorId << 10) ^ widthBucket;
-        final entry = batches.putIfAbsent(
-          batchKey,
-          () => (color, strokeW, Path()),
-        );
-        final p0 = projectWithOffset(
-          v[0] - originX,
-          v[1] - originY,
-          v[2],
-          adx,
-          ady,
-        );
-        final p1 = projectWithOffset(
-          v[3] - originX,
-          v[4] - originY,
-          v[5],
-          adx,
-          ady,
-        );
-        entry.$3
-          ..moveTo(p0.dx, p0.dy)
-          ..lineTo(p1.dx, p1.dy);
+        mesh.finishRoad();
       }
+    }
+
+    final travelOverlay = <_StrokeBatch>[];
+    for (var i = firstLayer; i <= layer; i++) {
+      batches.clear();
+      final currentLayer = path.layers[i];
+      final changedColor = layerColor(i);
+      final rendered = meshed[i];
+      for (final v in currentLayer.segments) {
+        if (rendered != null && rendered.contains(v)) continue;
+        final isTravel = v[7] < 0;
+        if (isTravel && !travel) continue;
+        final (colorId, color) = _style(v, changedColor);
+        final strokeWidth = isTravel
+            ? math.max(.65, v[6] * s)
+            : math.max(minExtrusionWidth, v[6]);
+        // Extrusion widths are in millimeters, and the travel overlay uses
+        // scene pixels to retain its visibility at any camera angle.
+        final widthBucket = (strokeWidth * (isTravel ? 4 : 40)).round();
+        final entry = batches.putIfAbsent((
+          colorId,
+          widthBucket,
+        ), () => _StrokeBatch(color, strokeWidth, isTravel));
+        if (isTravel) {
+          final p0 = projectWithOffset(
+            v[0] - originX,
+            v[1] - originY,
+            v[2],
+            adx,
+            ady,
+          );
+          final p1 = projectWithOffset(
+            v[3] - originX,
+            v[4] - originY,
+            v[5],
+            adx,
+            ady,
+          );
+          entry.add(p0.dx, p0.dy, p1.dx, p1.dy);
+        } else {
+          final z0 = v[2] - currentLayer.z;
+          final z1 = v[5] - currentLayer.z;
+          entry.add(
+            v[0] + z0 * heightShiftX,
+            v[1] + z0 * heightShiftY,
+            v[3] + z1 * heightShiftX,
+            v[4] + z1 * heightShiftY,
+          );
+        }
+      }
+
+      if (batches.isEmpty) continue;
+      final origin = projectWithOffset(
+        -originX,
+        -originY,
+        currentLayer.z,
+        adx,
+        ady,
+      );
+      plane.setTranslationRaw(origin.dx, origin.dy, 0);
+      canvas.save();
+      canvas.transform(plane.storage);
       for (final entry in batches.values) {
-        linePaint
-          ..color = entry.$1
-          ..strokeWidth = entry.$2;
-        canvas.drawPath(entry.$3, linePaint);
+        if (entry.isTravel) {
+          if (meshed.isNotEmpty) {
+            travelOverlay.add(entry);
+            continue;
+          }
+          canvas.restore();
+          entry.draw(canvas, linePaint, 0);
+          canvas.save();
+          canvas.transform(plane.storage);
+        } else {
+          entry.draw(canvas, linePaint, entry.width * scale * zoom);
+        }
       }
+      canvas.restore();
+    }
+    mesh?.draw(canvas);
+    for (final entry in travelOverlay) {
+      entry.draw(canvas, linePaint, 0);
     }
   }
 
@@ -721,4 +870,61 @@ class _Paths extends CustomPainter {
         bedShape.length,
         (i) => i,
       ).any((i) => !listEquals(old.bedShape[i], bedShape[i]));
+}
+
+class _StrokeBatch {
+  _StrokeBatch(this.color, this.width, this.isTravel);
+
+  final Color color;
+  final double width;
+  final bool isTravel;
+  final _path = Path();
+  double _startX = 0, _startY = 0, _endX = 0, _endY = 0;
+  bool _pending = false;
+
+  void add(double startX, double startY, double endX, double endY) {
+    // Sharing a contour gives connected moves round joins and one continuous
+    // shaded surface along the road.
+    if (!_pending || _endX != startX || _endY != startY) {
+      _commitLine();
+      _path.moveTo(startX, startY);
+      _startX = startX;
+      _startY = startY;
+    } else {
+      final dx = startX - _startX, dy = startY - _startY;
+      final nextX = endX - startX, nextY = endY - startY;
+      if (dx * nextY != dy * nextX || dx * nextX + dy * nextY < 0) {
+        _commitLine();
+        _startX = startX;
+        _startY = startY;
+      }
+    }
+    _endX = endX;
+    _endY = endY;
+    _pending = true;
+  }
+
+  void _commitLine() {
+    if (_pending) _path.lineTo(_endX, _endY);
+    _pending = false;
+  }
+
+  void draw(Canvas canvas, Paint paint, double apparentWidth) {
+    _commitLine();
+    paint.strokeWidth = width;
+    final shaded = apparentWidth >= 1.6;
+    if (shaded) {
+      paint.color = Color.lerp(color, const Color(0xff17191c), .56)!;
+      canvas.drawPath(_path, paint);
+      paint.strokeWidth = width * .74;
+    }
+    paint.color = color;
+    canvas.drawPath(_path, paint);
+    if (apparentWidth >= 4) {
+      paint
+        ..strokeWidth = width * .24
+        ..color = Color.lerp(color, const Color(0xffffffff), .22)!;
+      canvas.drawPath(_path, paint);
+    }
+  }
 }

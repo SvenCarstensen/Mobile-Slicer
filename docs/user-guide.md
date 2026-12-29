@@ -111,6 +111,10 @@ Cuts outside model bounds, overlapping dowels, and sockets outside the bounds di
 
 Preview opens in 3D after slicing or G-code import. Drag with a finger/Pencil to rotate the bed and toolpaths, pinch to zoom. **Top view** switches to flat panning; **3D** returns to rotation. **Reset view** restores the starting perspective and zoom without changing layer selection.
 
+Zoom in on a layer in **3D** to see the lit tops and sides of individual extrusion paths. Rotate the view to inspect where adjacent paths meet.
+
+![Shaded infill and perimeter paths on the first layer of a 32 mm square, captured on an iPad Pro simulator](images/10-shaded-toolpaths-ipad.png)
+
 The vertical slider has two handles. The lower handle selects the first visible layer, the upper handle the last; both are included. The full range shows the complete model. Moving the handles together shows one layer; they can be separated again. A one-layer result remains visible with the slider disabled. Layers outside the range are hidden, and selected layers retain full color. The layer and Z ranges are shown. Camera changes do not alter the range, and preview changes do not alter the model or print file.
 
 ### Pauses and manual filament changes
