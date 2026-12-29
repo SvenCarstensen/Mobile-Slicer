@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:plate_studio/services/remote_engine.dart';
+import 'package:plate_studio/services/slicing_server_settings.dart';
 import 'package:plate_studio/services/workspace_engine.dart';
 import 'package:plate_studio/domain/mesh.dart';
 import 'package:plate_studio/domain/scene.dart';
@@ -106,7 +107,9 @@ void main() {
       }
       await expectLater(
         run('cut', {'path': raw['path'], 'z': -1.0}),
-        Platform.isIOS ? throwsA(isA<RemoteEngineError>()) : throwsStateError,
+        Platform.isIOS && SlicingServerSettings.instance.useRemote
+            ? throwsA(isA<RemoteEngineError>())
+            : throwsStateError,
       );
     },
     timeout: const Timeout(Duration(minutes: 3)),

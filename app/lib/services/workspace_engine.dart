@@ -14,9 +14,11 @@ class WorkspaceEngine {
     if (Platform.isIOS) {
       final settings = SlicingServerSettings.instance;
       await settings.load();
-      return RemoteEngine(
-        settings.config ?? (throw serverRequired),
-      ).workspace(request);
+      if (settings.useRemote) {
+        return RemoteEngine(
+          settings.config ?? (throw serverRequired),
+        ).workspace(request);
+      }
     }
     return _dispatch(jsonEncode(request));
   }

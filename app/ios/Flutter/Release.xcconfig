@@ -2,4 +2,4 @@
 
 // Dart resolves these symbols by name after the archive's install-time strip.
 // Keep dyld's imports and references as well as the explicit Flutter ABI.
-STRIPFLAGS = $(inherited) -u -r -s "$(SRCROOT)/Runner/FlutterFFI.exports"
+STRIPFLAGS = $(inherited) -u -r -s "$(SRCROOT)/Runner/NativeEngineFFI.exports"

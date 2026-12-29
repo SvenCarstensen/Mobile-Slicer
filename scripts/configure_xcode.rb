@@ -1,7 +1,8 @@
 #!/usr/bin/env ruby
 require 'xcodeproj'
 root = File.expand_path('..', __dir__)
-ffi_exports = File.readlines(File.join(root, 'app/ios/Runner/FlutterFFI.exports'), chomp: true)
+ffi_exports = File.readlines(File.join(root, 'app/ios/Runner/NativeEngineFFI.exports'), chomp: true)
+engine_exports, tls_exports = ffi_exports.partition { |name| name.start_with?('_bs_') }
 project = Xcodeproj::Project.open(File.join(root, 'app/ios/Runner.xcodeproj'))
 runner = project.targets.find { |t| t.name == 'Runner' }
 group = project.main_group.find_subpath('Runner', false)
@@ -30,11 +31,13 @@ runner.build_configurations.each do |config|
     config.build_settings['DEVELOPMENT_TEAM[sdk=iphoneos*]'] = '$(BAMBU_SIGNING_TEAM)'
     config.build_settings['PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]'] = '$(BAMBU_PROVISIONING_PROFILE)'
   end
-  unless ffi_exports.empty?
-    config.build_settings['OTHER_LDFLAGS'] = ['$(inherited)', '"$(PROJECT_DIR)/PrinterTLS/$(PLATFORM_NAME)/libPrinterTLS.a"',
-      "-Wl,-u,#{ffi_exports.join(',-u,')}",
-      '-lc++', '-lz', '-lexpat', '-liconv', '-framework', 'ModelIO', '-framework', 'CoreText', '-framework', 'Accelerate']
-  end
+  config.build_settings['OTHER_LDFLAGS'] = ['$(inherited)',
+    '"$(PROJECT_DIR)/NativeEngine/$(PLATFORM_NAME)/libMobileSlicerEngine.a"',
+    "-Wl,-u,#{engine_exports.join(',-u,')}",
+    '-Wl,-unexported_symbol,_bs_engine_mutex',
+    '"$(PROJECT_DIR)/PrinterTLS/$(PLATFORM_NAME)/libPrinterTLS.a"',
+    "-Wl,-u,#{tls_exports.join(',-u,')}",
+    '-lc++', '-lz', '-lexpat', '-liconv', '-framework', 'ModelIO', '-framework', 'CoreText', '-framework', 'Accelerate']
 end
 project.targets.find { |t| t.name == 'RunnerTests' }&.build_configurations&.each do |config|
   config.build_settings['PRODUCT_BUNDLE_IDENTIFIER'] = 'de.appcreation.mobileslicer.RunnerTests'

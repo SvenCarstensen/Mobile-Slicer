@@ -1,6 +1,6 @@
 # Desktop workflow comparison and validation history
 
-**Architecture update.** iPad uses [self-hosted processing](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) for the workspace. Android supports local and remote slicing. Both now use a shared Bambu LAN client. Bambu account sign-in, linked-printer status, and cloud history were removed on both platforms. The independent iPad client provisions printer certificates on first use, and community builds include them. Plugin and account references in the dated validation sections below describe earlier builds. [Printer networking](printer-networking.md).
+**Architecture update.** iPad and Android support on-device slicing and optional [self-hosted processing](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md). Both now use a shared Bambu LAN client. Bambu account sign-in, linked-printer status, and cloud history were removed on both platforms. The independent iPad client provisions printer certificates on first use, and community builds include them. Plugin and account references in the dated validation sections below describe earlier builds. [Printer networking](printer-networking.md).
 
 The current engine is **OrcaSlicer 2.5.4** at commit `74449c73`. The comparison below is the historical Bambu-based baseline, as of December 4, 2026. The baseline is the bundled desktop source at `cf1945fdbcd4b12545b6c32d6d1bc220a032834e` (02.09.02.62), not an unchecked later release. The iPad app still **does not have complete desktop feature parity**.
 
@@ -143,6 +143,6 @@ Validation: `flutter analyze` reported no issues; 75 unit/widget tests, the docu
 
 ## Reproduction
 
-Follow the [validation instructions](../README.md#validation). For the community iPad suite, start an isolated Docker service and run `integration_test/orca_regression_test.dart` with the test connection parameters. That suite includes the geometry, cutting, model editing and drying tests. The Android regression suite uses local slicing. The dedicated remote suite runs on both platforms. Device tests simulate telemetry and use local endpoints.
+Follow the [validation instructions](../README.md#validation). Run `integration_test/orca_regression_test.dart` on a fresh local-capable iPad simulator to use the bundled engine. To run it against Docker, start an isolated service and supply the test connection parameters. That suite includes the geometry, cutting, model editing and drying tests. The Android regression suite uses local slicing. The dedicated remote suite runs on both platforms. Device tests simulate telemetry and use local endpoints.
 
 Documentation screenshots use `app/integration_test/documentation_screenshots_test.dart` with `--dart-define=CAPTURE_NATIVE=true` and `scripts/capture_simulator.py`. They capture the actual simulator compositor, including the native Metal view, and use only a local demonstration model. The capture workflow does not connect to a printer.

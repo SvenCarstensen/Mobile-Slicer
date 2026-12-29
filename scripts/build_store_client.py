@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify the independent Mobile Slicer iOS client in a clean staging tree."""
+"""Build the local-capable iPad app, or its independent remote-only edition."""
 
 import argparse
 import fcntl
@@ -13,6 +13,7 @@ import plistlib
 import re
 import shutil
 import stat
+import sys
 import subprocess
 import tempfile
 from xml.parsers.expat import ExpatError
@@ -24,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "app"
 STAGING = ROOT / "Build/independent-client"
 STORE_BUILD_NUMBER = "18"
+LOCAL_BUILD_NUMBER = "19"
 CLIENT_BUNDLE_IDENTIFIER = "de.appcreation.mobileslicer"
 APP_STORE_EXPORT_METHODS = ("app-store", "app-store-connect")
 VERSION_LINE = re.compile(r"(?m)^version: (\d+\.\d+\.\d+)\+\d+$")
@@ -180,9 +182,8 @@ def runner_configurations(project):
 def configure_xcode(project):
     runner = runner_configurations(read_xcode_project(project))
     lines = project.read_text().splitlines(keepends=True)
-    source = "".join(
-        line for line in lines if "libPlateNetwork.a" not in line and "-Wl,-u,_bs_" not in line
-    )
+    local_flags = ("libPlateNetwork.a", "libMobileSlicerEngine.a", "-Wl,-u,_bs_", "-Wl,-unexported_symbol,_bs_")
+    source = "".join(line for line in lines if not any(flag in line for flag in local_flags))
     for key, settings in runner.items():
         pattern = rf"(?ms)(^\t\t{key}\b.*?^\t\t\tbuildSettings = \{{\n)(.*?)(^\t\t\t\}};)"
         match = re.search(pattern, source)
@@ -213,46 +214,65 @@ def portable_field_digest():
     return digest
 
 
-def store_version(pubspec_text):
+def store_version(pubspec_text, *, independent=True):
     versions = VERSION_LINE.findall(pubspec_text)
     if len(versions) != 1:
         raise ValueError("Expected one version in pubspec.yaml with a numeric iOS build number")
-    return versions[0], STORE_BUILD_NUMBER
+    return versions[0], STORE_BUILD_NUMBER if independent else LOCAL_BUILD_NUMBER
 
 
-def configure_pubspec(pubspec, *, integration_tests):
+def configure_pubspec(pubspec, *, integration_tests, independent=True):
     contents = pubspec.read_text()
-    version, build_number = store_version(contents)
+    version, build_number = store_version(contents, independent=independent)
     contents = VERSION_LINE.sub(f"version: {version}+{build_number}", contents)
     if not integration_tests:
         contents, count = INTEGRATION_TEST_DEPENDENCY.subn("", contents)
         if count != 1:
             raise ValueError("Expected one SDK integration_test dependency in pubspec.yaml")
-    assets = "  assets:\n" + "".join(f"    - {asset.as_posix()}\n" for asset in sorted(ASSETS))
-    contents, count = re.subn(r"(?m)^  assets:\n(?:^    - [^\n]+\n)+", assets, contents)
-    if count != 1:
-        raise ValueError("Expected one Flutter assets list in pubspec.yaml")
+    if independent:
+        assets = "  assets:\n" + "".join(f"    - {asset.as_posix()}\n" for asset in sorted(ASSETS))
+        contents, count = re.subn(r"(?m)^  assets:\n(?:^    - [^\n]+\n)+", assets, contents)
+        if count != 1:
+            raise ValueError("Expected one Flutter assets list in pubspec.yaml")
     pubspec.write_text(contents)
     return version, build_number
 
 
-def stage_sources(destination, *, integration_tests=False):
-    if __package__:
-        from .stage_independent import isolate_client
-    else:
-        from stage_independent import isolate_client
-
-    digest = portable_field_digest()
+def stage_sources(destination, *, integration_tests=False, independent=True):
     tracked = run("git", "ls-files", "-z", "--", "app/lib", "app/ios", capture=True).stdout
     files = {Path(os.fsdecode(path)).relative_to("app") for path in tracked.split(b"\0") if path}
     for path in sorted({path for path in files if is_source(path)} | STORE_SOURCES | ASSETS | {
         Path("pubspec.yaml"), Path("pubspec.lock"), Path("LICENSE"), Path("NOTICE.md"),
     }):
         copy_source(path, destination)
+    if not independent:
+        copy_source(Path("assets/trust/bambu-roots.pem"), destination)
+        copy_source(Path("ios/Runner/NativeEngineFFI.exports"), destination)
     if integration_tests:
-        for path in INTEGRATION_TEST_SOURCES:
+        tests = INTEGRATION_TEST_SOURCES
+        if not independent:
+            tracked_tests = run("git", "ls-files", "-z", "--", "app/integration_test/*.dart", capture=True).stdout
+            tests = (*tests, *(Path(os.fsdecode(path)).relative_to("app")
+                               for path in tracked_tests.split(b"\0") if path))
+        for path in set(tests):
             copy_source(path, destination)
 
+    version, build_number = configure_pubspec(
+        destination / "pubspec.yaml", integration_tests=integration_tests, independent=independent,
+    )
+    preferences = destination / "lib/features/studio/app_preferences.dart"
+    contents, count = re.subn(
+        r"(?m)^const appVersion = '[^'\n]*';$",
+        f"const appVersion = '{version} ({build_number})';",
+        preferences.read_text(),
+    )
+    if count != 1:
+        raise ValueError("Expected one appVersion declaration in app_preferences.dart")
+    preferences.write_text(contents)
+    if not independent:
+        return
+
+    digest = portable_field_digest()
     (destination / GENERATED_PRINTERS).write_text(
         "part of 'print_settings.dart';\n\nconst _allPrinters = <PrinterProfile>[];\n"
     )
@@ -266,18 +286,15 @@ def stage_sources(destination, *, integration_tests=False):
         "const bool storeClient = true;\n"
         f"const String editionLicenses = '''{STORE_ATTRIBUTION}''';\n"
     )
-    version, build_number = configure_pubspec(destination / "pubspec.yaml", integration_tests=integration_tests)
-    preferences = destination / "lib/features/studio/app_preferences.dart"
-    contents, count = re.subn(
-        r"(?m)^const appVersion = '[^'\n]*';$",
-        f"const appVersion = '{version} ({build_number})';",
-        preferences.read_text(),
-    )
-    if count != 1:
-        raise ValueError("Expected one appVersion declaration in app_preferences.dart")
-    preferences.write_text(contents)
     configure_xcode(destination / NATIVE_PROJECT)
+    release = destination / "ios/Flutter/Release.xcconfig"
+    release.write_text(release.read_text().replace("NativeEngineFFI.exports", "FlutterFFI.exports"))
     (destination / "ios/Runner/Runner-Bridging-Header.h").write_text('#import "GeneratedPluginRegistrant.h"\n')
+
+    if __package__:
+        from .stage_independent import isolate_client
+    else:
+        from stage_independent import isolate_client
 
     isolate_client(destination)
 
@@ -359,14 +376,14 @@ def verify_binary_content(path, bundle, fingerprints):
         raise ValueError(f"An excluded field key was found in {relative}")
 
 
-def verify_bundle(bundle, stage, platform, *, signed):
+def verify_metadata(bundle, platform, *, independent):
     metadata = plistlib.loads((bundle / "Info.plist").read_bytes())
     if metadata["CFBundleSupportedPlatforms"] != [platform]:
         raise ValueError(f"Expected a {platform} app bundle")
     device_family = metadata.get("UIDeviceFamily")
     if device_family != [2] or type(device_family[0]) is not int:
         raise ValueError("Expected an iPad-only client with UIDeviceFamily [2]")
-    expected_version = store_version((SOURCE / "pubspec.yaml").read_text())
+    expected_version = store_version((SOURCE / "pubspec.yaml").read_text(), independent=independent)
     actual_version = (metadata["CFBundleShortVersionString"], metadata["CFBundleVersion"])
     if actual_version != expected_version:
         raise ValueError(f"Expected Store version {expected_version[0]} ({expected_version[1]})")
@@ -380,33 +397,43 @@ def verify_bundle(bundle, stage, platform, *, signed):
         if not isinstance(description, str) or not description.strip():
             raise ValueError(f"Expected a non-empty purpose string for {key}")
     executable = bundle / metadata["CFBundleExecutable"]
-    inspected = set()
-    fingerprints = read_field_fingerprints()
+    if platform == "iPhoneOS" and any(bundle.rglob("kernel_blob.bin")):
+        raise ValueError("Unexpected debug kernel in a device release")
+    return executable
+
+
+def binary_inputs(bundle, *, signed, allowed_root=None):
     for path in bundle.rglob("*"):
-        if path.is_symlink() or path.suffix.lower() in NATIVE_ARCHIVES | CREDENTIAL_SUFFIXES:
+        if path.is_symlink() or (path.suffix.lower() in NATIVE_ARCHIVES | CREDENTIAL_SUFFIXES
+                                 and path != allowed_root):
             raise ValueError(f"Unexpected file in client bundle: {path.relative_to(bundle)}")
         if path.suffix == ".mobileprovision" and (not signed or path != bundle / "embedded.mobileprovision"):
             raise ValueError(f"Unexpected provisioning profile: {path.relative_to(bundle)}")
         if not path.is_file():
             continue
-        if path.name in DART_SNAPSHOTS:
-            verify_binary_content(path, bundle, fingerprints)
         with path.open("rb") as file:
             magic = file.read(8)
         if magic == b"!<arch>\n":
             raise ValueError(f"Unexpected static library: {path.relative_to(bundle)}")
-        if magic[:4] not in MACHO_MAGIC:
+        if magic[:4] in MACHO_MAGIC or path.name in DART_SNAPSHOTS:
+            yield path
+
+
+def verify_bundle(bundle, stage, platform, *, signed):
+    executable = verify_metadata(bundle, platform, independent=True)
+    inspected = set()
+    fingerprints = read_field_fingerprints()
+    for path in binary_inputs(bundle, signed=signed):
+        verify_binary_content(path, bundle, fingerprints)
+        if path.name in DART_SNAPSHOTS:
             continue
         symbols = run("xcrun", "nm", "-arch", "all", str(path), capture=True).stdout
         if re.search(rb"(?<!\S)_bs_\w+", symbols):
             raise ValueError(f"Unexpected native bridge symbols: {path.relative_to(bundle)}")
-        verify_binary_content(path, bundle, fingerprints)
         inspected.add(path)
     app_binary = bundle / "Frameworks/App.framework/App"
     if not {executable, app_binary} <= inspected:
         raise ValueError("Missing Mach-O application executable or Flutter App framework")
-    if platform == "iPhoneOS" and any(bundle.rglob("kernel_blob.bin")):
-        raise ValueError("Unexpected debug kernel in a device release")
     if platform == "iPhoneOS":
         if __package__:
             from .verify_ios_archive import verify_printer_exports
@@ -417,7 +444,49 @@ def verify_bundle(bundle, stage, platform, *, signed):
     print(f"Verified the client assets and {len(inspected)} Mach-O files in {bundle}")
 
 
-def verify_ipa(ipa, stage):
+def verify_local_bundle(bundle, stage, platform, *, signed):
+    if __package__:
+        from .verify_ios_archive import verify_local_exports
+    else:
+        from verify_ios_archive import verify_local_exports
+
+    executable = verify_metadata(bundle, platform, independent=False)
+    # Xcode can put Runner's code in a companion dylib for simulator debugging.
+    debug_dylib = executable.with_name(executable.name + ".debug.dylib")
+    if not executable.is_file():
+        raise ValueError("Missing iPad app executable")
+    verify_local_exports(debug_dylib if platform == "iPhoneSimulator" and debug_dylib.is_file() else executable)
+    if not (bundle / "Frameworks/App.framework/App").is_file():
+        raise ValueError("Missing compiled Flutter app")
+    assets, = bundle.rglob("flutter_assets")
+    root = Path("assets/trust/bambu-roots.pem")
+    for path in binary_inputs(bundle, signed=signed, allowed_root=assets / root):
+        data = path.read_bytes()
+        if any(marker in data for marker in (b"FLTIntegrationTestRunner", b"plugins.flutter.io/integration_test")):
+            raise ValueError(f"Integration-test code found in production bundle: {path.name}")
+    profiles = assets / "assets/profiles"
+    catalog = json.loads((profiles / "catalog.json").read_bytes())
+    if not catalog["machines"] or not catalog["vendors"]:
+        raise ValueError("Empty bundled printer catalog")
+    required = {f"{machine['id']}.json" for machine in catalog["machines"]}
+    required.update(vendor["path"] for vendor in catalog["vendors"])
+    for filename in required:
+        if Path(filename).name != filename or not (profiles / filename).is_file():
+            raise ValueError(f"Missing bundled preset: {filename}")
+    for relative in (
+        *ASSETS, root, Path("assets/profiles/sources.json"),
+        *(Path("assets/licenses") / name for name in (
+            "OrcaSlicer-AGPL-3.0.txt", "BambuStudio-AGPL-3.0.txt", "Native-Dependencies.txt",
+        )),
+    ):
+        if not (assets / relative).is_file():
+            raise ValueError(f"Missing bundled asset: {relative}")
+        if (stage / relative).is_file() and not filecmp.cmp(assets / relative, stage / relative, shallow=False):
+            raise ValueError(f"Bundled asset differs from the staged copy: {relative}")
+    print(f"Verified the local engine and {len(required)} bundled preset files in {bundle}")
+
+
+def verify_ipa(ipa, stage, verifier=None):
     with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(ipa) as archive:
         members = set()
         for member in archive.infolist():
@@ -429,7 +498,7 @@ def verify_ipa(ipa, stage):
             members.add(path)
         archive.extractall(directory)
         bundle, = (Path(directory) / "Payload").glob("*.app")
-        verify_bundle(bundle, stage, "iPhoneOS", signed=True)
+        (verifier or verify_bundle)(bundle, stage, "iPhoneOS", signed=True)
         run("codesign", "--verify", "--deep", "--strict", str(bundle))
         verify_distribution_entitlements(bundle)
 
@@ -490,22 +559,24 @@ def local_export_flags(export_options_plist):
 
 def build(args, stage):
     flutter = "flutter", "--suppress-analytics"
+    defines = [STORE_DEFINE] if args.independent else []
+    verifier = verify_bundle if args.independent else verify_local_bundle
     resolve_production_packages(flutter, stage)
     if args.ipa:
         command = [
-            *flutter, "build", "ipa", "--release", "--no-pub", STORE_DEFINE,
+            *flutter, "build", "ipa", "--release", "--no-pub", *defines,
             *local_export_flags(args.export_options_plist),
         ]
         run(*command, cwd=stage)
         archive, = (stage / "build/ios/archive").glob("*.xcarchive")
         bundle, = (archive / "Products/Applications").glob("*.app")
-        verify_bundle(bundle, stage, "iPhoneOS", signed=True)
+        verifier(bundle, stage, "iPhoneOS", signed=True)
         ipa, = (stage / "build/ios/ipa").glob("*.ipa")
-        verify_ipa(ipa, stage)
+        verify_ipa(ipa, stage, verifier)
         print(f"Verified local App Store distribution IPA: {ipa}")
         return
 
-    command = [*flutter, "build", "ios", "--no-pub", STORE_DEFINE]
+    command = [*flutter, "build", "ios", "--no-pub", *defines]
     if args.device:
         command.append("--release")
         if args.no_codesign:
@@ -516,7 +587,7 @@ def build(args, stage):
         platform = "iphonesimulator"
     run(*command, cwd=stage)
     bundle, = (stage / f"build/ios/{platform}").glob("*.app")
-    verify_bundle(
+    verifier(
         bundle, stage, "iPhoneOS" if args.device else "iPhoneSimulator",
         signed=args.device and not args.no_codesign,
     )
@@ -533,7 +604,17 @@ def main():
     mode.add_argument("--verify-ipa", type=Path, help="Verify a local signed App Store distribution IPA.")
     parser.add_argument("--no-codesign", action="store_true", help="Skip signing when used with --device.")
     parser.add_argument("--export-options-plist", type=Path, help="Local Xcode export options for --ipa.")
+    parser.add_argument("--independent", action="store_true", help="Build the remote-only iPad edition.")
+    parser.add_argument("--core", type=Path, help="Local checkout of the pinned Core for on-device slicing.")
+    parser.add_argument("--jobs", type=int, default=4, help="Parallel jobs for native preparation.")
+    parser.add_argument("--reuse-native", action="store_true", help="Reuse a previously verified Core build for this SDK.")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    if args.independent and (args.core or args.reuse_native):
+        parser.error("--core and --reuse-native are only used for local-capable builds")
+    if args.reuse_native and (args.stage_only or args.verify_ipa):
+        parser.error("--reuse-native requires a build that stages native libraries")
     if args.no_codesign and not args.device:
         parser.error("--no-codesign requires --device")
     if args.export_options_plist and not args.ipa:
@@ -541,23 +622,35 @@ def main():
 
     try:
         if args.verify_ipa:
-            verify_ipa(args.verify_ipa, SOURCE)
+            verify_ipa(args.verify_ipa, SOURCE, verify_bundle if args.independent else verify_local_bundle)
             print(f"Verified local App Store distribution IPA: {args.verify_ipa}")
             return
-        if STAGING.resolve() != STAGING:
+        staging = STAGING if args.independent else ROOT / "Build/ipad-local"
+        if staging.resolve() != staging:
             raise ValueError("The client staging directory must not be a symlink")
-        STAGING.mkdir(parents=True, exist_ok=True)
-        lock_descriptor = os.open(STAGING / ".build.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        staging.mkdir(parents=True, exist_ok=True)
+        lock_descriptor = os.open(staging / ".build.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         with os.fdopen(lock_descriptor, "r+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            stage = STAGING / "app"
+            stage = staging / "app"
             if stage.is_symlink():
                 raise ValueError("The client staging app must not be a symlink")
-            with tempfile.TemporaryDirectory(dir=STAGING) as directory:
+            with tempfile.TemporaryDirectory(dir=staging) as directory:
                 temporary = Path(directory) / "app"
-                stage_sources(temporary, integration_tests=args.test_stage)
-                if not args.stage_only:
-                    stage_tls(temporary, "iphonesimulator" if args.simulator or args.test_stage else "iphoneos")
+                stage_sources(temporary, integration_tests=args.test_stage, independent=args.independent)
+                sdk = "iphonesimulator" if args.simulator or args.test_stage else "iphoneos"
+                if not args.independent:
+                    prepare = [sys.executable, "scripts/prepare_ios.py", "--sdk", sdk,
+                               "--app-dir", str(temporary), "--jobs", str(args.jobs)]
+                    if args.core:
+                        prepare.extend(("--core", str(args.core.resolve())))
+                    if args.stage_only:
+                        prepare.append("--assets-only")
+                    elif args.reuse_native:
+                        prepare.append("--reuse-native")
+                    run(*prepare)
+                elif not args.stage_only:
+                    stage_tls(temporary, sdk)
                 if stage.exists():
                     shutil.rmtree(stage)
                 temporary.rename(stage)

@@ -49,8 +49,6 @@ void main() {
 
   final workspaceSkip = storeClient
       ? 'Legacy regressions use the community client. Run remote_slicing_test.dart for the Store client.'
-      : Platform.isIOS && !withRemote
-      ? 'Provide the isolated slicing server test configuration for iOS.'
       : false;
   group('catalog', catalog.main, skip: workspaceSkip);
   group('engine_contract', () => engine_contract.main(withRemote: withRemote));

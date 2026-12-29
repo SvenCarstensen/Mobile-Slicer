@@ -36,15 +36,40 @@ void main() {
       expectBlankServerSettings(settings);
       final language = LanguagePreference(initial: 'en');
       addTearDown(language.dispose);
+      StudioController? onDeviceStudio;
       try {
-        await tester.pumpWidget(PlateStudioApp(language: language));
-        final pair = find.byKey(const Key('pair-slicing-server'));
-        await _waitFor(tester, pair);
-        expect(
-          find.text('Connect this iPad to Mobile Slicer Helper.'),
-          findsOneWidget,
-        );
-        await tester.tap(pair);
+        final Finder pair;
+        if (storeClient) {
+          await tester.pumpWidget(PlateStudioApp(language: language));
+          pair = find.byKey(const Key('pair-slicing-server'));
+          await _waitFor(tester, pair);
+          expect(
+            find.text('Connect this iPad to Mobile Slicer Helper.'),
+            findsOneWidget,
+          );
+        } else {
+          onDeviceStudio = StudioController();
+          await onDeviceStudio.initialize();
+          expect(onDeviceStudio.error, isNull);
+          await tester.pumpWidget(
+            PlateStudioApp(controller: onDeviceStudio, language: language),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(StudioScreen), findsOneWidget);
+          expect(find.byKey(const Key('setup-slicing-server')), findsNothing);
+          await tester.tap(find.byKey(const Key('app-preferences')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('preferences-slicing-server')));
+          await tester.pumpAndSettle();
+          pair = await revealSlicingSetting(
+            tester,
+            find.text('Find a computer'),
+          );
+        }
+
+        final visiblePair = pair.hitTestable();
+        expect(visiblePair, findsOneWidget);
+        await tester.tap(visiblePair);
         final candidate = find.byKey(
           const ValueKey(('slicing-server-candidate', _fixturePin)),
         );
@@ -54,7 +79,10 @@ void main() {
           description: 'the pinned fixture advertised through Bonjour',
         );
         await tester.ensureVisible(candidate);
-        await tester.tap(candidate);
+        await tester.pump();
+        final visibleCandidate = candidate.hitTestable();
+        expect(visibleCandidate, findsOneWidget);
+        await tester.tap(visibleCandidate);
         final verification = find.byKey(
           const Key('slicing-server-pairing-code'),
         );
@@ -64,12 +92,19 @@ void main() {
         expect(settings.config, isNull);
         await _confirmMatchingTestCode(code);
 
-        await _waitFor(
-          tester,
-          find.byType(PrinterSetupWizardDialog),
-          timeout: const Duration(seconds: 70),
-        );
+        if (storeClient) {
+          await _waitFor(
+            tester,
+            find.byType(PrinterSetupWizardDialog),
+            timeout: const Duration(seconds: 70),
+          );
+        } else {
+          await _waitFor(tester, find.text('Computer paired.'));
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pumpAndSettle();
+        }
         expect(find.byType(StudioScreen), findsOneWidget);
+        expect(settings.useRemote, isTrue);
         final config = settings.config!;
         expect(config.identity?.fingerprint == _fixturePin, isTrue);
         expect(config.endpoint == origin, isTrue);
@@ -81,12 +116,16 @@ void main() {
         final restored = SlicingServerSettings();
         addTearDown(restored.dispose);
         await restored.load();
+        expect(restored.useRemote, isTrue);
         expect(restored.config?.identity?.fingerprint == _fixturePin, isTrue);
         expect(restored.config?.token == config.token, isTrue);
 
-        final studio = StudioController();
-        addTearDown(studio.dispose);
-        await studio.initialize();
+        final studio = onDeviceStudio ?? StudioController();
+        if (onDeviceStudio == null) {
+          addTearDown(studio.dispose);
+          await studio.initialize();
+        }
+        expect(studio.error, isNull);
         studio.demo();
         studio.editObject(name: 'Test cube', scale: List.filled(3, 2 / 3));
         final bounds = studio.objects.single.bounds;
@@ -104,7 +143,7 @@ void main() {
         await forgetTestServer(settings);
       }
     },
-    skip: !storeClient || !_isolatedDiscovery || !Platform.isIOS,
+    skip: !_isolatedDiscovery || !Platform.isIOS,
     timeout: const Timeout(Duration(minutes: 5)),
   );
 }

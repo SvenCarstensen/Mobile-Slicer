@@ -4,7 +4,7 @@ The [MIT license](LICENSE) applies to independently authored Mobile Slicer clien
 
 Third-party code, derived works, artwork, printer and material presets, localization data, generated upstream content, fonts and dependency licenses are excluded from this grant. Consult their respective licenses and the [distribution guide](../LICENSING.md). The AGPL server and any community package that incorporates the native AGPL components are outside the MIT-only client configuration.
 
-Use the independent client packaging script for iPad distribution review. A change to a license file or a runtime setting alone does not remove bundled dependencies.
+The standard iPad build and Android APK include the native engine, bundled presets and their notices. The optional `--independent` iPad packaging mode produces the remote-only client. A change to a license file or a runtime setting alone does not remove bundled dependencies.
 
 The independent client includes the [OpenSSL license and public trust anchor notice](assets/licenses/PrinterTLS.txt). See [printer networking](../docs/printer-networking.md) for source references and scope. Build 17 obtains verified printer roots only at user request. The [Unicode License v3 notice](assets/licenses/Characters-Unicode.txt) accompanies the grapheme tables used by the characters package.
 

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:plate_studio/domain/mesh.dart';
 import 'package:plate_studio/domain/print_settings.dart';
 import 'package:plate_studio/services/slicer_engine.dart';
+import 'package:plate_studio/services/slicing_server_settings.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -142,7 +143,9 @@ void main() {
         output,
         (_) {},
       ),
-      Platform.isIOS ? throwsA(isA<FileSystemException>()) : throwsStateError,
+      SlicingServerSettings.instance.useRemote
+          ? throwsA(isA<FileSystemException>())
+          : throwsStateError,
     );
     expect(File(output).existsSync(), isFalse);
   });

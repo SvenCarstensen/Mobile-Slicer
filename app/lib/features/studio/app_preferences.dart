@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 import '../../store_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,7 +8,7 @@ import '../../services/slicer_engine.dart';
 import 'slicing_server_preferences.dart';
 import 'studio_icon.dart';
 
-const appVersion = '0.4.2 (17)';
+const appVersion = '0.4.2 (19)';
 
 Future<void> showPreferences(
   BuildContext context, {
@@ -36,15 +35,13 @@ class _PreferencesState extends State<_Preferences> {
     // Prefer the loaded library. Even a failed engine initialization should
     // leave the packaged OrcaSlicer version available for support requests.
     if (storeClient) return '2.5.4';
-    if (!Platform.isIOS) {
-      try {
-        final match = RegExp(
-          r'^OrcaSlicer ([^ ]+)',
-        ).firstMatch(SlicerEngine().version);
-        if (match != null) return match[1]!;
-      } on ArgumentError {
-        // The native library or version symbol could not be resolved.
-      }
+    try {
+      final match = RegExp(
+        r'^OrcaSlicer ([^ ]+)',
+      ).firstMatch(SlicerEngine().version);
+      if (match != null) return match[1]!;
+    } on LocalEngineUnavailable {
+      // The native library or version symbol could not be resolved.
     }
     final source = await rootBundle.loadString('assets/profiles/sources.json');
     return jsonDecode(source)['version'] as String;

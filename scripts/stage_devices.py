@@ -37,7 +37,7 @@ def _stage_slicer_engine(path: Path) -> None:
     ):
         source = _replace(source, line)
     source = _replace_section(
-        source, "/// Local job bindings are used only on Android.", "class SlicingCancelled",
+        source, "/// Local job bindings are shared by Android and iOS builds with the engine.", "class SlicingCancelled",
     )
     source = _replace_section(
         source,
@@ -55,7 +55,7 @@ def _stage_slicer_engine(path: Path) -> None:
     source = _replace(source, "    final job = _job;\n    if (job != null) _bindings.cancel(job);\n")
     source = _replace_section(
         source,
-        "      if (Platform.isIOS || _settings.useRemote) {",
+        "      if (_settings.useRemote) {",
         "    } on RemoteCancelled {",
         """      final remote = _remote = RemoteEngine(
         _settings.config ?? (throw serverRequired),

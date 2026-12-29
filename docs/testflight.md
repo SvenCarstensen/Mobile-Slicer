@@ -2,6 +2,10 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (19)
+
+Build 19 slices on the iPad by default and supports the Helper from **Settings → Slicing server**. Integration tests using this client and Core on an 11-inch iPad Pro (M5) simulator running iPadOS 27 completed first-run printer setup, sliced a 20 mm cube locally, and verified the G-code, packaged print file and layer preview. The simulator also paired with a Helper through Bonjour, sliced remotely, and exercised switching back to on-device slicing with the project open. The signed Apple Distribution IPA passed checks for its signature, entitlements, native exports and bundled profiles. App Store Connect marked the upload complete on December 29, 2026. At verification, no tester group was assigned to build 19. Testing on a physical iPad remains pending. See the [build instructions](../README.md#ipad-with-local-slicing).
+
 ## Independent iPad client 0.4.2 (18)
 
 On December 20, 2026, App Store Connect confirmed the upload of build 18 and began processing it. Check the build number in TestFlight before testing. An upload alone does not confirm availability to external testers.

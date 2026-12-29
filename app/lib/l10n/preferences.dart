@@ -64,6 +64,21 @@ const preferencesStrings = <String, List<String>>{
     'Sur iPad, le serveur est obligatoire. Il gère aussi les importations dans l’espace de travail, la modification des modèles et les opérations sur les projets.',
     'En iPad, el servidor es obligatorio. También gestiona las importaciones al espacio de trabajo, la edición de modelos y las operaciones con proyectos.',
   ],
+  'Slicing runs on this iPad by default. When you select a server, it also handles model imports, editing and project operations.': [
+    'Das Slicing läuft standardmäßig auf diesem iPad. Ein ausgewählter Server verarbeitet auch Modellimporte, Bearbeitungen und Projektvorgänge.',
+    'Par défaut, la découpe s’effectue sur cet iPad. Si vous choisissez un serveur, il gère aussi l’importation et la modification des modèles ainsi que les opérations sur les projets.',
+    'De forma predeterminada, el laminado se realiza en este iPad. Si seleccionas un servidor, también se encarga de importar y editar modelos y de las operaciones con proyectos.',
+  ],
+  'Use on-device slicing': [
+    'Auf diesem Gerät slicen',
+    'Découper sur cet appareil',
+    'Laminar en este dispositivo',
+  ],
+  'On-device slicing is unavailable in this build.': [
+    'Diese App-Version unterstützt kein Slicing auf dem Gerät.',
+    'Cette version ne propose pas la découpe sur l’appareil.',
+    'Esta versión no permite laminar en el dispositivo.',
+  ],
   'Use a self-hosted slicing server': [
     'Selbst gehosteten Slicing-Server verwenden',
     'Utiliser un serveur de découpe auto-hébergé',

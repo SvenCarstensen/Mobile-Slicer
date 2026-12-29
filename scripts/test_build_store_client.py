@@ -1,4 +1,4 @@
-"""Offline tests for the independent iPad app packaging and verification."""
+"""Offline tests for both iPad package configurations."""
 
 import hashlib
 from pathlib import Path
@@ -23,6 +23,46 @@ STORE_ENTITLEMENTS = {
 
 
 class StorePackagingTest(unittest.TestCase):
+    def test_local_release_stages_native_code_and_bundled_presets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory) / "app"
+            client.stage_sources(stage, independent=False)
+            pubspec = (stage / "pubspec.yaml").read_text()
+            self.assertIn(f"+{client.LOCAL_BUILD_NUMBER}\n", pubspec)
+            self.assertIn("assets/profiles/", pubspec)
+            self.assertNotIn("  integration_test:", pubspec)
+            self.assertIn("libMobileSlicerEngine.a", (stage / client.NATIVE_PROJECT).read_text())
+            self.assertIn("NativeEngineFFI.exports", (stage / "ios/Flutter/Release.xcconfig").read_text())
+            self.assertTrue((stage / "ios/Runner/NativeEngineFFI.exports").is_file())
+            self.assertEqual((stage / "lib/store_client.dart").read_text(),
+                             (client.SOURCE / "lib/store_client.dart").read_text())
+
+    def test_local_package_requires_both_slicing_and_printer_exports(self):
+        names = set((abi.EXPORTS.parent / "NativeEngineFFI.exports").read_text().splitlines())
+        with patch.object(abi, "dynamic_exports", return_value=names):
+            self.assertEqual(abi.verify_local_exports("Runner"), names)
+        for symbol in ("_bs_job_run", "_bs_workspace", "_ms_ftp_tls_handshake"):
+            with self.subTest(symbol=symbol), patch.object(abi, "dynamic_exports", return_value=names - {symbol}):
+                with self.assertRaisesRegex(ValueError, "Missing Flutter FFI"):
+                    abi.verify_local_exports("Runner")
+
+    def test_debug_companion_is_inspected_only_on_the_simulator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            executable = bundle / "Mobile Slicer"
+            companion = executable.with_suffix(".debug.dylib")
+            executable.touch()
+            companion.touch()
+            for platform, expected in (("iPhoneSimulator", companion), ("iPhoneOS", executable)):
+                with (
+                    self.subTest(platform=platform),
+                    patch.object(client, "verify_metadata", return_value=executable),
+                    patch.object(abi, "verify_local_exports") as inspect,
+                ):
+                    with self.assertRaisesRegex(ValueError, "Missing compiled Flutter app"):
+                        client.verify_local_bundle(bundle, bundle, platform, signed=False)
+                    inspect.assert_called_once_with(expected)
+
     def test_device_release_needs_printer_symbols_and_excludes_legacy_bridge(self):
         names = abi.EXPORTS.read_text().splitlines()
         self.assertIn("_ms_ftp_tls_handshake", names)

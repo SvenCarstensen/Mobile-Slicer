@@ -4,7 +4,10 @@ import argparse
 import os
 from pathlib import Path
 import subprocess
-from android_ndk import ANDROID_API, ANDROID_SDKS, clang_bin, find_ndk, host_prebuilt_dir, is_android_sdk, space_free_root
+if __package__:
+    from .android_ndk import ANDROID_API, ANDROID_SDKS, clang_bin, find_ndk, host_prebuilt_dir, is_android_sdk, space_free_root
+else:
+    from android_ndk import ANDROID_API, ANDROID_SDKS, clang_bin, find_ndk, host_prebuilt_dir, is_android_sdk, space_free_root
 ROOT = Path(__file__).resolve().parents[1]
 SSL_COMMIT = '938b2b47eb2a7c2d12fd0f23aa14b560249883ca' # OpenSSL 3.5.10
 

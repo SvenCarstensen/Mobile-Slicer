@@ -467,6 +467,9 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"\"$(PROJECT_DIR)/NativeEngine/$(PLATFORM_NAME)/libMobileSlicerEngine.a\"",
+					"-Wl,-u,_bs_engine_version,-u,_bs_job_cancel,-u,_bs_job_create,-u,_bs_job_destroy,-u,_bs_job_error,-u,_bs_job_progress,-u,_bs_job_result,-u,_bs_job_run,-u,_bs_workspace",
+					"-Wl,-unexported_symbol,_bs_engine_mutex",
 					"\"$(PROJECT_DIR)/PrinterTLS/$(PLATFORM_NAME)/libPrinterTLS.a\"",
 					"-Wl,-u,_ms_ftp_context_new,-u,_ms_ftp_context_free,-u,_ms_ftp_tls_new,-u,_ms_ftp_tls_free,-u,_ms_ftp_tls_feed,-u,_ms_ftp_tls_drain,-u,_ms_ftp_tls_handshake,-u,_ms_ftp_tls_read,-u,_ms_ftp_tls_write,-u,_ms_ftp_tls_shutdown,-u,_ms_ftp_tls_session_reused,-u,_ms_ftp_tls_input_eof",
 					"-lc++",
@@ -667,6 +670,9 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"\"$(PROJECT_DIR)/NativeEngine/$(PLATFORM_NAME)/libMobileSlicerEngine.a\"",
+					"-Wl,-u,_bs_engine_version,-u,_bs_job_cancel,-u,_bs_job_create,-u,_bs_job_destroy,-u,_bs_job_error,-u,_bs_job_progress,-u,_bs_job_result,-u,_bs_job_run,-u,_bs_workspace",
+					"-Wl,-unexported_symbol,_bs_engine_mutex",
 					"\"$(PROJECT_DIR)/PrinterTLS/$(PLATFORM_NAME)/libPrinterTLS.a\"",
 					"-Wl,-u,_ms_ftp_context_new,-u,_ms_ftp_context_free,-u,_ms_ftp_tls_new,-u,_ms_ftp_tls_free,-u,_ms_ftp_tls_feed,-u,_ms_ftp_tls_drain,-u,_ms_ftp_tls_handshake,-u,_ms_ftp_tls_read,-u,_ms_ftp_tls_write,-u,_ms_ftp_tls_shutdown,-u,_ms_ftp_tls_session_reused,-u,_ms_ftp_tls_input_eof",
 					"-lc++",
@@ -711,6 +717,9 @@
 				);
 				OTHER_LDFLAGS = (
 					"$(inherited)",
+					"\"$(PROJECT_DIR)/NativeEngine/$(PLATFORM_NAME)/libMobileSlicerEngine.a\"",
+					"-Wl,-u,_bs_engine_version,-u,_bs_job_cancel,-u,_bs_job_create,-u,_bs_job_destroy,-u,_bs_job_error,-u,_bs_job_progress,-u,_bs_job_result,-u,_bs_job_run,-u,_bs_workspace",
+					"-Wl,-unexported_symbol,_bs_engine_mutex",
 					"\"$(PROJECT_DIR)/PrinterTLS/$(PLATFORM_NAME)/libPrinterTLS.a\"",
 					"-Wl,-u,_ms_ftp_context_new,-u,_ms_ftp_context_free,-u,_ms_ftp_tls_new,-u,_ms_ftp_tls_free,-u,_ms_ftp_tls_feed,-u,_ms_ftp_tls_drain,-u,_ms_ftp_tls_handshake,-u,_ms_ftp_tls_read,-u,_ms_ftp_tls_write,-u,_ms_ftp_tls_shutdown,-u,_ms_ftp_tls_session_reused,-u,_ms_ftp_tls_input_eof",
 					"-lc++",

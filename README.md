@@ -8,24 +8,24 @@ Open the link on your iPad. No email invitation is needed. If you see “Loading
 
 A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**.
 
-**[Download Mobile Slicer 0.4.2 for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2/Mobile-Slicer-0.4.2-17-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2)
+**[Download Mobile Slicer 0.4.2 (19) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-19/Mobile-Slicer-0.4.2-19-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-19)
 
-Android slices on the tablet by default. The current iPad source connects to a computer on your home network for slicing. Earlier TestFlight and Android releases retain their original behavior. Pairing requires iPad build **0.4.2 (18)** or later. [Build 18 was uploaded to TestFlight](docs/testflight.md). Check the build number in TestFlight before testing discovery.
+Build 19 for iPad and Android slices on the tablet by default. Choose a printer, import a model and slice without a computer or network connection. To offload slicing, open **Settings → Slicing server**. An existing enabled server connection stays selected after an update.
 
-| Platform | Model processing and slicing | Printer connections |
+| Platform | Slicing options | Printer connections |
 | --- | --- | --- |
-| iPad | Mobile Slicer Helper or self-hosted Docker service, including printer profiles | Bambu Lab LAN status, controls and local `.gcode` upload before setup. HTTP print hosts and file export in the workspace |
-| Android | On-device by default in one APK. Optional remote slicing. Model editing stays on the tablet | Direct Bambu Lab LAN and HTTP hosts |
+| iPad | On-device, paired Mobile Slicer Helper, or self-hosted Docker service | Direct Bambu Lab LAN and HTTP hosts |
+| Android | On-device or self-hosted server | Direct Bambu Lab LAN and HTTP hosts |
 
-**Connect your iPad.** Open [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) on your Mac, Windows PC or Linux computer. On the iPad, tap **Find a computer**, choose its name and compare the two six-digit codes. Approve the matching request on the computer. If discovery is blocked, open **Connect iPad** on the computer and scan its QR code from the app. Keep the computer awake while you work.
+**Use a computer with iPad.** Open [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) on your Mac, Windows PC or Linux computer. In the iPad’s slicing server settings, tap **Find a computer**, choose its name and compare the two six-digit codes. Approve the matching request on the computer. If discovery is blocked, open **Connect iPad** on the computer and scan its QR code from the app. A [self-hosted Docker service](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) can also be configured with its address and token. Remote slicing sends the model and print settings to the selected computer. See [privacy](docs/privacy.md).
 
-**Already using a NAS or server?** The [Docker service](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) remains available. Choose **Manual server setup** and enter its origin and token. Your computer or server receives the model and print settings and generates the machine instructions. See [privacy](docs/privacy.md) and [licensing](LICENSING.md).
+**iPad build 0.4.2 (19)** was uploaded to TestFlight on December 29, 2026. Check the build number in TestFlight. Build 18 requires a separate computer for slicing. See the [TestFlight build history](docs/testflight.md).
 
 Both the iPad and Android tablet platform integrations are implemented in this repository. The 0.4.2 interface supports **English, German, French and Spanish**. Documentation is in English.
 
 ## Early development snapshot — testers wanted
 
-**Android 0.4.2 (17)** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
+**Android 0.4.2 (19)** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
 
 **Version 0.4.1** fixes issues with 3MF modifier settings and closing editing dialogs. This is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was used to check slicing and layer preview in 0.4.0. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
@@ -33,9 +33,9 @@ You can contact `mail@appcreation.de` or [open a GitHub issue](https://github.co
 
 Please include your tablet model (iPad or Android tablet), OS version, printer model, and firmware. Feedback on interaction, import/export, slicing, multi-color printing, LAN/Wi-Fi connectivity, AMS, and camera behavior is welcome. Report bugs with reproducible steps and, where useful, a non-confidential model file. Please do not post invitation email addresses or credentials in public issues.
 
-### In development after 0.4.2
+### Project compatibility in build 19
 
-The [tablet guide](docs/user-guide.md#painting-volumes-and-cutting) covers Smart Fill, Paint Bucket, Height Range, per-plate pauses and manual filament changes, and optional Snapmaker U1 material and color sync over local Moonraker. For layer events and large fills on iPad or Android with remote slicing, update the [self-hosted server](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md#connect-a-tablet) together with the app.
+The [tablet guide](docs/user-guide.md#painting-volumes-and-cutting) covers Smart Fill, Paint Bucket, Height Range, per-plate pauses and manual filament changes, and optional Snapmaker U1 material and color sync over local Moonraker. Use build 19 on both tablets when exchanging 3MF projects with layer events or dense painting. The [desktop Helper 0.4.2](https://github.com/SvenCarstensen/Mobile-Slicer-Core/releases/tag/v0.4.2) already supports both features. Older Docker deployments need a [server](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md#connect-a-tablet) that advertises `layer_events` and `dense_facet_paint`.
 
 ## Screenshots
 
@@ -55,7 +55,7 @@ Three captures of Mobile Slicer 0.4.0 running on an Android tablet (`arm64-v8a`)
 
 ## Current capabilities
 
-The table describes the shared workspace and Android engine. The independent iPad client also supports Bambu Lab LAN status, camera, AMS, printer controls, and plain `.gcode` upload.
+The table describes the shared workspace and on-device engine. The independent iPad client also supports Bambu Lab LAN status, camera, AMS, printer controls, and plain `.gcode` upload.
 
 | Area | Implemented in this snapshot | Limits / remaining work |
 | --- | --- | --- |
@@ -97,14 +97,14 @@ Before the first Bambu LAN connection in the independent iPad client, choose **D
 - `app/ios/Runner`: UIKit/Metal viewport (with planar GPU plate icons and live filament colors), transform/cut handles, embedded `WKWebView` (`DeviceWebView.swift`), file sharing, camera display and Keychain-backed storage.
 - `app/android/app/src/main/kotlin`: OpenGL ES 3.0 viewport on `TextureView` (with planar GPU plate icons, live filament colors, and resume redraw), transform/cut/connector handles, `MediaCodec`/MJPEG camera view, embedded `WebView` (`DeviceWebView.kt`), and Android Keystore-backed AES-256-GCM storage.
 - `app/lib/services/bambu/` implements LAN MQTT, FTPS, AMS, JPEG and RTSPS. `app/native/printer_tls.c` handles printer TLS with pinned OpenSSL 3.5.10.
-- [Mobile Slicer Core](https://github.com/SvenCarstensen/Mobile-Slicer-Core) owns the AGPL engine integration, desktop installers, Docker service, Android library, upstream submodules, profiles, translations and generated interfaces. The app pins an exact [Core revision](scripts/core_revision.txt).
-- The iPad client uses the versioned HTTPS API. Its build needs no Core checkout. It checks the reviewed [field digest](scripts/portable_field.sha256) before using setting identifiers from a helper.
+- [Mobile Slicer Core](https://github.com/SvenCarstensen/Mobile-Slicer-Core) owns the AGPL engine integration, desktop installers, Docker service, native engine libraries, upstream submodules, profiles, translations and generated interfaces. The app pins an exact [Core revision](scripts/core_revision.txt).
+- The optional independent, remote-only iPad edition uses the versioned HTTPS API. That edition builds without a Core checkout. It checks the reviewed [field digest](scripts/portable_field.sha256) before using setting identifiers from a helper.
 
 ## Build it yourself
 
-### Independent iPad build
+### iPad with local slicing
 
-With macOS, Xcode, Flutter, Git, Perl and Python 3 installed, run one of these commands from the repository root.
+On macOS with Xcode, Flutter, Python 3.12+, Git, CMake, Ninja and Perl, run one of these commands from the repository root.
 
 ```sh
 python3 scripts/build_store_client.py --simulator
@@ -112,9 +112,13 @@ python3 scripts/build_store_client.py --device --no-codesign
 python3 scripts/build_store_client.py --ipa
 ```
 
-The independent iPad client currently uses **0.4.2 (18)**. Android remains on build 17. Build 14 and earlier archives can include the embedded engine. Use the independent packaging path for distribution review. Each build recreates `Build/independent-client/app`. The script checks the assets, native symbols, test plugins, compiled field text, Bonjour service and permission descriptions for the local network and QR camera. The IPA command requires an Apple signing configuration and exports locally.
+These commands prepare the pinned Core, bundle the printer and material presets, and build **0.4.2 (19)** under `Build/ipad-local/app`. The package checks verify the linked slicing and printer interfaces and bundled presets. The IPA command requires a signing configuration and exports locally. Use `--verify-ipa "/path/to/Mobile Slicer.ipa"` to check a signed export.
 
-To verify a distribution package that matches the current iPad version without rebuilding it, run `python3 scripts/build_store_client.py --verify-ipa "/path/to/Mobile Slicer.ipa"`. Review the [signed build 17 findings](docs/independent-ipad-review-17.md) and [license boundaries](LICENSING.md) before distribution. Historical reviews cover [build 16](docs/independent-ipad-review-16.md) and [build 15](docs/independent-ipad-review.md).
+For Flutter development and simulator tests from `app/`, prepare the checkout first with `python3 scripts/prepare_ios.py --sdk iphonesimulator`. Use `--sdk iphoneos` for hardware. After preparing an SDK, add `--reuse-native` to the packaging command to reuse its verified archives. The [distribution guide](LICENSING.md) covers the bundled engine and matching source.
+
+### Independent iPad build
+
+For the remote-only edition, add `--independent` to the build or verification command. This stages build 18 under `Build/independent-client/app`, excludes the engine and upstream catalogs, and checks the package against the independent-client allowlist. See the [build 17 review](docs/independent-ipad-review-17.md) for the scope of the historical distribution review.
 
 ### Android with local slicing
 
@@ -127,7 +131,7 @@ flutter pub get
 flutter build apk --debug --target-platform android-arm64
 ```
 
-Use `--core /path/to/Mobile-Slicer-Core` to reuse an exact, clean local checkout. Use `--reuse-native` only with the matching native build. For Dart-only tests, `python3 scripts/prepare_android.py --assets-only` skips the native build and vendor checkouts. A generated catalog and an Android library are ignored build inputs. Keep signing keys outside both repositories. Use [the Android checks](scripts/verify_android_release.py) and supply the matching source of both repositories when distributing a combined APK.
+Use `--core /path/to/Mobile-Slicer-Core` to reuse an exact, clean local checkout. Use `--reuse-native` only with the matching native build. For Dart-only tests, `python3 scripts/prepare_android.py --assets-only` skips the native build and vendor checkouts. A generated catalog and an Android library are ignored build inputs. For the ARM64 release, run `flutter build apk --release --target-platform android-arm64 -Pdisable-abi-filtering=true` before signing. This preserves the project's ARM64 ABI filter. Keep signing keys outside both repositories. Use [the Android checks](scripts/verify_android_release.py) and supply the matching source of both repositories when distributing a combined APK.
 
 ## Validation
 
@@ -140,13 +144,20 @@ cd app
 flutter test integration_test/remote_slicing_test.dart -d "$ANDROID_ID" --dart-define-from-file="$QA_DEFINES"
 ```
 
+For the local-capable iPad, run the following from `app/` on a fresh simulator after [preparing the iPad engine](#ipad-with-local-slicing). The first test slices a cube, checks G-code, the print package and layer preview, and needs no server. Supply the disposable remote settings to exercise switching in the same suite.
+
+```sh
+flutter test integration_test/remote_slicing_test.dart -d "$IPAD_ID"
+flutter test integration_test/engine_contract_test.dart -d "$IPAD_ID"
+```
+
 ### Independent client integration tests
 
 From the repository root on macOS, use a disposable simulator and the server settings file described above. Run these tests sequentially. Only the test staging command includes the integration-test plugin. Rebuild a fresh production variant afterwards.
 
 ```sh
 python3 -B -m unittest scripts.test_stage_devices scripts.test_stage_independent scripts.test_build_store_client
-python3 scripts/build_store_client.py --test-stage
+python3 scripts/build_store_client.py --independent --test-stage
 (
   cd Build/independent-client/app
   flutter pub get
@@ -157,7 +168,7 @@ python3 scripts/build_store_client.py --test-stage
   done
   flutter test integration_test/store_print_host_test.dart -d "$IPAD_ID"
 )
-python3 scripts/build_store_client.py --simulator
+python3 scripts/build_store_client.py --independent --simulator
 ```
 
 Run the same feature tests from `app/` on a disposable Android emulator with `--dart-define=ISOLATED_REMOTE_TEST=true` to exercise local slicing. To run the layer event test against Docker on Android, also supply `--dart-define=LAYER_EVENTS_TEST_REMOTE=true` and the remote test settings.
@@ -182,7 +193,7 @@ The following measurements and coverage numbers predate the server change. On De
 | iOS XCTest | 33 | Metal viewport, cut planes, gestures, camera frames, web navigation and storage |
 | Android JVM | 23 | Projection, transforms, picking, cut handles, painting, build plates and sign-in origins |
 
-The [archive check](scripts/verify_ios_archive.py) verifies the printer TLS exports in a stripped iPad executable. The independent packaging script also checks for excluded assets and native code. See the [validation history](docs/desktop-parity.md) for previous package and device checks.
+The [archive check](scripts/verify_ios_archive.py) verifies slicing and printer TLS exports in a stripped iPad executable. Use `--independent` for a remote-only archive. The independent packaging script also checks for excluded assets and native code. See the [validation history](docs/desktop-parity.md) for previous package and device checks.
 
 ### Android regression suite
 
@@ -204,7 +215,7 @@ Automated network checks use local test servers or simulated telemetry. The auto
 
 ## Licensing and attribution
 
-The independent app code is available under the [MIT license](LICENSE) within the scope of the [client notice](app/NOTICE.md). The [Core repository](https://github.com/SvenCarstensen/Mobile-Slicer-Core) uses AGPL-3.0 for the engine integration, helper and Docker service. Combined Android builds include AGPL components. Read [LICENSING.md](LICENSING.md) before redistributing. The [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) and [Bambu Studio](https://github.com/bambulab/BambuStudio) sources, dependencies and presets retain their respective licenses. See `app/assets/licenses`, the app license dialog and `app/assets/profiles/sources.json` for notices and provenance.
+The independent app code is available under the [MIT license](LICENSE) within the scope of the [client notice](app/NOTICE.md). The [Core repository](https://github.com/SvenCarstensen/Mobile-Slicer-Core) uses AGPL-3.0 for the engine integration, helper and Docker service. Local-capable iPad and Android builds include AGPL components. Read [LICENSING.md](LICENSING.md) before redistributing. The [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) and [Bambu Studio](https://github.com/bambulab/BambuStudio) sources, dependencies and presets retain their respective licenses. See `app/assets/licenses`, the app license dialog and `app/assets/profiles/sources.json` for notices and provenance.
 
 OrcaSlicer, Bambu Lab, Bambu Studio, and printer brands belong to their respective rights holders. Mobile Slicer is an independent project with its own original app icon (`docs/branding/mobile-slicer-icon-v1.png`). The upstream slicer engine, profiles, and toolbar icons retain their original attribution.
 

@@ -35,3 +35,6 @@ Runner/GeneratedPluginRegistrant.*
 
 # Platform-specific OpenSSL and FTPS archives built from source.
 /PrinterTLS/
+
+# Platform-specific slicer archives built from Core.
+/NativeEngine/

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../store_client.dart';
 
 class SlicingServerConfig {
   final Uri endpoint;
@@ -148,12 +149,12 @@ class SlicingServerIdentity {
 class SlicingServerSettings extends ChangeNotifier {
   static const _mobile = MethodChannel('plate_studio/mobile');
   static final instance = SlicingServerSettings._(
-    Platform.isIOS,
+    storeClient,
     Platform.isIOS || Platform.isAndroid ? _mobile : null,
   );
 
   SlicingServerSettings({bool? requiredRemote, MethodChannel channel = _mobile})
-    : this._(requiredRemote ?? Platform.isIOS, channel);
+    : this._(requiredRemote ?? storeClient, channel);
 
   SlicingServerSettings._(this.requiredRemote, this._channel);
 
@@ -171,6 +172,12 @@ class SlicingServerSettings extends ChangeNotifier {
       requiredRemote || _remoteSelected || _storageUnavailable;
 
   Future<void> load() => _loaded ??= _read();
+
+  Future<void> waitForWrites() => _pending;
+
+  // Keep the selected engine and server stable across a multi-plate job.
+  Future<void> runWithStableSelection(Future<void> Function() job) =>
+      _serialize(job);
 
   Future<void> _read() async {
     try {

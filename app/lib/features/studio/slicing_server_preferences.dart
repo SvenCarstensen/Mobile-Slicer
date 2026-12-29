@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../l10n/strings.dart';
 import '../../services/remote_engine.dart';
@@ -35,6 +36,9 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
   @override
   bool get wantKeepAlive => true;
 
+  bool get _supportsPairing =>
+      _settings.requiredRemote || defaultTargetPlatform == TargetPlatform.iOS;
+
   Uri? get _origin => SlicingServerConfig.parseEndpoint(
     _endpoint.text,
     allowInsecureHttp: _allowHttp,
@@ -42,7 +46,7 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
 
   SlicingServerConfig? get _pairedConfig {
     final saved = _settings.config;
-    return _settings.requiredRemote && saved?.identity != null ? saved : null;
+    return _supportsPairing && saved?.identity != null ? saved : null;
   }
 
   SlicingServerConfig? get _sameOriginConfig {
@@ -179,7 +183,8 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
 
   void _save() {
     if (_useRemote) {
-      final config = _validatedConfig();
+      final config =
+          (_manualSetup ? null : _pairedConfig) ?? _validatedConfig();
       if (config == null) return;
       _run(
         () => _settings.save(config),
@@ -188,14 +193,16 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
         refresh: true,
       );
     } else {
-      _run(
-        _settings.useOnDevice,
-        success: 'Slicing on this device is selected.',
-        failure: 'Could not save the protected server settings.',
-        refresh: true,
-      );
+      _useOnDevice();
     }
   }
+
+  void _useOnDevice() => _run(
+    _settings.useOnDevice,
+    success: 'Slicing on this device is selected.',
+    failure: 'Could not save the protected server settings.',
+    refresh: true,
+  );
 
   void _forget() => _run(
     _settings.forget,
@@ -213,6 +220,7 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
 
   void _startManualSetup() => setState(() {
     _manualSetup = true;
+    _useRemote = true;
     _message = null;
   });
 
@@ -242,7 +250,26 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
               'On iPad, the server is required and also handles workspace imports, model editing and project operations.',
             ),
           ),
-          const SizedBox(height: 12),
+        ] else ...[
+          if (_supportsPairing) ...[
+            const SizedBox(height: 8),
+            Text(
+              context.tr(
+                'Slicing runs on this iPad by default. When you select a server, it also handles model imports, editing and project operations.',
+              ),
+            ),
+          ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(context.tr('Use a self-hosted slicing server')),
+            value: _useRemote,
+            onChanged: _busy
+                ? null
+                : (value) => _edit(() => _useRemote = value),
+          ),
+        ],
+        if (_supportsPairing) ...[
+          const SizedBox(height: 8),
           if (paired?.identity case final identity?)
             Text(context.tr('Paired with {0}', [identity.name])),
           Wrap(
@@ -259,17 +286,15 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
                   onPressed: _busy ? null : _startManualSetup,
                   child: Text(context.tr('Manual server setup')),
                 ),
+              if (!_settings.requiredRemote && _settings.useRemote)
+                TextButton(
+                  key: const Key('select-on-device-slicing'),
+                  onPressed: _busy ? null : _useOnDevice,
+                  child: Text(context.tr('Use on-device slicing')),
+                ),
             ],
           ),
-        ] else
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(context.tr('Use a self-hosted slicing server')),
-            value: _useRemote,
-            onChanged: _busy
-                ? null
-                : (value) => _edit(() => _useRemote = value),
-          ),
+        ],
         if (_useRemote && showManualForm) ...[
           const SizedBox(height: 14),
           TextField(
@@ -339,7 +364,9 @@ class _SlicingServerPreferencesState extends State<SlicingServerPreferences>
                 onPressed: _busy ? null : _cancelManualSetup,
                 child: Text(context.tr('Cancel')),
               ),
-            if (showManualForm)
+            if ((_useRemote && showManualForm) ||
+                _useRemote != _settings.useRemote ||
+                !_supportsPairing)
               FilledButton(
                 onPressed: _busy ? null : _save,
                 child: Text(context.tr('Save')),

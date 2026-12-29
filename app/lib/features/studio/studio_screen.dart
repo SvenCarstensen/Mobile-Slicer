@@ -95,6 +95,7 @@ class _StudioScreenState extends State<StudioScreen>
     final oldServer = c.slicingServer.config;
     final wasRemote = c.slicingServer.useRemote;
     await showPreferences(context, info: info, server: server);
+    await c.slicingServer.waitForWrites();
     if (!mounted) return;
     if (server ||
         oldServer != c.slicingServer.config ||
@@ -107,6 +108,7 @@ class _StudioScreenState extends State<StudioScreen>
     if (!mounted ||
         !_autoShowFirstRunWizard ||
         (c.needsSlicingServer && Platform.isIOS) ||
+        c.canRecoverOnDevice ||
         _wizardScheduled ||
         _wizardOpen ||
         c.busy ||
@@ -327,6 +329,12 @@ class _StudioScreenState extends State<StudioScreen>
                           ),
                         ],
                       ),
+                    ),
+                  if (c.canRecoverOnDevice && !c.busy)
+                    TextButton(
+                      key: const Key('recover-on-device-slicing'),
+                      onPressed: c.useOnDeviceSlicing,
+                      child: Text(context.tr('Use on-device slicing')),
                     ),
                   Expanded(
                     child: LayoutBuilder(

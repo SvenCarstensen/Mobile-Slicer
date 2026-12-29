@@ -49,7 +49,7 @@ def checkout(path, revision):
     return path.resolve()
 
 
-def assets(core):
+def assets(core, app=APP, *, include_test_fixture=True):
     fields = core / "server/fields.json"
     encoded = json.dumps(json.loads(fields.read_bytes())["fields"], separators=(",", ":"))
     digest = pin("portable_field.sha256", 64)
@@ -73,10 +73,11 @@ def assets(core):
         if not source.is_file() or source.resolve() != source or source.relative_to(core).as_posix() not in tracked:
             raise ValueError("Unexpected input " + source.name)
     for source in files:
-        copy(source, APP / source.relative_to(resources))
-    copy(fields, APP / "test/fixtures/core_fields.json")
+        copy(source, app / source.relative_to(resources))
+    if include_test_fixture:
+        copy(fields, app / "test/fixtures/core_fields.json")
     for folder in CATALOGS:
-        target = APP / "assets" / folder
+        target = app / "assets" / folder
         expected = {p.name for p in files if p.parent == resources / "assets" / folder}
         for item in target.iterdir():
             if item.name not in expected and item.name != ".DS_Store":

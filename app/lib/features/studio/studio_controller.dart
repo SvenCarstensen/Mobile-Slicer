@@ -1478,8 +1478,29 @@ class StudioController extends ChangeNotifier {
   String? printPackage;
   final _slicer = SlicerEngine();
   final slicingServer = SlicingServerSettings.instance;
+  RemoteEngineError? _remoteError;
   bool get needsSlicingServer =>
       slicingServer.useRemote && slicingServer.config == null;
+  bool get canRecoverOnDevice =>
+      Platform.isIOS &&
+      !slicingServer.requiredRemote &&
+      slicingServer.useRemote &&
+      (needsSlicingServer ||
+          (error != null && _remoteError?.message == error));
+
+  Future<void> useOnDeviceSlicing() async {
+    if (_disposed || busy || slicingServer.requiredRemote) return;
+    await _run('Loading preset …', () async {
+      try {
+        await slicingServer.useOnDevice();
+      } catch (_) {
+        throw const FormatException(
+          'Could not save the protected server settings.',
+        );
+      }
+      await _applyProfileSchema(checkCompatibility: true);
+    });
+  }
 
   Future<void> refreshSlicingServer() async {
     if (_disposed || busy) return;
@@ -1569,7 +1590,11 @@ class StudioController extends ChangeNotifier {
               'Unlock your device to load saved printer connections and retry.';
         }
       }
-      await _loadProfile();
+      try {
+        await _loadProfile();
+      } on RemoteEngineError catch (failure) {
+        _setOperationError(failure);
+      }
       if (Platform.isIOS || Platform.isAndroid) {
         _userLibrary = UserPresets(
           File(
@@ -1579,7 +1604,7 @@ class StudioController extends ChangeNotifier {
         userPresets = await _userLibrary!.read();
       }
     } catch (e) {
-      error = e.toString();
+      _setOperationError(e);
     } finally {
       busy = false;
     }
@@ -2948,7 +2973,7 @@ class StudioController extends ChangeNotifier {
       await _applyProfileSchema();
       notifyListeners();
     } catch (e) {
-      error = e.toString();
+      _setOperationError(e);
       notifyListeners();
     }
   }
@@ -5047,6 +5072,8 @@ class StudioController extends ChangeNotifier {
     var completed = 0;
     try {
       await _run('Slicing build plates …', () async {
+        if (needsSlicingServer) throw serverRequired;
+        final remote = slicingServer.useRemote;
         final profile = await _profileFile();
         final dir = await _work.directory;
         for (final index in indices) {
@@ -5061,7 +5088,7 @@ class StudioController extends ChangeNotifier {
           final parts = <Map<String, Object?>>[];
           for (final item in items) {
             final part = item.metadata(offset, compactPaint: compactPaint);
-            if (slicingServer.useRemote) {
+            if (remote) {
               part['settings'] = portableSettings(item.overrides);
             }
             parts.add(part);
@@ -5120,16 +5147,17 @@ class StudioController extends ChangeNotifier {
                 ) ??
                 15,
             'supports': setting('enable_support') == '1',
-            'overrides': slicingServer.useRemote
+            'overrides': remote
                 ? portableSettings(sliceOverrides)
                 : sliceOverrides,
           };
           String? target;
           late final Toolpath preview;
           try {
-            // The iPad receives its preview with the G-code. Android can
-            // process the downloaded G-code locally in either slicing mode.
-            if (Platform.isIOS) target = '${dir.path}/preview-${_id()}.json';
+            // An iPad using the helper receives its preview with the G-code.
+            if (Platform.isIOS && remote) {
+              target = '${dir.path}/preview-${_id()}.json';
+            }
             await _slicer.slice(vertices, profile, jsonEncode(data), path, (p) {
               if (_disposed) return;
               progress = (completed + p) / indices.length;
@@ -5188,7 +5216,7 @@ class StudioController extends ChangeNotifier {
         status = completed == 1
             ? 'Print file is ready'
             : '$completed build plates are ready';
-      });
+      }, keepSlicingMode: true);
     } finally {
       slicing = false;
       if (_cancel) {
@@ -5482,22 +5510,36 @@ class StudioController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _run(String message, Future<void> Function() action) async {
+  Future<void> _run(
+    String message,
+    Future<void> Function() action, {
+    bool keepSlicingMode = false,
+  }) async {
     busy = true;
     error = null;
+    _remoteError = null;
     status = message;
     notifyListeners();
     try {
-      await action();
+      if (keepSlicingMode) {
+        await slicingServer.runWithStableSelection(action);
+      } else {
+        await action();
+      }
     } on SlicingCancelled {
       status = 'Slicing cancelled';
     } catch (e) {
-      error = e is FormatException ? e.message : e.toString();
+      _setOperationError(e);
       status = 'Operation failed';
     } finally {
       busy = false;
       notifyListeners();
     }
+  }
+
+  void _setOperationError(Object failure) {
+    _remoteError = failure is RemoteEngineError ? failure : null;
+    error = failure is FormatException ? failure.message : failure.toString();
   }
 
   static int _nextId = 0;

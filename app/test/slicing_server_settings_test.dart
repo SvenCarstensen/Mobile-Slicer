@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -136,7 +138,7 @@ void main() {
   });
 
   test(
-    'Android defaults to local and persists explicit engine choices',
+    'the on-device client defaults to local and persists engine choices',
     () async {
       final settings = SlicingServerSettings(requiredRemote: false);
       await Future.wait([settings.load(), settings.load()]);
@@ -163,20 +165,66 @@ void main() {
     },
   );
 
-  test('iPad stays in remote mode even with a stored local choice', () async {
-    final android = SlicingServerSettings(requiredRemote: false);
-    await android.save(config);
-    await android.useOnDevice();
+  test('a remote-only build ignores a stored on-device choice', () async {
+    final combined = SlicingServerSettings(requiredRemote: false);
+    addTearDown(combined.dispose);
+    await combined.save(config);
+    await combined.useOnDevice();
 
-    final ipad = SlicingServerSettings(requiredRemote: true);
-    await ipad.load();
-    expect(ipad.useRemote, isTrue);
-    expect(ipad.config?.endpoint, config.endpoint);
-    await expectLater(ipad.useOnDevice(), throwsStateError);
-    await ipad.forget();
-    expect(ipad.useRemote, isTrue);
-    expect(ipad.config, isNull);
+    final remoteOnly = SlicingServerSettings(requiredRemote: true);
+    addTearDown(remoteOnly.dispose);
+    await remoteOnly.load();
+    expect(remoteOnly.useRemote, isTrue);
+    expect(remoteOnly.config?.endpoint, config.endpoint);
+    await expectLater(remoteOnly.useOnDevice(), throwsStateError);
+    await remoteOnly.forget();
+    expect(remoteOnly.useRemote, isTrue);
+    expect(remoteOnly.config, isNull);
   });
+
+  test(
+    'an active slice keeps its helper until queued changes can run',
+    () async {
+      final settings = SlicingServerSettings(requiredRemote: false);
+      addTearDown(settings.dispose);
+      final paired = SlicingServerConfig(
+        endpoint: Uri.parse('https://192.168.1.27:8443'),
+        token: token,
+        identity: SlicingServerIdentity(
+          name: 'Test computer',
+          fingerprint: 'a' * 64,
+        ),
+      );
+      await settings.save(paired);
+
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final job = settings.runWithStableSelection(() async {
+        entered.complete();
+        await release.future;
+        expect(settings.useRemote, isTrue);
+        expect(settings.config, same(paired));
+      });
+      await entered.future;
+      final selectLocal = settings.useOnDevice();
+      try {
+        await Future<void>.delayed(Duration.zero);
+        expect(calls, ['slicingServerRead', 'slicingServerWrite']);
+      } finally {
+        release.complete();
+        await Future.wait([job, selectLocal]);
+      }
+
+      final restored = SlicingServerSettings(requiredRemote: false);
+      addTearDown(restored.dispose);
+      await restored.load();
+      expect(restored.useRemote, isFalse);
+      expect(
+        restored.config?.identity?.fingerprint,
+        paired.identity!.fingerprint,
+      );
+    },
+  );
 
   test('failed storage reads cannot downgrade a saved engine choice', () async {
     storageUnavailable = true;
@@ -282,7 +330,80 @@ void main() {
     expect(tester.widget<TextField>(tokenField).controller!.text, isEmpty);
   });
 
-  testWidgets('paired iPad separates helper controls from a new manual setup', (
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('saving each slicing mode on ${platform.name} persists it', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final settings = SlicingServerSettings(requiredRemote: false);
+      addTearDown(settings.dispose);
+      final probes = <SlicingServerConfig>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SlicingServerPreferences(
+              settings: settings,
+              probe: (draft) async {
+                probes.add(draft);
+                return 'Fixture engine';
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final mode = find.widgetWithText(
+        SwitchListTile,
+        'Use a self-hosted slicing server',
+      );
+      final endpoint = find.byKey(const Key('slicing-server-url'));
+      final tokenField = find.byKey(const Key('slicing-server-token'));
+      expect(tester.widget<SwitchListTile>(mode).value, isFalse);
+      expect(endpoint, findsNothing);
+      expect(settings.useRemote, isFalse);
+
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(mode);
+      await tester.enterText(endpoint, config.endpoint.toString());
+      await tester.enterText(tokenField, token);
+      await tap(find.text('Test connection'));
+      expect(probes.single.endpoint, config.endpoint);
+      expect(probes.single.token, token);
+      expect(settings.useRemote, isFalse);
+      await tap(find.text('Save'));
+      expect(settings.useRemote, isTrue);
+
+      if (platform == TargetPlatform.iOS) {
+        expect(find.text('Find a computer'), findsOneWidget);
+        await tap(find.byKey(const Key('select-on-device-slicing')));
+      } else {
+        await tap(mode);
+        await tap(find.text('Save'));
+      }
+      expect(settings.useRemote, isFalse);
+
+      final restored = SlicingServerSettings(requiredRemote: false);
+      addTearDown(restored.dispose);
+      await restored.load();
+      expect(restored.useRemote, isFalse);
+      expect(restored.config?.endpoint, config.endpoint);
+      expect(restored.config?.token, token);
+
+      await tap(mode);
+      expect(tester.widget<TextField>(tokenField).controller!.text, isEmpty);
+      await tap(find.text('Save'));
+      expect(settings.useRemote, isTrue);
+      expect(settings.config?.token, token);
+    });
+  }
+
+  testWidgets('paired helper controls separate a new manual setup', (
     tester,
   ) async {
     final settings = SlicingServerSettings(requiredRemote: true);

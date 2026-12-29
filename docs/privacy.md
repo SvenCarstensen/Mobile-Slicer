@@ -1,12 +1,12 @@
 # Privacy information
 
-Updated December 17, 2026 for Mobile Slicer 0.4.2 on iPadOS and Android.
+Mobile Slicer 0.4.2 on iPadOS and Android.
 
 Mobile Slicer is an independent, unofficial project maintained by AppCreation GmbH. It is not an official OrcaSlicer or Bambu Lab product and is not endorsed by either. Privacy questions and deletion requests for feedback sent to the maintainer can be addressed to **mail@appcreation.de**.
 
 ## Tablet and self-hosted processing
 
-The current development version uses a server chosen by the user. On iPad the server is required for slicing, model and project imports, engine-assisted editing, profile processing and project exports. The independent iPad build also retrieves preset data and translations from it. On Android slicing is local by default. Enabling remote slicing sends the job to the configured server. Layer preview, project storage and display remain on the tablet.
+Fresh installs of the local-capable iPad and Android apps slice on the tablet using bundled profiles. Models and settings stay on the tablet when slicing locally. Enabling remote slicing sends jobs to the server you select. An existing enabled server stays selected after an update. Layer preview, storage and display run on the tablet. The independent iPad edition, including TestFlight build 18, also uses its server for model and project imports, engine-assisted editing, profile processing, project exports, preset data and translations.
 
 When you search for a helper, the iPad looks for local Bonjour announcements. These include a computer name, local address, port, protocol version and certificate fingerprint. The optional QR code contains connection details. Neither includes an access token. The computer displays pending requests, stores its own TLS identity and keeps authorized device addresses, pairing times and token digests in the current user's local profile. Remove a device in the helper to revoke its access. Pairing requires a matching confirmation code. The iPad pins the approved certificate and stores its token in Keychain.
 

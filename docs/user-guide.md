@@ -4,20 +4,20 @@ This is an early development snapshot. See the [README](../README.md) and [deskt
 
 ## Slicing server
 
-On iPad, choose a computer to run OrcaSlicer for model import, engine-assisted editing, projects, profiles and slicing. Android runs the engine on the tablet by default.
+On iPad and Android, choose a printer, import a model and tap **Slice plate** to generate G-code on the tablet. The app includes the presets for offline use. To use a computer for slicing, open **Settings → Slicing server**. TestFlight build 18 and the independent remote-only edition require a server.
 
 ### Connect a computer on your home network
 
 1. Install [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) for your computer and open it. Connect the iPad and computer to the same trusted network. Accept local network access when prompted.
-2. On the iPad tap **Find a computer** and select its name. If the computer is missing, choose **Connect iPad** in the helper and **Scan pairing QR code** on the tablet. Allow camera access for scanning.
+2. In the iPad slicing server settings tap **Find a computer** and select its name. If the computer is missing, choose **Connect iPad** in the helper and **Scan pairing QR code** on the tablet. Allow camera access for scanning.
 3. Compare the six digits on the iPad and the computer. Only confirm a request if both codes match. Once connected, select a printer and import a model. Keep the computer awake.
 4. To remove an iPad, choose it under **Connected devices** in the helper and click **Remove device**. Forget the connection on the iPad under **Settings → Slicing server**. A replacement computer needs a new pairing.
 
 ### Use a Docker server
 
-See [the server installation guide](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md). Select **Manual server setup** at startup or use the settings below.
+See [the server installation guide](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md). Use the slicing server settings below. The remote-only iPad edition also offers **Manual server setup** at startup.
 
-Open **Settings → Slicing server**. On Android enable **Use a self-hosted slicing server**. Enter the HTTPS origin and access token from the server installer. Tap **Test connection**, then **Save**. A different origin requires re-entering the token. If connection fails, check the network, certificate, server version and token. Remote jobs do not fall back to local slicing. On Android switch the option off and save to return to the local engine.
+Open **Settings → Slicing server**. Enable **Use a self-hosted slicing server**. Enter the HTTPS origin and access token from the server installer. Tap **Test connection**, then **Save**. A different origin requires re-entering the token. If connection fails, check the network, certificate, server version and token. Remote jobs do not fall back to local slicing. In a local-capable build, switch the option off and tap **Save** to slice on the tablet again. This also works when the computer is offline.
 
 A remote server receives job files and print settings and generates the instructions sent to the printer. Use a server you trust. See [privacy](privacy.md). Printer passwords and the server token have separate settings.
 
@@ -48,7 +48,7 @@ Orca rejects objects with an empty first layer. If a tilted object only touches 
 4. Choose **Import and select**. This changes the active printer, resets the current profile selections and invalidates earlier slices. The catalog original stays available. A repeated import of the same settings reuses the saved copy. Different settings under the same name get a numbered copy.
 5. Select the process and filament, slice a test model and inspect the generated G-code before sending it to the printer. Set up Wi-Fi separately. To delete a copy, select it, remove any saved connection, then choose **Remove imported printer** in **Printer settings**.
 
-The app reads the file locally. It imports supported machine templates, G-code flavor, motion limits and retraction options. It skips host settings, credentials, post-processing programs, bed artwork, filament presets and process presets. No Orca Cloud account or subscription is used. On iPad the approved settings go to the configured slicing server for validation and slicing. On Android slicing follows the selected local or remote mode. Importing a preset never starts a print.
+The app reads the file locally. It imports supported machine templates, G-code flavor, motion limits and retraction options. It skips host settings, credentials, post-processing programs, bed artwork, filament presets and process presets. No Orca Cloud account or subscription is used. The selected local engine or slicing server validates and uses the approved settings. Importing a preset never starts a print.
 
 The importer accepts up to 512 KiB per JSON file and 16 MiB per bundle, with up to 32 printer presets in one bundle. The printer setup file holds up to 64 local copies within its size limit.
 

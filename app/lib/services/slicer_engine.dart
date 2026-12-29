@@ -7,11 +7,43 @@ import 'package:ffi/ffi.dart';
 import 'slicing_server_settings.dart';
 import 'remote_engine.dart';
 
-/// Local job bindings are used only on Android.
+class LocalEngineUnavailable implements Exception {
+  const LocalEngineUnavailable();
+
+  @override
+  String toString() => 'On-device slicing is unavailable in this build.';
+}
+
+/// Local job bindings are shared by Android and iOS builds with the engine.
 class NativeBindings {
-  late final DynamicLibrary library = Platform.isAndroid
-      ? DynamicLibrary.open('libplate_bambu.so')
-      : DynamicLibrary.process();
+  DynamicLibrary get library => _library;
+
+  static final _library = _loadLibrary();
+
+  static DynamicLibrary _loadLibrary() {
+    try {
+      final library = Platform.isAndroid
+          ? DynamicLibrary.open('libplate_bambu.so')
+          : DynamicLibrary.process();
+      const symbols = [
+        'bs_job_create',
+        'bs_job_destroy',
+        'bs_job_cancel',
+        'bs_job_progress',
+        'bs_job_error',
+        'bs_job_run',
+        'bs_engine_version',
+        'bs_workspace',
+      ];
+      if (!symbols.every(library.providesSymbol)) {
+        throw const LocalEngineUnavailable();
+      }
+      return library;
+    } on ArgumentError {
+      throw const LocalEngineUnavailable();
+    }
+  }
+
   late final create = library
       .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
         'bs_job_create',
@@ -72,16 +104,11 @@ class SlicerEngine {
   bool _active = false;
   bool _cancelled = false;
   Pointer<Void>? _job;
-  String get version {
-    if (Platform.isIOS) {
-      throw StateError('The iPad app requires a slicing server.');
-    }
-    return _bindings.version().toDartString();
-  }
+  String get version => _bindings.version().toDartString();
 
   Future<String> engineVersion() async {
     await _settings.load();
-    if (Platform.isIOS || _settings.useRemote) {
+    if (_settings.useRemote) {
       return RemoteEngine.probe(_settings.config ?? (throw serverRequired));
     }
     return version;
@@ -108,7 +135,7 @@ class SlicerEngine {
     try {
       await _settings.load();
       if (_cancelled) throw SlicingCancelled();
-      if (Platform.isIOS || _settings.useRemote) {
+      if (_settings.useRemote) {
         final remote = _remote = RemoteEngine(
           _settings.config ?? (throw serverRequired),
         );
