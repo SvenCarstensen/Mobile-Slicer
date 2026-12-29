@@ -163,7 +163,7 @@ class _StoreStartState extends State<StoreStart> {
   }
 }
 
-/// Session-only access. Do not initialize catalogs, project storage or accounts.
+/// LAN access without loading the slicing catalog or project storage.
 class _LanPage extends StatefulWidget {
   const _LanPage();
   @override
@@ -178,6 +178,7 @@ class _LanPageState extends State<_LanPage> {
   void initState() {
     super.initState();
     lifecycle = AppLifecycleListener(onPause: studio.network.suspend);
+    studio.loadPrinterConnections();
   }
 
   @override

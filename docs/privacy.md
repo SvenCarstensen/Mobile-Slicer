@@ -20,7 +20,7 @@ The app does not include advertising, cross-app tracking or an AppCreation analy
 
 ## Optional local printer connections
 
-Bambu printer connections run over LAN on iPad and Android. The temporary LAN screen keeps credentials in memory for the session. The printer Wi-Fi dialog offers protected storage for saved connections. Printer credentials and camera images are not sent to the slicing server.
+Bambu printer connections run over LAN on iPad and Android. When **Remember printer** is selected, a successful login saves the model, address, serial number and LAN access code in protected storage on the tablet. Clear the checkbox before connecting for a single session. **Forget remembered printer** removes the details saved by the Device form. The printer Wi-Fi dialog manages separately saved print destinations. Printer credentials and camera images stay off the slicing server.
 
 Starting with 0.4.2, saved printer connections are encrypted with a key protected by the iPadOS Keychain or Android Keystore. Migration checks the stored copy before removing legacy connection files. If storage is unavailable, the old files may remain until migration succeeds. Previously exported copies and backups are unaffected. You can clear a saved connection from the printer connection dialog.
 

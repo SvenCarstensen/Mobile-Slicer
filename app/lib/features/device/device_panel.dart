@@ -35,48 +35,138 @@ class DevicePanel extends StatefulWidget {
 class _DevicePanelState extends State<DevicePanel> {
   final host = TextEditingController(),
       serial = TextEditingController(),
-      code = TextEditingController();
-  String? model;
+      code = TextEditingController(),
+      model = TextEditingController();
   String? _syncedPrinterId;
   PrinterConnectionConfig? _syncedConfig;
+  int _formVersion = 0;
+  bool _preferProfileWifi = false;
+  bool _rememberPrinter = true;
+  bool _updatingConnection = false;
   bool _confirmingUpload = false;
   bool _sharingVideo = false;
 
-  void _syncSavedBambuLan() {
-    final saved = widget.studio.activePrinterConnection;
-    if (_syncedPrinterId == widget.studio.printer.id &&
+  String? get _printerId =>
+      widget.standaloneLan ? null : widget.studio.printer.id;
+
+  PrinterConnectionConfig? get _rememberedLan =>
+      widget.studio.rememberedBambuLanConnection(_printerId);
+
+  PrinterConnectionConfig? get _savedLan {
+    final wifi = widget.standaloneLan
+        ? null
+        : widget.studio.activePrinterConnection;
+    final bambuWifi = wifi?.hostType == PrintHostType.bambuLan ? wifi : null;
+    return _preferProfileWifi
+        ? bambuWifi ?? _rememberedLan
+        : _rememberedLan ?? bambuWifi;
+  }
+
+  void _syncSavedBambuLan({bool force = false}) {
+    if (_syncedPrinterId != _printerId) _preferProfileWifi = false;
+    final saved = _savedLan;
+    if (!force &&
+        _syncedPrinterId == _printerId &&
         identical(_syncedConfig, saved)) {
       return;
     }
-    _syncedPrinterId = widget.studio.printer.id;
+    _syncedPrinterId = _printerId;
     _syncedConfig = saved;
-    model = null;
-    final lan = saved?.hostType == PrintHostType.bambuLan ? saved : null;
-    host.text = lan?.host ?? '';
-    serial.text = lan?.serialNumber ?? '';
-    code.text = lan?.accessCode ?? '';
+    _formVersion++;
+    model.text = saved?.bambuModel ?? '';
+    host.text = saved?.host ?? '';
+    serial.text = saved?.serialNumber ?? '';
+    code.text = saved?.accessCode ?? '';
+  }
+
+  void _onLanIdentityChanged(String _) {
+    final saved = _syncedConfig;
+    if (saved != null &&
+        serial.text.trim() != saved.serialNumber &&
+        code.text == saved.accessCode) {
+      code.clear();
+    }
   }
 
   Future<void> _openWifiSettings([PrintHostType? preferredHostType]) async {
+    final studio = widget.studio;
+    final printer = studio.printer;
     final result = await showPrinterConnectionDialog(
       context,
-      printer: widget.studio.printer,
-      initial: widget.studio.activePrinterConnection,
+      printer: printer,
+      initial: studio.activePrinterConnection,
       defaultHostType: preferredHostType,
     );
-    if (result == null) return;
+    if (!mounted || result == null || studio.printer != printer) return;
     if (result.cleared) {
-      await widget.studio.clearPrinterConnection();
-    } else if (result.config != null) {
-      await widget.studio.savePrinterConnection(result.config!);
-      if (result.config!.hostType == PrintHostType.bambuLan && mounted) {
-        setState(() {
-          _syncedPrinterId = widget.studio.printer.id;
-          host.text = result.config!.host;
-          serial.text = result.config!.serialNumber;
-          code.text = result.config!.accessCode;
-        });
+      await studio.clearPrinterConnection();
+    } else if (result.config case final config?) {
+      await studio.savePrinterConnection(config);
+      if (mounted &&
+          config.hostType == PrintHostType.bambuLan &&
+          identical(studio.activePrinterConnection, config)) {
+        setState(() => _preferProfileWifi = true);
       }
+    }
+  }
+
+  Future<void> _connect() async {
+    final studio = widget.studio;
+    final printerId = _printerId;
+    final network = studio.network;
+    final remember = _rememberPrinter;
+    final config = PrinterConnectionConfig(
+      hostType: PrintHostType.bambuLan,
+      host: host.text.trim(),
+      serialNumber: serial.text.trim(),
+      accessCode: code.text.trim(),
+      bambuModel: widget.standaloneLan
+          ? model.text.trim().toUpperCase()
+          : model.text.isEmpty
+          ? studio.printer.label
+          : model.text,
+    );
+    setState(() => _updatingConnection = true);
+    try {
+      await network.connect(
+        host: config.host,
+        serial: config.serialNumber,
+        code: config.accessCode,
+        printer: config.bambuModel,
+      );
+      final destination = network.printDestination;
+      if (destination == null ||
+          destination.host != config.host ||
+          destination.serial != config.serialNumber ||
+          network.model != config.bambuModel) {
+        return;
+      }
+      if (remember) {
+        final saved = await studio.rememberBambuLanConnection(
+          printerId,
+          config,
+        );
+        if (saved && mounted && _printerId == printerId) {
+          _preferProfileWifi = false;
+        }
+      } else if (mounted && _printerId == printerId) {
+        if (_savedLan != null) {
+          _syncSavedBambuLan(force: true);
+        } else {
+          code.clear();
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _updatingConnection = false);
+    }
+  }
+
+  Future<void> _forgetRememberedLan() async {
+    setState(() => _updatingConnection = true);
+    try {
+      await widget.studio.forgetBambuLanConnection(_printerId);
+    } finally {
+      if (mounted) setState(() => _updatingConnection = false);
     }
   }
 
@@ -85,6 +175,7 @@ class _DevicePanelState extends State<DevicePanel> {
     host.dispose();
     serial.dispose();
     code.dispose();
+    model.dispose();
     super.dispose();
   }
 
@@ -94,9 +185,10 @@ class _DevicePanelState extends State<DevicePanel> {
     return ListenableBuilder(
       listenable: Listenable.merge([c, widget.studio]),
       builder: (_, _) {
-        final savedWifi = widget.studio.activePrinterConnection;
-        if (!widget.standaloneLan) _syncSavedBambuLan();
-        if (!widget.standaloneLan && !widget.studio.printer.isBambu) {
+        final studio = widget.studio;
+        final savedWifi = studio.activePrinterConnection;
+        _syncSavedBambuLan();
+        if (!widget.standaloneLan && !studio.printer.isBambu) {
           if (savedWifi != null &&
               savedWifi.hostType != PrintHostType.bambuLan) {
             return PrintHostPanel(
@@ -114,6 +206,17 @@ class _DevicePanelState extends State<DevicePanel> {
             onConfigure: _openWifiSettings,
           );
         }
+        final connectionBusy =
+            c.busy ||
+            studio.busy ||
+            studio.loadingPrinterConnections ||
+            _updatingConnection;
+        final selectedModel = model.text.isEmpty
+            ? studio.printer.label
+            : model.text;
+        final ValueChanged<bool?>? onRemember = connectionBusy
+            ? null
+            : (value) => setState(() => _rememberPrinter = value == true);
         final p = c.telemetry;
         final restricted = PrinterProtocol.requiresSignedCommands(p);
         final running = [
@@ -151,9 +254,7 @@ class _DevicePanelState extends State<DevicePanel> {
                   children: [
                     if (!widget.standaloneLan)
                       OutlinedButton.icon(
-                        onPressed: widget.studio.busy
-                            ? null
-                            : _openWifiSettings,
+                        onPressed: connectionBusy ? null : _openWifiSettings,
                         icon: Icon(
                           Icons.wifi,
                           size: 16,
@@ -164,6 +265,11 @@ class _DevicePanelState extends State<DevicePanel> {
                             savedWifi?.hostType.label ?? 'Wi-Fi setup',
                           ),
                         ),
+                      ),
+                    if (_rememberedLan != null)
+                      TextButton(
+                        onPressed: connectionBusy ? null : _forgetRememberedLan,
+                        child: Text(context.tr('Forget remembered printer')),
                       ),
                     Chip(
                       label: Text(
@@ -203,6 +309,24 @@ class _DevicePanelState extends State<DevicePanel> {
                   style: const TextStyle(color: Colors.orangeAccent),
                 ),
               ),
+            if (widget.standaloneLan && studio.error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  context.trDeviceMessage(studio.error!),
+                  style: const TextStyle(color: Colors.orangeAccent),
+                ),
+              ),
+            if (studio.savedPrinterConnectionsUnavailable)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: connectionBusy
+                      ? null
+                      : studio.loadPrinterConnections,
+                  child: Text(context.tr('Retry')),
+                ),
+              ),
             if (!c.connected)
               Card(
                 child: Padding(
@@ -226,45 +350,44 @@ class _DevicePanelState extends State<DevicePanel> {
                       const SizedBox(height: 18),
                       if (widget.standaloneLan)
                         TextField(
+                          controller: model,
                           autocorrect: false,
-                          enabled: !c.busy,
+                          enabled: !connectionBusy,
                           textCapitalization: TextCapitalization.characters,
-                          onChanged: (value) =>
-                              model = value.trim().toUpperCase(),
                           decoration: InputDecoration(
                             labelText: context.tr('Printer model'),
-                            hintText: 'P1S, A1 mini, X1C, H2D…',
+                            hintText: 'P1S, A1 mini, X1C, H2D, X2D…',
                           ),
                         )
                       else
                         DropdownButtonFormField<String>(
-                          key: ValueKey(widget.studio.printer.id),
-                          initialValue:
-                              model ??
-                              (widget.studio.printer.isBambu
-                                  ? widget.studio.printer.label
-                                  : PrinterProfile.p1s.label),
+                          key: ValueKey(_formVersion),
+                          initialValue: selectedModel,
                           isExpanded: true,
                           decoration: InputDecoration(
                             labelText: context.tr('Printer model'),
                           ),
-                          items: PrinterProfile.values
-                              .where((p) => p.isBambu)
-                              .map((p) => p.label)
-                              .toSet()
-                              .map(
-                                (p) =>
-                                    DropdownMenuItem(value: p, child: Text(p)),
-                              )
-                              .toList(),
-                          onChanged: c.busy
+                          items:
+                              {
+                                    for (final p in PrinterProfile.values)
+                                      if (p.isBambu) p.label,
+                                    selectedModel,
+                                  }
+                                  .map(
+                                    (p) => DropdownMenuItem(
+                                      value: p,
+                                      child: Text(p),
+                                    ),
+                                  )
+                                  .toList(),
+                          onChanged: connectionBusy
                               ? null
-                              : (v) => setState(() => model = v),
+                              : (v) => model.text = v ?? '',
                         ),
                       const SizedBox(height: 12),
                       TextField(
                         controller: host,
-                        enabled: !c.busy,
+                        enabled: !connectionBusy,
                         autocorrect: false,
                         keyboardType: TextInputType.url,
                         decoration: InputDecoration(
@@ -275,8 +398,9 @@ class _DevicePanelState extends State<DevicePanel> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: serial,
-                        enabled: !c.busy,
+                        enabled: !connectionBusy,
                         autocorrect: false,
+                        onChanged: _onLanIdentityChanged,
                         decoration: InputDecoration(
                           labelText: context.tr('Serial number'),
                         ),
@@ -284,7 +408,7 @@ class _DevicePanelState extends State<DevicePanel> {
                       const SizedBox(height: 12),
                       TextField(
                         controller: code,
-                        enabled: !c.busy,
+                        enabled: !connectionBusy,
                         obscureText: true,
                         autocorrect: false,
                         enableSuggestions: false,
@@ -293,35 +417,34 @@ class _DevicePanelState extends State<DevicePanel> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      FilledButton.icon(
-                        onPressed: c.busy
-                            ? null
-                            : () async {
-                                await c.connect(
-                                  host: host.text,
-                                  serial: serial.text,
-                                  code: code.text,
-                                  printer: widget.standaloneLan
-                                      ? (model ?? '')
-                                      : model ??
-                                            (widget.studio.printer.isBambu
-                                                ? widget.studio.printer.label
-                                                : PrinterProfile.p1s.label),
-                                );
-                                code.clear();
-                              },
-                        icon: const Icon(Icons.link),
-                        label: Text(context.tr('Connect')),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        context.tr(
-                          'The access code is kept in memory only for the current connection.',
-                        ),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.white54,
-                        ),
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: connectionBusy ? null : _connect,
+                            icon: const Icon(Icons.link),
+                            label: Text(context.tr('Connect')),
+                          ),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Checkbox(
+                                value: _rememberPrinter,
+                                onChanged: onRemember,
+                                semanticLabel: context.tr('Remember printer'),
+                              ),
+                              ExcludeSemantics(
+                                child: InkWell(
+                                  onTap: onRemember == null
+                                      ? null
+                                      : () => onRemember(!_rememberPrinter),
+                                  child: Text(context.tr('Remember printer')),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ],
                   ),

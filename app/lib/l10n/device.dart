@@ -528,10 +528,20 @@ const deviceStrings = <String, List<String>>{
     "Activez le mode LAN sur l’imprimante. Avec le micrologiciel actuel, activez aussi le mode développeur pour piloter l’imprimante. L’adresse IP, le numéro de série et le code d’accès LAN figurent sur l’imprimante.",
     "Activa el modo LAN en la impresora. El firmware actual también requiere el modo de desarrollador para controlar la impresora. Puedes consultar la dirección IP, el número de serie y el código de acceso LAN en la impresora.",
   ],
-  "The access code is kept in memory only for the current connection.": [
-    "Der Zugangscode bleibt nur für die aktuelle Verbindung im Arbeitsspeicher.",
-    "Le code d’accès est conservé en mémoire uniquement pendant la connexion en cours.",
-    "El código de acceso solo se mantiene en memoria durante la conexión actual.",
+  "Remember printer": [
+    "Drucker merken",
+    "Mémoriser l’imprimante",
+    "Recordar impresora",
+  ],
+  "Forget remembered printer": [
+    "Gemerktes Gerät entfernen",
+    "Oublier l’imprimante mémorisée",
+    "Olvidar la impresora guardada",
+  ],
+  "Forget the remembered printer in Device before deleting its preset.": [
+    "Entferne den gemerkten Drucker unter Gerät, bevor du sein Profil löschst.",
+    "Oubliez l’imprimante mémorisée dans Appareil avant de supprimer son profil.",
+    "Olvida la impresora guardada en Dispositivo antes de eliminar su perfil.",
   ],
   "Status": ["Status", "État", "Estado"],
   "Progress": ["Fortschritt", "Progression", "Progreso"],

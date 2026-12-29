@@ -647,14 +647,21 @@ class _SettingsPanelState extends State<SettingsPanel> {
 
   Future<void> _removeImportedPrinter(BuildContext settingsContext) async {
     final printer = c.printer;
-    final hasConnection = c.activePrinterConnection != null;
+    final hasRememberedPrinter =
+        c.rememberedBambuLanConnection(printer.id) != null;
+    final hasConnection =
+        hasRememberedPrinter || c.activePrinterConnection != null;
     final confirmed = await showDialog<bool>(
       context: settingsContext,
       builder: (context) => AlertDialog(
         title: Text(context.tr('Remove imported printer')),
         scrollable: true,
         content: Text(
-          hasConnection
+          hasRememberedPrinter
+              ? context.tr(
+                  'Forget the remembered printer in Device before deleting its preset.',
+                )
+              : hasConnection
               ? context.tr(
                   'Remove the Wi-Fi connection for this printer before deleting its preset.',
                 )
