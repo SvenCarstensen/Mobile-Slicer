@@ -4,6 +4,8 @@ This is an independent, unofficial project, not affiliated with or endorsed by O
 
 ## Local-capable iPad build 0.4.2 (21)
 
+App Store Connect accepted the signed build on December 29, 2026, and began processing it. The verified IPA targets iPadOS 18 or later and includes 21 native exports and 1,281 bundled preset files.
+
 Build 21 adds shaded extrusion paths to Preview and restores remembered LAN printer settings after an app restart. Test it by zooming in on a sliced layer, then connecting a LAN printer with **Remember printer** selected and reopening the app. [Public TestFlight group](https://testflight.apple.com/join/wng8ykQH) · [Release notes](releases/0.4.2.md#build-21-on-ipad-and-android).
 
 ## Local-capable iPad build 0.4.2 (19)
