@@ -8,7 +8,7 @@ import '../../services/slicer_engine.dart';
 import 'slicing_server_preferences.dart';
 import 'studio_icon.dart';
 
-const appVersion = '0.4.2 (23)';
+const appVersion = '0.4.2 (24)';
 
 Future<void> showPreferences(
   BuildContext context, {
