@@ -465,10 +465,18 @@ class PlateScene {
 
     fun zoomAt(point: Pt, size: Size2D, steps: Float): Boolean {
         if (!steps.isFinite() || steps == 0f) return false
+        return zoomAtDistance(point, size, distance / WHEEL_ZOOM_FACTOR.pow(steps.toDouble()))
+    }
+
+    fun zoomAtScale(point: Pt, size: Size2D, factor: Float): Boolean {
+        if (!factor.isFinite() || factor <= 0f || factor == 1f) return false
+        return zoomAtDistance(point, size, distance / factor.toDouble())
+    }
+
+    private fun zoomAtDistance(point: Pt, size: Size2D, requestedDistance: Double): Boolean {
         // A fit on a tall viewport can start farther out than the normal zoom limit.
         val maxDistance = max(MAX_CAMERA_DISTANCE, fitDistance())
-        val nextDistance = (distance / WHEEL_ZOOM_FACTOR.pow(steps.toDouble()))
-            .coerceIn(MIN_CAMERA_DISTANCE.toDouble(), maxDistance.toDouble())
+        val nextDistance = requestedDistance.coerceIn(MIN_CAMERA_DISTANCE.toDouble(), maxDistance.toDouble())
             .toFloat()
         if (nextDistance == distance) return false
         // Move the eye along the cursor ray so points at every visible depth stay under it.

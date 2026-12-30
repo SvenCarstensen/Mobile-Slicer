@@ -1,7 +1,105 @@
 import Flutter
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import MetalKit
 import simd
+
+enum CameraNavigationEvent {
+    case began(CGPoint?)
+    case rebased(CGPoint?)
+    case changed(from: CGPoint, to: CGPoint, scale: Float)
+    case ended
+}
+
+/// Tracks both centroid and span from the same pair of fingers. Once active,
+/// the camera owns the entire touch sequence, including a remaining finger.
+struct CameraNavigationTracker<TouchID: Hashable> {
+    private var previous: [TouchID: CGPoint] = [:]
+    private(set) var active = false
+
+    mutating func update(_ points: [TouchID: CGPoint]) -> CameraNavigationEvent? {
+        defer { previous = points }
+        let current = sample(points)
+        if !active {
+            guard points.count >= 2 else { return nil }
+            active = true
+            return .began(current?.center)
+        }
+        if points.isEmpty {
+            active = false
+            return .ended
+        }
+        let oldSample = sample(previous)
+        guard let current, let old = oldSample,
+              Set(points.keys) == Set(previous.keys) else {
+            if current == nil && oldSample == nil { return nil }
+            return .rebased(current?.center)
+        }
+        // Coincident or nearly coincident contacts have no useful zoom ratio.
+        let scale = old.span >= 1 && current.span >= 1 ? Float(current.span / old.span) : 1
+        return .changed(from: old.center, to: current.center, scale: scale)
+    }
+
+    private func sample(_ points: [TouchID: CGPoint]) -> (center: CGPoint, span: CGFloat)? {
+        guard points.count == 2 else { return nil }
+        let positions = Array(points.values)
+        let a = positions[0], b = positions[1]
+        return (CGPoint(x: (a.x+b.x)/2, y: (a.y+b.y)/2), hypot(a.x-b.x, a.y-b.y))
+    }
+}
+
+private final class CameraNavigationGestureRecognizer: UIGestureRecognizer {
+    private var tracked = Set<UITouch>()
+    private var tracker = CameraNavigationTracker<UITouch>()
+    private var pending: [CameraNavigationEvent] = []
+    var ownsTouches: Bool { tracker.active }
+
+    func takeEvents() -> [CameraNavigationEvent] {
+        defer { pending.removeAll() }
+        return pending
+    }
+
+    private func update() {
+        let points = Dictionary(uniqueKeysWithValues: tracked.map { ($0, $0.location(in: view)) })
+        guard let event = tracker.update(points) else {
+            if tracked.isEmpty { state = .failed }
+            return
+        }
+        pending.append(event)
+        switch event {
+        case .began: state = .began
+        case .rebased, .changed: state = .changed
+        case .ended: state = .ended
+        }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        tracked.formUnion(touches)
+        update()
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        update()
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        tracked.subtract(touches)
+        update()
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        tracked.subtract(touches)
+        if tracked.isEmpty { state = tracker.active ? .cancelled : .failed }
+        else { update() }
+    }
+    override func reset() {
+        super.reset()
+        tracked.removeAll()
+        tracker = CameraNavigationTracker<UITouch>()
+        pending.removeAll()
+    }
+}
 
 final class MetalViewportFactory: NSObject, FlutterPlatformViewFactory {
     let messenger: FlutterBinaryMessenger
@@ -21,12 +119,15 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
     private let movePress = UILongPressGestureRecognizer()
     private let cutPress = UILongPressGestureRecognizer()
     private let gizmoPress = UILongPressGestureRecognizer()
-    private let zoomPinch = UIPinchGestureRecognizer()
+    private let cameraNavigation = CameraNavigationGestureRecognizer()
+    private var cameraNavigationActive = false
+    private var cameraAnchor: SIMD3<Float>?
     private let gizmoView = TransformGizmoView(frame:.zero)
     private var activityObserver: NSObjectProtocol?
     private var movementEnabled = true
     private let paintPress = UILongPressGestureRecognizer()
     private let resetTap = UITapGestureRecognizer()
+    private let selectTap = UITapGestureRecognizer()
     private var showingPlateMenu = false
     private var panMoving = false
     private var objectLabels: [String: UILabel] = [:]
@@ -37,6 +138,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         super.init()
         metalView.isOpaque = true
         metalView.clipsToBounds = true
+        metalView.isMultipleTouchEnabled = true
         metalView.clearColor = MTLClearColor(red: 0.28, green: 0.29, blue: 0.31, alpha: 1)
         metalView.depthStencilPixelFormat = .depth32Float
         metalView.colorPixelFormat = .bgra8Unorm
@@ -64,6 +166,9 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             }
             metalView.delegate = renderer
         } catch { NSLog("Metal viewport: %@", error.localizedDescription) }
+        cameraNavigation.addTarget(self, action: #selector(navigateCamera(_:)))
+        cameraNavigation.delegate = self
+        metalView.addGestureRecognizer(cameraNavigation)
         cutPress.addTarget(self,action:#selector(adjustCutPlane(_:)))
         cutPress.minimumPressDuration = 0
         cutPress.allowedTouchTypes = [UITouch.TouchType.direct,.stylus].map { NSNumber(value:$0.rawValue) }
@@ -80,8 +185,10 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         gizmoPress.allowedTouchTypes = [UITouch.TouchType.direct, .stylus].map { NSNumber(value:$0.rawValue) }
         gizmoPress.delegate = self
         metalView.addGestureRecognizer(gizmoPress)
-        orbitPan.minimumNumberOfTouches = renderer?.paintTool == "none" ? 1 : 2
-        orbitPan.maximumNumberOfTouches = renderer?.paintTool == "none" ? 1 : 2
+        orbitPan.minimumNumberOfTouches = 1
+        // Keep the recognizer alive when a second finger joins. Otherwise an
+        // in-progress object move could end before navigation cancels it.
+        orbitPan.maximumNumberOfTouches = .max
         orbitPan.addTarget(self, action: #selector(pan(_:)))
         orbitPan.delegate = self
         metalView.addGestureRecognizer(orbitPan)
@@ -90,17 +197,18 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         movePress.allowedTouchTypes = [UITouch.TouchType.direct, .stylus].map { NSNumber(value: $0.rawValue) }
         movePress.delegate = self
         metalView.addGestureRecognizer(movePress)
-        zoomPinch.addTarget(self,action:#selector(pinch(_:))); zoomPinch.delegate = self
-        metalView.addGestureRecognizer(zoomPinch)
         resetTap.addTarget(self, action: #selector(resetCamera))
         resetTap.numberOfTapsRequired = 2
         resetTap.delegate = self
         metalView.addGestureRecognizer(resetTap)
-        let select = UITapGestureRecognizer(target:self,action:#selector(selectObject(_:)))
-        select.delegate = self
-        metalView.addGestureRecognizer(select)
+        selectTap.addTarget(self, action: #selector(selectObject(_:)))
+        selectTap.delegate = self
+        metalView.addGestureRecognizer(selectTap)
         activityObserver = NotificationCenter.default.addObserver(forName:UIApplication.willResignActiveNotification,object:nil,queue:.main) { [weak self] _ in
             self?.panMoving = false
+            self?.cameraNavigation.isEnabled = false
+            self?.finishCameraNavigation()
+            self?.cameraNavigation.isEnabled = true
             self?.renderer?.cancelPaint(); self?.renderer?.cancelMove(); self?.renderer?.gizmo.cancel(); self?.renderer?.cutPlane.cancel(); self?.metalView.setNeedsDisplay()
         }
         channel.setMethodCallHandler { [weak self] call, result in
@@ -142,8 +250,6 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             case "redraw": break
             default: result(FlutterMethodNotImplemented); return
             }
-            self.orbitPan.minimumNumberOfTouches = renderer.paintTool == "none" ? 1 : 2
-            self.orbitPan.maximumNumberOfTouches = renderer.paintTool == "none" ? 1 : 2
             self.metalView.setNeedsDisplay(); result(nil)
         }
     }
@@ -189,6 +295,9 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         }
     }
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === cameraNavigation { return true }
+        if cameraOwnsTouches || gestureRecognizer.numberOfTouches > 1 { return false }
+        if gestureRecognizer === orbitPan && renderer?.paintTool != "none" { return false }
         if gestureRecognizer === resetTap {
             guard renderer?.cutPlane.state == nil, renderer?.paintTool == "none" else { return false }
             let loc = gestureRecognizer.location(in: metalView)
@@ -198,7 +307,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         if gestureRecognizer === cutPress {
             return renderer?.cutPlane.grips.enabled == true && renderer?.cutPlaneLayout(size:metalView.bounds.size)?.hit(gestureRecognizer.location(in:metalView)) == true
         }
-        if renderer?.cutPlane.state != nil && gestureRecognizer !== orbitPan && gestureRecognizer !== zoomPinch { return false }
+        if renderer?.cutPlane.state != nil && gestureRecognizer !== orbitPan { return false }
         if gestureRecognizer === paintPress { return movementEnabled && renderer?.paintTool != "none" }
         if renderer?.paintTool != "none", gestureRecognizer === movePress || gestureRecognizer === gizmoPress { return false }
         if gestureRecognizer === gizmoPress {
@@ -207,7 +316,8 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         return gestureRecognizer !== movePress || movementEnabled
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        if gestureRecognizer === zoomPinch { return true }
+        if gestureRecognizer === cameraNavigation { return true }
+        if cameraOwnsTouches { return false }
         if renderer?.cutPlane.state != nil {
             let hit = renderer?.cutPlaneLayout(size:metalView.bounds.size)?.hit(touch.location(in:metalView)) == true
             if gestureRecognizer === cutPress { return renderer?.cutPlane.grips.enabled == true && hit }
@@ -215,27 +325,27 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         }
         if gestureRecognizer === cutPress { return false }
         if gestureRecognizer === paintPress { return movementEnabled && renderer?.paintTool != "none" }
-        if renderer?.paintTool != "none" && gestureRecognizer !== orbitPan { return false }
+        if renderer?.paintTool != "none" { return false }
         let hit = renderer?.gizmoLayout(size:metalView.bounds.size)?.hit(touch.location(in:metalView)) != nil
         return gestureRecognizer === gizmoPress ? movementEnabled && hit : !hit
     }
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        // The second finger must be able to claim the gesture even if a
+        // single-finger edit or orbit has already begun.
+        if gestureRecognizer === cameraNavigation {
+            return singleTouchRecognizers.contains { $0 === other }
+        }
+        if other === cameraNavigation {
+            return singleTouchRecognizers.contains { $0 === gestureRecognizer }
+        }
         // A normal pan orbits immediately. Once the hold has begun, its movement
         // belongs to the object instead; the pan handler then ignores it.
-        (gestureRecognizer === cutPress && other === zoomPinch) ||
-        (gestureRecognizer === zoomPinch && other === cutPress) ||
-        (gestureRecognizer === paintPress && other === zoomPinch) ||
-        (gestureRecognizer === zoomPinch && other === paintPress) ||
-        (gestureRecognizer === orbitPan && other === zoomPinch) ||
-        (gestureRecognizer === zoomPinch && other === orbitPan) ||
-        (gestureRecognizer === gizmoPress && other === zoomPinch) ||
-        (gestureRecognizer === zoomPinch && other === gizmoPress) ||
-        (gestureRecognizer === movePress && other === orbitPan) ||
+        return (gestureRecognizer === movePress && other === orbitPan) ||
         (gestureRecognizer === orbitPan && other === movePress)
     }
     @objc private func pan(_ g: UIPanGestureRecognizer) {
-        guard let renderer else { return }
+        guard let renderer, !cameraOwnsTouches, g.numberOfTouches <= 1, renderer.paintTool == "none" else { return }
         let point = g.location(in: metalView), size = metalView.bounds.size
         switch g.state {
         case .began:
@@ -290,12 +400,54 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
             }
         } else { renderer.cancelMove() }
     }
-    @objc private func pinch(_ g: UIPinchGestureRecognizer) {
-        if g.state == .began { panMoving = false; renderer?.cancelPaint(); renderer?.cancelMove(); renderer?.gizmo.cancel(); renderer?.cutPlane.cancel() }
-        renderer?.zoom(Float(g.scale)); g.scale = 1; metalView.setNeedsDisplay()
+    private var singleTouchRecognizers: [UIGestureRecognizer] {
+        [orbitPan, movePress, cutPress, gizmoPress, paintPress, resetTap, selectTap]
+    }
+    private var cameraOwnsTouches: Bool { cameraNavigationActive || cameraNavigation.ownsTouches }
+    @objc private func navigateCamera(_ gesture: CameraNavigationGestureRecognizer) {
+        for event in gesture.takeEvents() { applyCameraNavigation(event) }
+        if gesture.state == .cancelled || gesture.state == .failed { finishCameraNavigation() }
+    }
+    func applyCameraNavigation(_ event: CameraNavigationEvent) {
+        guard let renderer else { return }
+        let size = metalView.bounds.size
+        switch event {
+        case .began(let point):
+            cameraNavigationActive = true
+            panMoving = false
+            showingPlateMenu = false
+            renderer.cancelPaint(); renderer.cancelMove(); renderer.gizmo.cancel(); renderer.cutPlane.cancel()
+            // Until the last finger is lifted, a camera gesture cannot become
+            // a new single-finger edit, tap, or orbit.
+            for recognizer in singleTouchRecognizers { recognizer.isEnabled = false }
+            cameraAnchor = renderer.paintTool == "none" ? point.flatMap { renderer.panAnchor($0, size: size) } : nil
+        case .rebased(let point):
+            guard cameraNavigationActive else { return }
+            cameraAnchor = renderer.paintTool == "none" ? point.flatMap { renderer.panAnchor($0, size: size) } : nil
+        case .changed(let from, let to, let scale):
+            guard cameraNavigationActive else { return }
+            if renderer.paintTool == "none" {
+                renderer.navigate(from: from, to: to, size: size, factor: scale, anchor: cameraAnchor)
+            } else {
+                // In Paint, one finger paints and two fingers orbit to reveal
+                // the other sides of the object, as before.
+                if from != to { renderer.orbit(dx: Float(to.x-from.x), dy: Float(to.y-from.y)) }
+                renderer.zoom(scale)
+                renderer.computeProjectionView(aspect: Float(size.width/size.height))
+            }
+        case .ended:
+            finishCameraNavigation()
+        }
+        metalView.setNeedsDisplay()
+    }
+    private func finishCameraNavigation() {
+        guard cameraNavigationActive else { return }
+        cameraNavigationActive = false
+        cameraAnchor = nil
+        for recognizer in singleTouchRecognizers { recognizer.isEnabled = true }
     }
     @objc private func selectObject(_ gesture: UITapGestureRecognizer) {
-        guard let renderer, renderer.cutPlane.state == nil, renderer.paintTool == "none" else { return }
+        guard !cameraOwnsTouches, let renderer, renderer.cutPlane.state == nil, renderer.paintTool == "none" else { return }
         let point = gesture.location(in: metalView), size = metalView.bounds.size
         if let actionHit = renderer.pickPlateAction(point, size: size, enabledOnly: true) {
             channel.invokeMethod("plateAction", arguments: ["plate": actionHit.plate, "action": actionHit.action])
@@ -321,7 +473,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         }
     }
     @objc private func paintModel(_ gesture: UILongPressGestureRecognizer) {
-        guard let renderer else { return }
+        guard !cameraOwnsTouches, gesture.numberOfTouches <= 1, let renderer else { return }
         let point=gesture.location(in:metalView), size=metalView.bounds.size
         switch gesture.state {
         case .began: renderer.beginPaint(point,size:size)
@@ -351,7 +503,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         metalView.setNeedsDisplay()
     }
     @objc private func adjustCutPlane(_ gesture: UILongPressGestureRecognizer) {
-        guard let renderer else { return }
+        guard !cameraOwnsTouches, gesture.numberOfTouches <= 1, let renderer else { return }
         let point = gesture.location(in:metalView), cut = renderer.cutPlane
         if cut.connectors.interactive {
             switch gesture.state {
@@ -391,7 +543,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         metalView.setNeedsDisplay()
     }
     @objc private func transformObject(_ gesture: UILongPressGestureRecognizer) {
-        guard let renderer else { return }
+        guard !cameraOwnsTouches, gesture.numberOfTouches <= 1, let renderer else { return }
         let point = gesture.location(in:metalView)
         switch gesture.state {
         case .began:
@@ -413,7 +565,7 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         metalView.setNeedsDisplay()
     }
     @objc private func moveObject(_ gesture: UILongPressGestureRecognizer) {
-        guard let renderer else { return }
+        guard !cameraOwnsTouches, gesture.numberOfTouches <= 1, let renderer else { return }
         let point = gesture.location(in: metalView), size = metalView.bounds.size
         switch gesture.state {
         case .began:
@@ -437,7 +589,10 @@ final class MetalViewport: NSObject, FlutterPlatformView, UIGestureRecognizerDel
         }
         metalView.setNeedsDisplay()
     }
-    @objc private func resetCamera() { renderer?.cancelMove(); renderer?.gizmo.cancel(); renderer?.cutPlane.cancel(); renderer?.resetCamera(); metalView.setNeedsDisplay() }
+    @objc private func resetCamera() {
+        guard !cameraOwnsTouches else { return }
+        renderer?.cancelMove(); renderer?.gizmo.cancel(); renderer?.cutPlane.cancel(); renderer?.resetCamera(); metalView.setNeedsDisplay()
+    }
     deinit {
         if let activityObserver { NotificationCenter.default.removeObserver(activityObserver) }
         channel.setMethodCallHandler(nil)
@@ -537,6 +692,8 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     var plateStates: [PlateIconState] = []
     var yaw: Float = 0.65, pitch: Float = 0.75, distance: Float = 450
     private var cameraInitialized = false
+    private(set) var cameraOffset = SIMD3<Float>.zero
+    private let projectionYScale: Float = 1/tan(0.65/2)
     var modelHeight: Float = 0
 
     init(view: MTKView) throws {
@@ -752,8 +909,12 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     func resetCamera() {
         cameraInitialized = true
         yaw = 0.65; pitch = 0.75
+        cameraOffset = .zero
+        distance = fitDistance()
+    }
+    private func fitDistance() -> Float {
         let factor: Float = plateCount <= 1 ? 2.55 : (plateCount == 2 ? 3.05 : 3.65)
-        distance = max(bed,bedDepth)*factor / min(1,max(0.25,viewportAspect))
+        return max(bed,bedDepth)*factor / min(1,max(0.25,viewportAspect))
     }
     func setCamera(_ name: String) {
         switch name {
@@ -766,7 +927,63 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         }
     }
     func orbit(dx: Float, dy: Float) { yaw -= dx*0.008; pitch = min(1.48,max(0.10,pitch+dy*0.008)) }
-    func zoom(_ factor: Float) { if factor > 0 { distance = min(2800,max(35,distance/factor)) } }
+    private func zoomDistance(_ factor: Float) -> Float {
+        guard factor.isFinite, factor > 0, factor != 1 else { return distance }
+        // A narrow viewport's initial fit may be outside the usual zoom range.
+        return min(max(2800, fitDistance(), distance), max(35, distance/factor))
+    }
+    func zoom(_ factor: Float) { distance = zoomDistance(factor) }
+    private var cameraTarget: SIMD3<Float> {
+        SIMD3<Float>(0,min(modelHeight*scale/2,80),0) + cameraOffset
+    }
+    private var cameraBack: SIMD3<Float> {
+        SIMD3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))
+    }
+    func panAnchor(_ point: CGPoint, size: CGSize) -> SIMD3<Float>? {
+        guard size.width > 0, size.height > 0 else { return nil }
+        computeProjectionView(aspect: Float(size.width/size.height))
+        if let hit = pick(point, size: size) { return hit.point }
+        guard let (origin, direction) = ray(point, size: size), abs(direction.y) > 0.0001 else { return nil }
+        let t = -origin.y / direction.y
+        guard t > 0, t.isFinite else { return nil }
+        let position = origin + direction*t
+        for plate in 0..<plateCount {
+            let off = plateCenterOffset(plate)
+            if plateContains(SIMD2(position.x-off.x, position.z-off.y)) { return position }
+        }
+        return nil
+    }
+    /// Keep a point at the grab depth under the moving gesture centroid, using
+    /// the actual, clamped zoom distance. The camera target and eye translate
+    /// together in world space, independently of object and plate positions.
+    func navigate(from: CGPoint, to: CGPoint, size: CGSize, factor: Float, anchor: SIMD3<Float>?) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              from.x.isFinite, from.y.isFinite, to.x.isFinite, to.y.isFinite else { return }
+        let nextDistance = zoomDistance(factor)
+        let distanceChange = nextDistance-distance
+        if from == to && distanceChange == 0 { return }
+        let grabDepth = anchor.map { distance + simd_dot(cameraTarget-$0, cameraBack) } ?? distance
+        let depth = grabDepth > 1 && grabDepth < 4000 && grabDepth+distanceChange > 1 ? grabDepth : distance
+        let right = SIMD3<Float>(cos(yaw),0,-sin(yaw)), up = simd_cross(cameraBack,right)
+        func offset(_ point: CGPoint, depth: Float) -> SIMD3<Float> {
+            let worldPerPoint = 2*depth/(Float(size.height)*projectionYScale)
+            let x = Float(point.x-size.width/2), y = Float(point.y-size.height/2)
+            return (right*x-up*y)*worldPerPoint
+        }
+        let nextOffset = cameraOffset + offset(from, depth: depth) - offset(to, depth: depth+distanceChange)
+        guard (0..<3).allSatisfy({ nextOffset[$0].isFinite }) else { return }
+        cameraOffset = nextOffset
+        distance = nextDistance
+        computeProjectionView(aspect: Float(size.width/size.height))
+    }
+    @discardableResult
+    func computeProjectionView(aspect: Float) -> simd_float4x4 {
+        let target = cameraTarget
+        let eye = target + cameraBack*distance
+        let safeAspect = aspect.isFinite && aspect > 0 ? aspect : 1
+        lastProjection = perspective(aspect: safeAspect) * lookAt(eye: eye, target: target)
+        return lastProjection
+    }
     private func buffer(_ vertices: [MeshVertex]) -> MTLBuffer? {
         vertices.withUnsafeBytes { b in guard let p = b.baseAddress else { return nil }; return device.makeBuffer(bytes: p, length: b.count, options: .storageModeShared) }
     }
@@ -1263,10 +1480,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
     func draw(in view: MTKView) {
         guard view.drawableSize.height > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
               let command = queue.makeCommandBuffer(), let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return }
-        let target = SIMD3<Float>(0,min(modelHeight*scale/2,80),0)
-        let eye = target + SIMD3(sin(yaw)*cos(pitch),sin(pitch),cos(yaw)*cos(pitch))*distance
-        let projectionView = perspective(aspect: Float(view.drawableSize.width/view.drawableSize.height)) * lookAt(eye: eye, target: target)
-        lastProjection = projectionView
+        let projectionView = computeProjectionView(aspect: Float(view.drawableSize.width/view.drawableSize.height))
         onLabels?(projectedLabels(size: view.bounds.size))
         onGizmo?(gizmoLayout(size:view.bounds.size))
         onCutPlane?(cutPlaneLayout(size:view.bounds.size))
@@ -1338,7 +1552,7 @@ final class PlateRenderer: NSObject, MTKViewDelegate {
         return simd_float4x4(columns:(SIMD4(x.x,y.x,z.x,0),SIMD4(x.y,y.y,z.y,0),SIMD4(x.z,y.z,z.z,0),SIMD4(-simd_dot(x,eye),-simd_dot(y,eye),-simd_dot(z,eye),1)))
     }
     private func perspective(aspect: Float) -> simd_float4x4 {
-        let y: Float = 1/tan(0.65/2), z: Float = 4000/(1-4000)
+        let y = projectionYScale, z: Float = 4000/(1-4000)
         return simd_float4x4(columns:(SIMD4(y/aspect,0,0,0),SIMD4(0,y,0,0),SIMD4(0,0,z,-1),SIMD4(0,0,z,0)))
     }
 }

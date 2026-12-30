@@ -56,7 +56,7 @@ The importer accepts up to 512 KiB per JSON file and 16 MiB per bundle, with up 
 
 The app keeps the full mesh on import. Starting at 500,000 triangles across the project, a notice warns that editing and slicing may take longer. The notice disappears automatically. Files are limited to 100 MiB each and projects to 2,097,150 triangles. Compressed projects also have separate expansion limits. For remote slicing, update the Docker image along with the app to use the higher triangle limit.
 
-Touch and hold an object for approximately 0.35 seconds with a finger or Apple Pencil, then drag it on the plate. Height and orientation are preserved; releasing creates one undo step. A brief drag rotates the view, and two fingers zoom. **New project** opens an empty plate without an import overlay. **Import** and **Example cube** remain available in the toolbar.
+Touch and hold an object for approximately 0.35 seconds with a finger or Apple Pencil, then drag it on the plate. Height and orientation are preserved; releasing creates one undo step. In **Prepare** on iPad and Android, drag an empty area with one finger to rotate the view. Drag with two fingers to pan between print plates without switching the active plate. Spread or pinch two fingers to zoom around their midpoint. **New project** opens an empty plate without an import overlay. **Import** and **Example cube** remain available in the toolbar.
 
 With a mouse on Android, including Samsung DeX, hold the middle button (press the wheel) and drag to pan the view. Scroll up to zoom in or down to zoom out. The point under the pointer stays in place. These controls work in **Prepare** and **Preview**.
 
@@ -86,7 +86,7 @@ To save a process preset, tap the save icon beside the process name. To save one
 
 ## Painting, volumes, and cutting
 
-In **Prepare → Paint model**, choose filament, support, seam, or fuzzy skin. Pick a value or the eraser, then select a tool. Use one finger or a stylus to paint and two fingers to move the view.
+In **Prepare → Paint model**, choose filament, support, seam, or fuzzy skin. Pick a value or the eraser, then select a tool. Use one finger or a stylus to paint, drag with two fingers to rotate the view, and pinch or spread two fingers to zoom.
 
 - **Brush** paints along a stroke with an adjustable radius.
 - **Smart Fill** starts at the tapped triangle and grows across shared edges. A smaller angle stops the fill at shallower bends. Increase the angle to follow a rounded surface.

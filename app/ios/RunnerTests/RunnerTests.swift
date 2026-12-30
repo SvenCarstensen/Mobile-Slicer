@@ -762,6 +762,17 @@ private final class ViewportPress: UILongPressGestureRecognizer {
   override func location(in view: UIView?) -> CGPoint { point }
 }
 
+private final class ViewportPan: UIPanGestureRecognizer {
+  var phase: UIGestureRecognizer.State = .possible
+  var point = CGPoint.zero
+  var delta = CGPoint.zero
+  override var state: UIGestureRecognizer.State { get { phase } set { phase = newValue } }
+  override var numberOfTouches: Int { 1 }
+  override func location(in view: UIView?) -> CGPoint { point }
+  override func translation(in view: UIView?) -> CGPoint { delta }
+  override func setTranslation(_ translation: CGPoint, in view: UIView?) { delta = translation }
+}
+
 private final class ViewportMessenger: NSObject, FlutterBinaryMessenger {
   let codec = FlutterStandardMethodCodec.sharedInstance()
   var calls: [FlutterMethodCall] = []
@@ -784,6 +795,234 @@ private final class ViewportMessenger: NSObject, FlutterBinaryMessenger {
 }
 
 extension RunnerTests {
+  func testCameraNavigationTracksTwoTouchesAcrossFingerChanges() throws {
+    var tracking = CameraNavigationTracker<Int>()
+    let a = CGPoint(x: 100, y: 120), b = CGPoint(x: 200, y: 120)
+    XCTAssertNil(tracking.update([1: a]))
+    guard case .began(let origin)? = tracking.update([1: a, 2: b]) else { return XCTFail("Expected navigation start") }
+    XCTAssertEqual(origin, CGPoint(x: 150, y: 120))
+    let moved = [1: CGPoint(x: 130, y: 160), 2: CGPoint(x: 230, y: 160)]
+    guard case .changed(let from, let to, let scale)? = tracking.update(moved) else { return XCTFail("Expected translation") }
+    XCTAssertEqual(from, origin); XCTAssertEqual(to, CGPoint(x: 180, y: 160)); XCTAssertEqual(scale, 1)
+    let spread = [1: CGPoint(x: 110, y: 180), 2: CGPoint(x: 310, y: 180)]
+    guard case .changed(let old, let next, let zoom)? = tracking.update(spread) else { return XCTFail("Expected combined pan and zoom") }
+    XCTAssertEqual(old, to); XCTAssertEqual(next, CGPoint(x: 210, y: 180)); XCTAssertEqual(zoom, 2)
+
+    let third = CGPoint(x: 800, y: 700)
+    guard case .rebased(nil)? = tracking.update([1: spread[1]!, 2: spread[2]!, 3: third]) else { return XCTFail("Expected pause with three touches") }
+    guard case .rebased(let replacement)? = tracking.update([1: spread[1]!, 3: third]) else { return XCTFail("Expected new pair baseline") }
+    XCTAssertEqual(replacement, CGPoint(x: 455, y: 440))
+    guard case .rebased(nil)? = tracking.update([3: third]) else { return XCTFail("Expected pause after lift") }
+    XCTAssertTrue(tracking.active)
+    let single = CGPoint(x: 700, y: 600)
+    XCTAssertNil(tracking.update([3: single]), "Remaining finger must not navigate alone")
+    guard case .rebased(let restarted)? = tracking.update([3: single, 4: CGPoint(x: 900, y: 600)]) else { return XCTFail("Expected resumed pair baseline") }
+    XCTAssertEqual(restarted, CGPoint(x: 800, y: 600))
+    guard case .changed(let rebasedFrom, let rebasedTo, let rebasedScale)? = tracking.update([
+      3: CGPoint(x: 710, y: 590), 4: CGPoint(x: 910, y: 590)]) else { return XCTFail("Expected small translation") }
+    XCTAssertEqual(rebasedFrom, restarted); XCTAssertEqual(rebasedTo, CGPoint(x: 810, y: 590)); XCTAssertEqual(rebasedScale, 1)
+    guard case .ended? = tracking.update([:]) else { return XCTFail("Expected release") }
+    XCTAssertFalse(tracking.active)
+    XCTAssertNil(tracking.update([5: a]))
+    guard case .began? = tracking.update([5: a, 6: CGPoint(x: a.x+0.1, y: a.y)]) else { return XCTFail("Expected new pair") }
+    guard case .changed(_, _, let nearZeroScale)? = tracking.update([5: a, 6: b]) else { return XCTFail("Expected safe translation from tiny span") }
+    XCTAssertEqual(nearZeroScale, 1)
+    guard case .rebased(let switched)? = tracking.update([5: a, 7: third]) else { return XCTFail("Expected baseline for replacement touch") }
+    XCTAssertEqual(switched, CGPoint(x: 450, y: 410))
+  }
+
+  func testCameraNavigationMovesProjectsAndPicksAcrossPlates() throws {
+    let (_, renderer) = try viewport(ViewportMessenger())
+    let size = CGSize(width: 1000, height: 1000), center = CGPoint(x: 500, y: 500)
+    renderer.update(["bed": 200, "depth": 200, "plateCount": 6], replaceMesh: false)
+    let off = renderer.plateCenterOffset(5), x = off.x, y = -off.y
+    let vertices: [Float] = [x-10,y-10,10, x+10,y-10,10, x+10,y+10,10,
+                            x-10,y-10,10, x+10,y+10,10, x-10,y+10,10]
+    var args = scene()
+    args["vertices"] = FlutterStandardTypedData(float32: vertices.withUnsafeBytes { Data($0) })
+    args["plateCount"] = 6; args["activePlate"] = 5; args["bed"] = 200; args["depth"] = 200
+    args["objects"] = [["id": "part", "plate": 5, "name": "Part", "start": 0, "count": 6,
+                         "pivot": [x,y,10], "rotation": [0,0,0], "bounds": [x-10,y-10,10,x+10,y+10,10]]]
+    args["selected"] = "part"; args["selectedIds"] = ["part"]
+    renderer.update(args, replaceMesh: true)
+    renderer.showLabels = true
+    renderer.setCamera("top")
+    renderer.distance = 200
+    renderer.computeProjectionView(aspect: 1)
+    let hitWorld = SIMD3<Float>(x,10.1,off.y)
+    func project(_ world: SIMD3<Float>) throws -> CGPoint {
+      try XCTUnwrap(GizmoProjection(matrix: renderer.lastProjection, size: size).project(world))
+    }
+    let original = try project(hitWorld), buffer = renderer.meshBuffer
+    XCTAssertGreaterThan(original.x, size.width)
+    XCTAssertTrue(renderer.projectedLabels(size: size).isEmpty)
+    renderer.navigate(from: original, to: center, size: size, factor: 1, anchor: hitWorld)
+    XCTAssertEqual(try project(hitWorld).x, center.x, accuracy: 0.02)
+    XCTAssertEqual(try project(hitWorld).y, center.y, accuracy: 0.02)
+    XCTAssertEqual(renderer.pick(center, size: size)?.id, "part")
+    XCTAssertEqual(renderer.pickPlate(center, size: size), 5)
+    XCTAssertEqual(renderer.pick(center, size: size, paintableOnly: true)?.plate, 5)
+    let label = try XCTUnwrap(renderer.projectedLabels(size: size).first)
+    XCTAssertEqual(label.point.x, center.x, accuracy: 0.02)
+    XCTAssertEqual(label.point.y, center.y, accuracy: 0.02)
+    let anchor = try XCTUnwrap(renderer.panAnchor(center, size: size))
+    XCTAssertEqual(anchor.x, hitWorld.x, accuracy: 0.02); XCTAssertEqual(anchor.z, hitWorld.z, accuracy: 0.02)
+    renderer.gizmo.tool = .move
+    let layout = try XCTUnwrap(renderer.gizmoLayout(size: size))
+    XCTAssertEqual(layout.origin.x, center.x, accuracy: 0.05)
+    XCTAssertEqual(layout.origin.y, center.y, accuracy: 0.05)
+    XCTAssertTrue(renderer.meshBuffer === buffer)
+    XCTAssertEqual(renderer.activePlate, 5)
+    XCTAssertEqual(renderer.distance, 200)
+    XCTAssertEqual(renderer.yaw, 0); XCTAssertEqual(renderer.pitch, 1.569)
+
+    let iconWorld: Float = 18, icon = SIMD3<Float>(x+100+4+iconWorld/2, 0.06, off.y-100+4+iconWorld/2)
+    renderer.navigate(from: try project(icon), to: center, size: size, factor: 1, anchor: icon)
+    XCTAssertEqual(try project(icon).x, center.x, accuracy: 0.02)
+    let controls = try XCTUnwrap(renderer.projectedPlateControls(size: size).first { $0.plate == 5 })
+    XCTAssertLessThan(controls.corners[0].x, center.x)
+    XCTAssertGreaterThan(controls.corners[1].x, center.x)
+    if renderer.iconTexture != nil {
+      XCTAssertEqual(renderer.pickPlateAction(center, size: size), PlateActionHit(plate: 5, action: "remove"))
+    }
+  }
+
+  func testCameraNavigationCombinesZoomAndTranslationAtGestureFocus() throws {
+    let (_, renderer) = try viewport(ViewportMessenger())
+    let size = CGSize(width: 800, height: 600)
+    renderer.setCamera("iso"); renderer.distance = 500
+    renderer.computeProjectionView(aspect: Float(size.width/size.height))
+    let anchor = SIMD3<Float>(40, 10, -20)
+    func projected() throws -> CGPoint {
+      try XCTUnwrap(GizmoProjection(matrix: renderer.lastProjection, size: size).project(anchor))
+    }
+    let from = try projected(), to = CGPoint(x: from.x+90, y: from.y-50)
+    let yaw = renderer.yaw, pitch = renderer.pitch
+    renderer.navigate(from: from, to: to, size: size, factor: 1.5, anchor: anchor)
+    XCTAssertEqual(try projected().x, to.x, accuracy: 0.02)
+    XCTAssertEqual(try projected().y, to.y, accuracy: 0.02)
+    XCTAssertEqual(renderer.distance, 500/1.5, accuracy: 0.001)
+    renderer.navigate(from: to, to: to, size: size, factor: 0.75, anchor: anchor)
+    XCTAssertEqual(try projected().x, to.x, accuracy: 0.02)
+    XCTAssertEqual(try projected().y, to.y, accuracy: 0.02)
+    XCTAssertEqual(renderer.yaw, yaw); XCTAssertEqual(renderer.pitch, pitch)
+  }
+
+  func testCameraNavigationCancelsInteractiveEditsAndRestoresSingleTouch() throws {
+    let messenger = ViewportMessenger(), press = ViewportPress(), pan = ViewportPan()
+    let (viewport, renderer) = try viewport(messenger)
+    let recognizers = try XCTUnwrap(viewport.view().gestureRecognizers)
+    let touches = recognizers.filter { $0 is UIPanGestureRecognizer || $0 is UILongPressGestureRecognizer || $0 is UITapGestureRecognizer }
+    let center = CGPoint(x: 500, y: 500)
+    renderer.selected = "part"; renderer.selectedIds = ["part"]
+    pan.phase = .began; pan.point = center
+    viewport.perform(NSSelectorFromString("pan:"), with: pan)
+    XCTAssertNotNil(renderer.move)
+    pan.phase = .changed; pan.point = CGPoint(x: 530, y: 510)
+    viewport.perform(NSSelectorFromString("pan:"), with: pan)
+    XCTAssertNotEqual(renderer.move?.offset, .zero)
+    viewport.applyCameraNavigation(.began(center))
+    XCTAssertNil(renderer.move)
+    XCTAssertTrue(touches.allSatisfy { !$0.isEnabled })
+    viewport.applyCameraNavigation(.rebased(nil))
+    pan.phase = .ended
+    viewport.perform(NSSelectorFromString("pan:"), with: pan)
+    send(viewport, press, .ended, pan.point)
+    XCTAssertTrue(messenger.calls.allSatisfy { $0.method == "moveStarted" })
+    viewport.applyCameraNavigation(.changed(from: center, to: CGPoint(x: 560, y: 525), scale: 1))
+    XCTAssertNotEqual(renderer.cameraOffset, .zero)
+    viewport.applyCameraNavigation(.ended)
+    XCTAssertTrue(touches.allSatisfy { $0.isEnabled })
+    let yaw = renderer.yaw
+    pan.phase = .began; pan.point = CGPoint(x: 10, y: 10); pan.delta = CGPoint(x: 10, y: 0)
+    viewport.perform(NSSelectorFromString("pan:"), with: pan)
+    XCTAssertEqual(renderer.yaw, yaw-0.08, accuracy: 0.001)
+  }
+
+  func testCameraNavigationPreservesPaintOrbitAndCancelsStroke() throws {
+    let messenger = ViewportMessenger(), press = ViewportPress()
+    let (viewport, renderer) = try viewport(messenger)
+    messenger.deliver("setPainting", ["paintTool": "support", "paintValue": 1])
+    press.phase = .began; press.point = CGPoint(x: 520, y: 480)
+    viewport.perform(NSSelectorFromString("paintModel:"), with: press)
+    XCTAssertNotNil(renderer.paintStroke)
+    let yaw = renderer.yaw, pitch = renderer.pitch, distance = renderer.distance
+    viewport.applyCameraNavigation(.began(press.point))
+    XCTAssertNil(renderer.paintStroke)
+    viewport.applyCameraNavigation(.changed(from: press.point, to: CGPoint(x: 550, y: 420), scale: 1.2))
+    XCTAssertEqual(renderer.yaw, yaw-30*0.008, accuracy: 0.001)
+    XCTAssertEqual(renderer.pitch, max(0.10,pitch-60*0.008), accuracy: 0.001)
+    XCTAssertEqual(renderer.distance, distance/1.2, accuracy: 0.01)
+    XCTAssertEqual(renderer.cameraOffset, .zero)
+    press.phase = .ended
+    viewport.perform(NSSelectorFromString("paintModel:"), with: press)
+    XCTAssertTrue(messenger.calls.isEmpty)
+    viewport.applyCameraNavigation(.ended)
+  }
+
+  func testCameraNavigationCancelsCutAndTransformDrags() throws {
+    let messenger = ViewportMessenger(), press = ViewportPress()
+    let (viewport, renderer) = try viewport(messenger)
+    let center = CGPoint(x: 500, y: 500), to = CGPoint(x: 550, y: 530)
+    let initialProjection = renderer.lastProjection
+    let cutLayout = try cut(renderer)
+    let cutHandle = try XCTUnwrap(cutLayout.handles.first { $0.axis == 0 })
+    sendCut(viewport, press, .began, cutHandle.tip)
+    XCTAssertNotNil(renderer.cutPlane.grips.drag)
+    let yaw = renderer.yaw, pitch = renderer.pitch
+    viewport.applyCameraNavigation(.began(center))
+    XCTAssertNil(renderer.cutPlane.grips.drag)
+    XCTAssertNotNil(renderer.cutPlane.state)
+    viewport.applyCameraNavigation(.changed(from: center, to: to, scale: 1))
+    XCTAssertEqual(renderer.yaw, yaw); XCTAssertEqual(renderer.pitch, pitch)
+    XCTAssertNotEqual(renderer.cameraOffset, .zero)
+    sendCut(viewport, press, .ended, to)
+    viewport.applyCameraNavigation(.ended)
+    XCTAssertTrue(messenger.calls.isEmpty)
+
+    renderer.cutPlane.configure(nil)
+    renderer.lastProjection = initialProjection
+    let transform = try gizmo(renderer, .move)
+    let handle = try XCTUnwrap(transform.handles.first { $0.axis == 0 })
+    sendTransform(viewport, press, .began, handle.tip)
+    XCTAssertNotNil(renderer.gizmo.drag)
+    viewport.applyCameraNavigation(.began(center))
+    XCTAssertNil(renderer.gizmo.drag)
+    sendTransform(viewport, press, .ended, to)
+    viewport.applyCameraNavigation(.ended)
+    XCTAssertTrue(messenger.calls.isEmpty)
+  }
+
+  func testCameraNavigationPreservesZoomBoundsAndReset() throws {
+    let (_, renderer) = try viewport(ViewportMessenger())
+    let size = CGSize(width: 1000, height: 1000), center = CGPoint(x: 500, y: 500)
+    renderer.viewportAspect = 1
+    renderer.resetCamera()
+    let initialDistance = renderer.distance, initialProjection = renderer.computeProjectionView(aspect: 1)
+    renderer.navigate(from: center, to: CGPoint(x: 600, y: 600), size: size, factor: 1000, anchor: nil)
+    XCTAssertEqual(renderer.distance, 35)
+    renderer.navigate(from: center, to: center, size: size, factor: 0.00001, anchor: nil)
+    XCTAssertEqual(renderer.distance, 2800)
+    renderer.navigate(from: center, to: CGPoint(x: 400, y: 500), size: size, factor: 1, anchor: nil)
+    XCTAssertEqual(renderer.distance, 2800)
+    XCTAssertNotEqual(renderer.cameraOffset, .zero)
+    renderer.resetCamera()
+    XCTAssertEqual(renderer.distance, initialDistance)
+    XCTAssertEqual(renderer.cameraOffset, .zero)
+    XCTAssertEqual(renderer.computeProjectionView(aspect: 1), initialProjection)
+    renderer.viewportAspect = 0.25; renderer.plateCount = 6; renderer.resetCamera()
+    let narrowFit = renderer.distance
+    XCTAssertGreaterThan(narrowFit, 2800)
+    renderer.navigate(from: center, to: CGPoint(x: 550, y: 550), size: size, factor: 1, anchor: nil)
+    XCTAssertEqual(renderer.distance, narrowFit)
+    renderer.navigate(from: center, to: center, size: size, factor: 1.5, anchor: nil)
+    XCTAssertEqual(renderer.distance, narrowFit/1.5, accuracy: 0.001)
+    renderer.navigate(from: center, to: center, size: size, factor: 1/1.5, anchor: nil)
+    XCTAssertEqual(renderer.distance, narrowFit, accuracy: 0.001)
+    renderer.navigate(from: center, to: center, size: size, factor: 0.1, anchor: nil)
+    XCTAssertEqual(renderer.distance, narrowFit, accuracy: 0.001)
+  }
+
   func testIdentityProjectionRoundTrip() {
     let projection = GizmoProjection(matrix: matrix_identity_float4x4, size: CGSize(width: 100, height: 100))
     let center = projection.project(SIMD3<Float>(0, 0, 0.5))

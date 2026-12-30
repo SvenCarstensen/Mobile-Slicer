@@ -87,9 +87,7 @@ class OpenGLViewport(
     private var lastTouchY = 0f
     private var downTouchX = 0f
     private var downTouchY = 0f
-    private var twoFingerLastX = 0f
-    private var twoFingerLastY = 0f
-    private var twoFingerActive = false
+    private val multiTouch = MultiTouchCameraGesture()
     private val viewConfiguration = ViewConfiguration.get(context)
     private val touchSlopDp = viewConfiguration.scaledTouchSlop / density
     private data class MousePan(var last: Pt, var anchor: Vec3? = null, var dragging: Boolean = false)
@@ -326,7 +324,7 @@ class OpenGLViewport(
         gestureMode = GestureMode.NONE
         showingPlateMenu = false
         pendingSelectedMove = false
-        twoFingerActive = false
+        multiTouch.reset()
         mousePan = null
         synchronized(sceneLock) {
             scene.cancelPaint()
@@ -501,7 +499,7 @@ class OpenGLViewport(
         if (changed) requestFrame()
     }
 
-    private fun beginMousePan(event: MotionEvent, point: Pt) {
+    private fun cancelTouchDetectors(event: MotionEvent) {
         val cancel = MotionEvent.obtain(event)
         try {
             cancel.action = MotionEvent.ACTION_CANCEL
@@ -510,6 +508,10 @@ class OpenGLViewport(
         } finally {
             cancel.recycle()
         }
+    }
+
+    private fun beginMousePan(event: MotionEvent, point: Pt) {
+        cancelTouchDetectors(event)
         if (gestureMode != GestureMode.NONE) cancelActiveInteractions()
         suppressMouseGesture = true
         mousePan = MousePan(point)
@@ -580,54 +582,40 @@ class OpenGLViewport(
     }
 
     private fun handleTouch(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
-        if (event.pointerCount == 1) {
-            tapDetector.onTouchEvent(event)
-        }
-
         val action = event.actionMasked
-        if (event.pointerCount >= 2) {
-            cancelPendingLongPress()
-            val cx = (event.getX(0) + event.getX(1)) * 0.5f / density
-            val cy = (event.getY(0) + event.getY(1)) * 0.5f / density
-            when (action) {
-                MotionEvent.ACTION_POINTER_DOWN -> {
-                    synchronized(sceneLock) {
-                        scene.cancelPaint()
-                        scene.cancelMove()
-                        scene.gizmo.cancel()
-                        scene.cutPlane.cancel()
-                    }
-                    gestureMode = GestureMode.PINCH
-                    twoFingerLastX = cx
-                    twoFingerLastY = cy
-                    twoFingerActive = true
-                    requestFrame()
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (twoFingerActive && synchronized(sceneLock) { scene.paintTool != "none" }) {
-                        val dx = cx - twoFingerLastX
-                        val dy = cy - twoFingerLastY
-                        synchronized(sceneLock) { scene.orbit(dx, dy) }
-                        requestFrame()
-                    }
-                    twoFingerLastX = cx
-                    twoFingerLastY = cy
-                    twoFingerActive = true
-                }
-                MotionEvent.ACTION_POINTER_UP -> {
-                    twoFingerActive = false
-                }
-            }
+        if (action == MotionEvent.ACTION_DOWN) multiTouch.reset()
+        if (action == MotionEvent.ACTION_CANCEL) {
+            cancelTouchDetectors(event)
+            cancelActiveInteractions()
             return true
         }
+        if (event.pointerCount >= 2 || multiTouch.active) {
+            if (!multiTouch.active) {
+                cancelTouchDetectors(event)
+                cancelActiveInteractions()
+                gestureMode = GestureMode.PINCH
+            }
+            if (action == MotionEvent.ACTION_UP) {
+                multiTouch.reset()
+                gestureMode = GestureMode.NONE
+                return true
+            }
+            val pointers = (0 until event.pointerCount)
+                .filter { action != MotionEvent.ACTION_POINTER_UP || it != event.actionIndex }
+                .map { TouchPointer(event.getPointerId(it), toLogicalPt(event.getX(it), event.getY(it))) }
+            val changed = synchronized(sceneLock) { multiTouch.update(scene, logicalSize(), pointers) }
+            if (changed) requestFrame()
+            return true
+        }
+
+        scaleDetector.onTouchEvent(event)
+        tapDetector.onTouchEvent(event)
 
         val pt = toLogicalPt(event.x, event.y)
         val size = logicalSize()
 
         when (action) {
             MotionEvent.ACTION_DOWN -> {
-                twoFingerActive = false
                 showingPlateMenu = false
                 downTouchX = pt.x
                 downTouchY = pt.y
@@ -955,11 +943,6 @@ class OpenGLViewport(
                 pendingSelectedMove = false
                 gestureMode = GestureMode.NONE
                 requestFrame()
-            }
-
-            MotionEvent.ACTION_CANCEL -> {
-                pendingSelectedMove = false
-                cancelActiveInteractions()
             }
         }
         return true
