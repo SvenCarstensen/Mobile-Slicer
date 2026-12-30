@@ -14,14 +14,68 @@ import 'studio_controller.dart';
 import 'layer_events_editor.dart';
 
 part 'toolpath_mesh.dart';
+part 'toolpath_face_order.dart';
 
 typedef _PreviewDetail = ({double zoom, int column, int row});
 typedef _SlopedRoad = ({int layer, double base, double top});
+typedef _SpatialLayer = ({List<List<double>> moves, bool longRoads});
 
 double _layerHeight(Toolpath path, int layer) {
   final height =
       path.layers[layer].z - (layer == 0 ? 0 : path.layers[layer - 1].z);
   return height > 0 ? height : .2;
+}
+
+// Imported move positions are single precision, while layer heights are
+// rounded separately on export. Their sub-micrometer deviations do not
+// represent ramps.
+bool _isLevelRoad(List<double> move, double layerZ) =>
+    (move[2] - layerZ).abs() <= 5e-6 && (move[5] - layerZ).abs() <= 5e-6;
+
+_SpatialLayer _spatialLayer(ToolpathLayer layer) {
+  final moves = layer.segments;
+  List<List<double>>? compacted;
+  var extending = false;
+  for (var i = 1; i < moves.length; i++) {
+    final previous = compacted?.last ?? moves[i - 1], next = moves[i];
+    final ax = previous[3] - previous[0], ay = previous[4] - previous[1];
+    final bx = next[3] - next[0], by = next[4] - next[1];
+    final continues =
+        previous[7] >= 0 &&
+        _isLevelRoad(previous, layer.z) &&
+        _isLevelRoad(next, layer.z) &&
+        previous[3] == next[0] &&
+        previous[4] == next[1] &&
+        previous[6] == next[6] &&
+        previous[7] == next[7] &&
+        previous[8] == next[8] &&
+        previous[9] == next[9] &&
+        ax * by == ay * bx &&
+        ax * bx + ay * by > 0;
+    if (continues) {
+      // Preserve source moves and retain travel, style and layer boundaries.
+      compacted ??= moves.take(i).toList();
+      final road = extending ? previous : List<double>.of(previous);
+      road[3] = next[3];
+      road[4] = next[4];
+      compacted[compacted.length - 1] = road;
+    } else {
+      compacted?.add(next);
+    }
+    extending = continues;
+  }
+
+  final spatialMoves = compacted ?? moves;
+  var longRoads = 0;
+  for (final move in spatialMoves) {
+    final dx = move[3] - move[0], dy = move[4] - move[1];
+    // Whole-face ordering pays off if a layer has a group of roads that can
+    // span several 8 mm strips.
+    if (move[7] >= 0 && dx * dx + dy * dy >= 16 * 16 && ++longRoads == 8) {
+      break;
+    }
+  }
+  return (moves: spatialMoves, longRoads: longRoads >= 8);
 }
 
 class ToolpathView extends StatefulWidget {
@@ -41,6 +95,7 @@ class _ToolpathViewState extends State<ToolpathView> {
   List<int> _usedExtruders = const [];
   double _widestExtrusion = 0;
   Map<List<double>, _SlopedRoad> _slopedRoads = const {};
+  List<_SpatialLayer> _spatialLayers = const [];
   final transform = TransformationController();
   final _detail = ValueNotifier<_PreviewDetail>((zoom: 1.0, column: 0, row: 0));
   final _middleMouseGesture = EagerGestureRecognizer();
@@ -58,10 +113,7 @@ class _ToolpathViewState extends State<ToolpathView> {
         if (seg[7] < 0) continue;
         if (seen.length < 16) seen.add(seg[8].toInt());
         widest = math.max(widest, seg[6]);
-        if ((seg[2] - layer.z).abs() <= 1e-6 &&
-            (seg[5] - layer.z).abs() <= 1e-6) {
-          continue;
-        }
+        if (_isLevelRoad(seg, layer.z)) continue;
         // A ramp or an off-height road can occupy more than its source layer.
         // Bound its slanted cross-section before assigning it to drawing slabs.
         final height = _ExtrusionMesh.roadHeight(thickness, seg[6]);
@@ -80,6 +132,7 @@ class _ToolpathViewState extends State<ToolpathView> {
     _usedExtruders = seen.toList()..sort();
     _widestExtrusion = widest;
     _slopedRoads = sloped;
+    _spatialLayers = p.layers.map(_spatialLayer).toList();
   }
 
   void _startMousePan(PointerDownEvent event) {
@@ -176,6 +229,7 @@ class _ToolpathViewState extends State<ToolpathView> {
       _lastToolpath = null;
       _usedExtruders = const [];
       _slopedRoads = const {};
+      _spatialLayers = const [];
       _middleMousePointer = null;
       return Center(
         child: SingleChildScrollView(
@@ -395,6 +449,7 @@ class _ToolpathViewState extends State<ToolpathView> {
                       _detail,
                       _widestExtrusion,
                       _slopedRoads,
+                      _spatialLayers,
                       c.plates.length,
                       c.activePlate,
                       c.filamentColors,
@@ -530,6 +585,7 @@ class _Paths extends CustomPainter {
   final ValueListenable<_PreviewDetail> detail;
   final double widestExtrusion;
   final Map<List<double>, _SlopedRoad> slopedRoads;
+  final List<_SpatialLayer> spatialLayers;
   _Paths(
     this.path,
     this.firstLayer,
@@ -546,7 +602,8 @@ class _Paths extends CustomPainter {
     this.originY,
     this.detail,
     this.widestExtrusion,
-    this.slopedRoads, [
+    this.slopedRoads,
+    this.spatialLayers, [
     this.plateCount = 1,
     this.activePlate = 0,
     this.filamentColors = const [],
@@ -734,11 +791,14 @@ class _Paths extends CustomPainter {
     if (spatial) {
       final origin = projectWithOffset(-originX, -originY, 0, adx, ady);
       final cell = _ExtrusionMesh.viewportCell / zoom;
+      // Each detail bucket already uses the smallest possible zoom. Include
+      // the entire pan cell so that the retained scene covers every transform
+      // within the bucket.
       final region = Rect.fromLTWH(
-        (view.column - 1) * cell,
-        (view.row - 1) * cell,
-        size.width / zoom + 3 * cell,
-        size.height / zoom + 3 * cell,
+        view.column * cell,
+        view.row * cell,
+        size.width / zoom + cell,
+        size.height / zoom + cell,
       );
       final detailSize = zoom >= 2 ? 2.5 : 4.0;
       final canUseDetail = widestExtrusion * s3 * zoom >= detailSize;
@@ -790,7 +850,23 @@ class _Paths extends CustomPainter {
         final current = path.layers[i];
         final height = _layerHeight(path, i);
         final changedColor = layerColor(i);
-        for (final move in current.segments) {
+        final entered = enterSlab[i];
+        final left = leaveSlab[i];
+        if (left != null) {
+          for (final move in left) {
+            activeSlopedRoads.remove(move);
+          }
+        }
+        if (entered != null) activeSlopedRoads.addEntries(entered);
+        final geometry = spatialLayers[i];
+        mesh.startLayer(
+          longRoads: geometry.longRoads,
+          detail: canUseDetail,
+          sloped: activeSlopedRoads.isNotEmpty,
+          level: current.z,
+          layerHeight: height,
+        );
+        for (final move in geometry.moves) {
           if (move[7] < 0) {
             mesh.finishRoad();
             if (travel) {
@@ -816,17 +892,10 @@ class _Paths extends CustomPainter {
             height,
             overviewMinWidth: overviewMinWidth,
             detailed: canUseDetail && move[6] * s3 * zoom >= detailSize,
+            level: current.z,
           );
         }
         mesh.finishRoad();
-        final entered = enterSlab[i];
-        final left = leaveSlab[i];
-        if (left != null) {
-          for (final move in left) {
-            activeSlopedRoads.remove(move);
-          }
-        }
-        if (entered != null) activeSlopedRoads.addEntries(entered);
         if (activeSlopedRoads.isNotEmpty) {
           final base = i == firstLayer
               ? double.negativeInfinity

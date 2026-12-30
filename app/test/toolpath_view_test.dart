@@ -132,14 +132,17 @@ Toolpath _parallelRoads(double spacing) =>
 const _captureRatio = 2.0;
 const _roadChromaThreshold = 30;
 
-Future<List<int>> _renderedRoadChroma(WidgetTester tester) async {
+Future<List<int>> _renderedRoadChroma(
+  WidgetTester tester, {
+  double horizontalOffset = 0,
+}) async {
   final capture = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(_previewCapture),
   );
   final viewport = tester
       .getRect(find.byType(InteractiveViewer))
       .shift(-capture.localToGlobal(Offset.zero));
-  final x = (viewport.center.dx * _captureRatio).floor();
+  final x = ((viewport.center.dx + horizontalOffset) * _captureRatio).floor();
   return (await tester.runAsync(() async {
     final image = await capture.toImage(pixelRatio: _captureRatio);
     try {
@@ -300,19 +303,54 @@ Toolpath _sameLayerWall({required bool infill, required bool mixedDetail}) {
   );
 }
 
+const _denseInfillLayers = 26;
+
+Toolpath _denseCup({required bool open}) {
+  const layerCount = 44;
+  final layers = [
+    for (var layer = 0; layer < layerCount; layer++)
+      ToolpathLayer(
+        (layer + 1) * .2,
+        _denseCupMoves((layer + 1) * .2, layer, open),
+      ),
+  ];
+  return Toolpath(
+    layers,
+    60,
+    layers.fold(0, (count, layer) => count + layer.segments.length),
+  );
+}
+
+List<List<double>> _denseCupMoves(double z, int layer, bool open) => [
+  // The cavity extends above the dense infill. Removing the upper layers
+  // with the range control exposes the infill from above.
+  _extrusion(100, 101, 100, 155, z, 1),
+  _extrusion(100, 155, 156, 155, z, 1),
+  _extrusion(156, 155, 156, 101, z, 1),
+  if (open) ...[
+    _extrusion(156, 101, 151, 101, z, 1),
+    _extrusion(105, 101, 100, 101, z, 1),
+  ] else
+    _extrusion(156, 101, 100, 101, z, 1),
+  if (layer < _denseInfillLayers)
+    for (var row = 0; row < 108; row++)
+      if (layer.isEven)
+        _extrusion(103, 104 + row * .45, 153, 104 + row * .45, z, 2)
+      else
+        _extrusion(104 + row * .45, 104, 104 + row * .45, 152, z, 2),
+];
+
 Offset _nearWallCenter(Rect viewport) =>
     Offset(viewport.center.dx, viewport.top + viewport.height * .6);
 
-Future<void> _zoomToNearWall(
-  WidgetTester tester, {
-  required bool oblique,
-}) async {
-  await orbit(
-    tester,
-    PointerDeviceKind.touch,
-    // The setup drag in orbit contributes 35 pixels to the yaw.
-    delta: Offset(oblique ? 0 : -103.75, -150),
-  );
+Future<void> _orbitNearWall(WidgetTester tester, {double yaw = 0}) => orbit(
+  tester,
+  PointerDeviceKind.touch,
+  // The starting yaw is .55 rad and the setup drag contributes 35 pixels.
+  delta: Offset((yaw - .55) / .008 - 35, -150),
+);
+
+Future<void> _zoomAtNearWallCenter(WidgetTester tester) async {
   final viewport = tester.getRect(find.byType(InteractiveViewer));
   final mouse = TestPointer(41, PointerDeviceKind.mouse);
   await tester.sendEventToBinding(mouse.hover(_nearWallCenter(viewport)));
@@ -320,7 +358,18 @@ Future<void> _zoomToNearWall(
   await tester.pumpAndSettle();
 }
 
-Future<List<int>> _nearWallChroma(WidgetTester tester) async {
+Future<void> _zoomToNearWall(
+  WidgetTester tester, {
+  required bool oblique,
+}) async {
+  await _orbitNearWall(tester, yaw: oblique ? .83 : 0);
+  await _zoomAtNearWallCenter(tester);
+}
+
+Future<List<int>> _nearWallChroma(
+  WidgetTester tester, {
+  Size sampleSize = const Size(140, 80),
+}) async {
   final capture = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(_previewCapture),
   );
@@ -329,8 +378,8 @@ Future<List<int>> _nearWallChroma(WidgetTester tester) async {
       .shift(-capture.localToGlobal(Offset.zero));
   final sample = Rect.fromCenter(
     center: _nearWallCenter(viewport),
-    width: 140,
-    height: 80,
+    width: sampleSize.width,
+    height: sampleSize.height,
   );
   return (await tester.runAsync(() async {
     final image = await capture.toImage(pixelRatio: _captureRatio);
@@ -431,6 +480,79 @@ void main() {
       expect(overlaps, lessThan(25), reason: 'Infill within the near wall');
     }, variant: ios);
   }
+
+  for (final oblique in [false, true]) {
+    testWidgets('Dense 3D preview preserves wall occlusion and cut visibility '
+        '(${oblique ? 'oblique' : 'straight-on'})', (tester) async {
+      final closed = _denseCup(open: false);
+      final open = _denseCup(open: true);
+      final c = await preview(tester, path: closed);
+      await _orbitNearWall(tester, yaw: oblique ? .83 : 0);
+
+      Future<List<int>> sample(Toolpath path, int lastLayer) async {
+        c.toolpath = path;
+        c.setPreviewRange(0, lastLayer);
+        await tester.pumpAndSettle();
+        return _nearWallChroma(tester, sampleSize: const Size(240, 260));
+      }
+
+      for (final closeUp in [false, true]) {
+        if (closeUp) {
+          await _zoomAtNearWallCenter(tester);
+          expect(
+            viewer(tester).transformationController!.value.getMaxScaleOnAxis(),
+            greaterThan(6),
+          );
+        }
+        final view = closeUp ? 'close-up' : 'overview';
+        final closedPixels = await sample(closed, closed.layers.length - 1);
+        final openPixels = await sample(open, open.layers.length - 1);
+        final cutPixels = await sample(closed, _denseInfillLayers - 1);
+        final opening = openPixels.where(_infillPixel).length;
+        expect(
+          closedPixels.where(_wallPixel).length,
+          greaterThan(100),
+          reason: '$view shows the near wall',
+        );
+        expect(opening, greaterThan(100), reason: '$view shows the opening');
+        expect(
+          closedPixels.where(_infillPixel).length,
+          0,
+          reason: '$view hides deep infill behind the wall',
+        );
+        expect(
+          cutPixels.where(_infillPixel).length,
+          greaterThan(100),
+          reason: '$view reveals infill at the layer cut',
+        );
+      }
+    }, variant: ios);
+  }
+
+  testWidgets('Dense 3D preview hides deep infill behind the rear wall', (
+    tester,
+  ) async {
+    await preview(tester, path: _denseCup(open: false));
+    for (final (angle, zoom) in [(180, 5.0), (135, 1.0), (150, 5.0)]) {
+      await tester.tap(find.byTooltip('Reset view'));
+      await tester.pumpAndSettle();
+      await _orbitNearWall(tester, yaw: angle * math.pi / 180);
+      final viewport = tester.getRect(find.byType(InteractiveViewer));
+      final anchor = _nearWallCenter(viewport) - viewport.topLeft;
+      viewer(tester).transformationController!.value = Matrix4.identity()
+        ..translateByDouble(anchor.dx, anchor.dy, 0, 1)
+        ..scaleByDouble(zoom, zoom, 1, 1)
+        ..translateByDouble(-anchor.dx, -anchor.dy, 0, 1);
+      await tester.pumpAndSettle();
+      final pixels = await _nearWallChroma(
+        tester,
+        sampleSize: const Size(270, 250),
+      );
+      final view = 'Yaw $angle° at $zoom× zoom';
+      expect(pixels.where(_wallPixel).length, greaterThan(100), reason: view);
+      expect(pixels.where(_infillPixel).length, 0, reason: view);
+    }
+  }, variant: ios);
 
   testWidgets('3D shallow view occludes a ramp that crosses layer heights', (
     tester,
@@ -545,6 +667,45 @@ void main() {
       expect(maximumDifference, lessThanOrEqualTo(12));
     }, variant: ios);
   }
+
+  testWidgets('3D preserves widths and roles across near-planar moves', (
+    tester,
+  ) async {
+    await preview(
+      tester,
+      path: const Toolpath(
+        [
+          ToolpathLayer(.2, [
+            [112, 128, .1999974, 124, 128, .1999992, .4, 1, 0, 60],
+            [124, 128, .1999992, 132, 128, .200001, .8, 1, 0, 60],
+            [132, 128, .200001, 144, 128, .2000026, .8, 2, 0, 60],
+          ]),
+        ],
+        60,
+        3,
+      ),
+    );
+    final wideProfile = await _zoomToRoads(
+      tester,
+      '3D',
+      orbitDelta: const Offset(-103.75, 150),
+    );
+    final narrowProfile = await _renderedRoadChroma(
+      tester,
+      horizontalOffset: -115,
+    );
+    final infillProfile = await _renderedRoadChroma(
+      tester,
+      horizontalOffset: 115,
+    );
+    final narrow = _roadBands(narrowProfile).single;
+    final wide = _roadBands(wideProfile).single;
+    expect(
+      wide.end - wide.start,
+      greaterThan(1.6 * (narrow.end - narrow.start)),
+    );
+    expect(infillProfile.where(_infillPixel).length, greaterThan(8));
+  }, variant: ios);
 
   testWidgets('3D shows the height of the extruded road at a shallow angle', (
     tester,
