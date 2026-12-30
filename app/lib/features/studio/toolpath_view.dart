@@ -16,6 +16,13 @@ import 'layer_events_editor.dart';
 part 'toolpath_mesh.dart';
 
 typedef _PreviewDetail = ({double zoom, int column, int row});
+typedef _SlopedRoad = ({int layer, double base, double top});
+
+double _layerHeight(Toolpath path, int layer) {
+  final height =
+      path.layers[layer].z - (layer == 0 ? 0 : path.layers[layer - 1].z);
+  return height > 0 ? height : .2;
+}
 
 class ToolpathView extends StatefulWidget {
   final StudioController controller;
@@ -33,24 +40,46 @@ class _ToolpathViewState extends State<ToolpathView> {
   Toolpath? _lastToolpath;
   List<int> _usedExtruders = const [];
   double _widestExtrusion = 0;
+  Map<List<double>, _SlopedRoad> _slopedRoads = const {};
   final transform = TransformationController();
   final _detail = ValueNotifier<_PreviewDetail>((zoom: 1.0, column: 0, row: 0));
   final _middleMouseGesture = EagerGestureRecognizer();
   int? _middleMousePointer;
   Matrix4? _pointerSignalTransform;
 
-  static (List<int>, double) _measureExtrusions(Toolpath p) {
+  void _measureExtrusions(Toolpath p) {
     final seen = <int>{};
+    final sloped = Map<List<double>, _SlopedRoad>.identity();
     var widest = 0.0;
-    for (final layer in p.layers) {
+    for (var i = 0; i < p.layers.length; i++) {
+      final layer = p.layers[i];
+      final thickness = _layerHeight(p, i);
       for (final seg in layer.segments) {
-        if (seg[7] >= 0) {
-          if (seen.length < 16) seen.add(seg[8].toInt());
-          widest = math.max(widest, seg[6]);
+        if (seg[7] < 0) continue;
+        if (seen.length < 16) seen.add(seg[8].toInt());
+        widest = math.max(widest, seg[6]);
+        if ((seg[2] - layer.z).abs() <= 1e-6 &&
+            (seg[5] - layer.z).abs() <= 1e-6) {
+          continue;
         }
+        // A ramp or an off-height road can occupy more than its source layer.
+        // Bound its slanted cross-section before assigning it to drawing slabs.
+        final height = _ExtrusionMesh.roadHeight(thickness, seg[6]);
+        final dz = (seg[5] - seg[2]).abs();
+        final dx = seg[3] - seg[0], dy = seg[4] - seg[1];
+        final length = math.sqrt(dx * dx + dy * dy + dz * dz);
+        final tilt = length < 1e-8 ? 0 : dz / length;
+        final margin = math.max(0.0, seg[6] - height) * tilt / 2;
+        sloped[seg] = (
+          layer: i,
+          base: math.min(seg[2], seg[5]) - height - margin,
+          top: math.max(seg[2], seg[5]) + margin,
+        );
       }
     }
-    return (seen.toList()..sort(), widest);
+    _usedExtruders = seen.toList()..sort();
+    _widestExtrusion = widest;
+    _slopedRoads = sloped;
   }
 
   void _startMousePan(PointerDownEvent event) {
@@ -146,6 +175,7 @@ class _ToolpathViewState extends State<ToolpathView> {
     if (p == null || p.layers.isEmpty) {
       _lastToolpath = null;
       _usedExtruders = const [];
+      _slopedRoads = const {};
       _middleMousePointer = null;
       return Center(
         child: SingleChildScrollView(
@@ -195,9 +225,7 @@ class _ToolpathViewState extends State<ToolpathView> {
     }
     if (!identical(p, _lastToolpath)) {
       _lastToolpath = p;
-      final (used, widest) = _measureExtrusions(p);
-      _usedExtruders = used;
-      _widestExtrusion = widest;
+      _measureExtrusions(p);
       if (_usedExtruders.length > 1 ||
           c.layerEvents.any((event) => event.color != null)) {
         colorMode = 'Filament';
@@ -366,6 +394,7 @@ class _ToolpathViewState extends State<ToolpathView> {
                       c.printer.originY,
                       _detail,
                       _widestExtrusion,
+                      _slopedRoads,
                       c.plates.length,
                       c.activePlate,
                       c.filamentColors,
@@ -500,6 +529,7 @@ class _Paths extends CustomPainter {
   final String mode;
   final ValueListenable<_PreviewDetail> detail;
   final double widestExtrusion;
+  final Map<List<double>, _SlopedRoad> slopedRoads;
   _Paths(
     this.path,
     this.firstLayer,
@@ -515,7 +545,8 @@ class _Paths extends CustomPainter {
     this.originX,
     this.originY,
     this.detail,
-    this.widestExtrusion, [
+    this.widestExtrusion,
+    this.slopedRoads, [
     this.plateCount = 1,
     this.activePlate = 0,
     this.filamentColors = const [],
@@ -674,25 +705,6 @@ class _Paths extends CustomPainter {
     final view = detail.value;
     final zoom = view.zoom;
     final minExtrusionWidth = .65 / (scale * zoom);
-    // Stroke in the bed plane so both the centerlines and their widths undergo
-    // the same projection, including the foreshortening at shallow angles.
-    final plane = spatial
-        ? (Matrix4.diagonal3Values(scale * cosY, -scale * cosY * sinP, 1)
-            ..setEntry(0, 1, -scale * sinY)
-            ..setEntry(1, 0, -scale * sinY * sinP))
-        : Matrix4.diagonal3Values(scale, -scale, 1);
-    // A Z change projects along the view's Y axis. Express it as an equivalent
-    // offset within the layer plane to retain ramps and spiral-vase moves.
-    final heightShiftX = spatial ? sinY * cosP / sinP : 0.0;
-    final heightShiftY = spatial ? cosY * cosP / sinP : 0.0;
-
-    // Batch by layer, color and width to preserve layer order and keep the
-    // number of draw calls independent of the number of segments in a batch.
-    final linePaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final batches = <(int, int), _StrokeBatch>{};
     final eventColors = {
       if (mode == 'Filament')
         for (final event in layerEvents)
@@ -715,10 +727,12 @@ class _Paths extends CustomPainter {
     Color? layerColor(int i) =>
         changedColors.isEmpty ? null : changedColors[i - firstLayer];
 
-    final meshed = <int, Set<List<double>>>{};
-    _ExtrusionMesh? mesh;
-    final detailSize = zoom >= 2 ? 2.5 : 4.0;
-    if (spatial && widestExtrusion * s3 * zoom >= detailSize) {
+    final linePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    if (spatial) {
+      final origin = projectWithOffset(-originX, -originY, 0, adx, ady);
       final cell = _ExtrusionMesh.viewportCell / zoom;
       final region = Rect.fromLTWH(
         (view.column - 1) * cell,
@@ -726,61 +740,144 @@ class _Paths extends CustomPainter {
         size.width / zoom + 3 * cell,
         size.height / zoom + 3 * cell,
       );
-      mesh = _ExtrusionMesh(
-        projectWithOffset(-originX, -originY, 0, adx, ady),
-        s3,
-        cosY,
-        sinY,
-        sinP,
-        cosP,
-        region,
-      );
-      // Spend the mesh budget on visible roads, starting at the selected top
-      // layer. Unmeshed segments retain the same batched overview rendering.
-      for (var i = layer; i >= firstLayer && mesh.hasRoom; i--) {
-        final currentLayer = path.layers[i];
-        final previousZ = i > 0 ? path.layers[i - 1].z : 0.0;
-        final layerHeight = currentLayer.z - previousZ;
-        final height = layerHeight > 0 ? layerHeight : .2;
-        final color = layerColor(i);
-        for (final move in currentLayer.segments) {
-          if (!mesh.hasRoom) break;
-          if (move[7] < 0 ||
-              move[6] <= 1e-6 ||
-              !mesh.intersectsViewport(move)) {
+      final detailSize = zoom >= 2 ? 2.5 : 4.0;
+      final canUseDetail = widestExtrusion * s3 * zoom >= detailSize;
+      final mesh = _ExtrusionMesh(origin, s3, cosY, sinY, sinP, cosP, region);
+      final layers = <ui.Picture>[];
+      final travelBatches = <int, _StrokeBatch>{};
+      final enterSlab = <int, List<MapEntry<List<double>, _SlopedRoad>>>{};
+      final leaveSlab = <int, List<List<double>>>{};
+      final activeSlopedRoads = Map<List<double>, _SlopedRoad>.identity();
+      int slabAt(double z) {
+        var low = firstLayer, high = layer;
+        while (low < high) {
+          final middle = (low + high) ~/ 2;
+          if (path.layers[middle].z < z) {
+            low = middle + 1;
+          } else {
+            high = middle;
+          }
+        }
+        return low;
+      }
+
+      for (final entry in slopedRoads.entries) {
+        final road = entry.value;
+        if (road.layer < firstLayer ||
+            road.layer > layer ||
+            !mesh.intersectsViewport(
+              entry.key,
+              _layerHeight(path, road.layer),
+              minExtrusionWidth,
+            )) {
+          continue;
+        }
+        final first = slabAt(road.base), last = slabAt(road.top);
+        // Track the active road across its slabs without copying it into every
+        // layer it crosses.
+        final enter = canUseDetail ? last : first;
+        final leave = canUseDetail ? first - 1 : last + 1;
+        enterSlab.putIfAbsent(enter, () => []).add(entry);
+        leaveSlab.putIfAbsent(leave, () => []).add(entry.key);
+      }
+      // Near the overhead view, the extrusion height barely contributes to
+      // its silhouette. Keep narrow overview roads visible in that view.
+      final overviewMinWidth = minExtrusionWidth * sinP;
+      // Allocate the detailed surfaces from the top of the selected range.
+      // At overview zoom the plain prisms can be painted directly in Z order.
+      for (var n = firstLayer; n <= layer; n++) {
+        final i = canUseDetail ? layer - (n - firstLayer) : n;
+        final current = path.layers[i];
+        final height = _layerHeight(path, i);
+        final changedColor = layerColor(i);
+        for (final move in current.segments) {
+          if (move[7] < 0) {
+            mesh.finishRoad();
+            if (travel) {
+              final width = math.max(.65, move[6] * s);
+              final batch = travelBatches.putIfAbsent(
+                (width * 4).round(),
+                () => _StrokeBatch(const Color(0xff60656d), width, true),
+              );
+              final start = mesh.project(move[0], move[1], move[2]);
+              final end = mesh.project(move[3], move[4], move[5]);
+              batch.add(start.dx, start.dy, end.dx, end.dy);
+            }
+            continue;
+          }
+          if (slopedRoads.containsKey(move) ||
+              !mesh.intersectsViewport(move, height, overviewMinWidth)) {
             mesh.finishRoad();
             continue;
           }
-          final detailed = move[6] * s3 * zoom >= detailSize;
-          if (mesh.add(
+          mesh.add(
             move,
-            _style(move, color).$2,
+            _style(move, changedColor).$2,
             height,
-            detailed: detailed,
-          )) {
-            meshed.putIfAbsent(i, Set<List<double>>.identity).add(move);
-          }
+            overviewMinWidth: overviewMinWidth,
+            detailed: canUseDetail && move[6] * s3 * zoom >= detailSize,
+          );
         }
         mesh.finishRoad();
+        final entered = enterSlab[i];
+        final left = leaveSlab[i];
+        if (left != null) {
+          for (final move in left) {
+            activeSlopedRoads.remove(move);
+          }
+        }
+        if (entered != null) activeSlopedRoads.addEntries(entered);
+        if (activeSlopedRoads.isNotEmpty) {
+          final base = i == firstLayer
+              ? double.negativeInfinity
+              : path.layers[i - 1].z;
+          final top = i == layer ? double.infinity : current.z;
+          for (final entry in activeSlopedRoads.entries) {
+            final move = entry.key, source = entry.value.layer;
+            mesh.add(
+              move,
+              _style(move, layerColor(source)).$2,
+              _layerHeight(path, source),
+              overviewMinWidth: overviewMinWidth,
+              detailed: canUseDetail && move[6] * s3 * zoom >= detailSize,
+              clipBase: base,
+              clipTop: top,
+            );
+            mesh.finishRoad();
+          }
+        }
+        if (canUseDetail) {
+          final recorder = ui.PictureRecorder();
+          mesh.draw(Canvas(recorder));
+          layers.add(recorder.endRecording());
+        } else {
+          mesh.draw(canvas);
+        }
       }
+      for (final picture in layers.reversed) {
+        canvas.drawPicture(picture);
+        picture.dispose();
+      }
+      for (final batch in travelBatches.values) {
+        batch.draw(canvas, linePaint, 0);
+      }
+      return;
     }
 
-    final travelOverlay = <_StrokeBatch>[];
+    final plane = Matrix4.diagonal3Values(scale, -scale, 1);
+    // Batch the flat preview by layer, color and width as in the 2D legend.
+    final batches = <(int, int), _StrokeBatch>{};
     for (var i = firstLayer; i <= layer; i++) {
       batches.clear();
       final currentLayer = path.layers[i];
       final changedColor = layerColor(i);
-      final rendered = meshed[i];
       for (final v in currentLayer.segments) {
-        if (rendered != null && rendered.contains(v)) continue;
         final isTravel = v[7] < 0;
         if (isTravel && !travel) continue;
         final (colorId, color) = _style(v, changedColor);
         final strokeWidth = isTravel
             ? math.max(.65, v[6] * s)
             : math.max(minExtrusionWidth, v[6]);
-        // Extrusion widths are in millimeters, and the travel overlay uses
-        // scene pixels to retain its visibility at any camera angle.
         final widthBucket = (strokeWidth * (isTravel ? 4 : 40)).round();
         final entry = batches.putIfAbsent((
           colorId,
@@ -790,47 +887,30 @@ class _Paths extends CustomPainter {
           final p0 = projectWithOffset(
             v[0] - originX,
             v[1] - originY,
-            v[2],
+            0,
             adx,
             ady,
           );
           final p1 = projectWithOffset(
             v[3] - originX,
             v[4] - originY,
-            v[5],
+            0,
             adx,
             ady,
           );
           entry.add(p0.dx, p0.dy, p1.dx, p1.dy);
         } else {
-          final z0 = v[2] - currentLayer.z;
-          final z1 = v[5] - currentLayer.z;
-          entry.add(
-            v[0] + z0 * heightShiftX,
-            v[1] + z0 * heightShiftY,
-            v[3] + z1 * heightShiftX,
-            v[4] + z1 * heightShiftY,
-          );
+          entry.add(v[0], v[1], v[3], v[4]);
         }
       }
 
       if (batches.isEmpty) continue;
-      final origin = projectWithOffset(
-        -originX,
-        -originY,
-        currentLayer.z,
-        adx,
-        ady,
-      );
+      final origin = projectWithOffset(-originX, -originY, 0, adx, ady);
       plane.setTranslationRaw(origin.dx, origin.dy, 0);
       canvas.save();
       canvas.transform(plane.storage);
       for (final entry in batches.values) {
         if (entry.isTravel) {
-          if (meshed.isNotEmpty) {
-            travelOverlay.add(entry);
-            continue;
-          }
           canvas.restore();
           entry.draw(canvas, linePaint, 0);
           canvas.save();
@@ -840,10 +920,6 @@ class _Paths extends CustomPainter {
         }
       }
       canvas.restore();
-    }
-    mesh?.draw(canvas);
-    for (final entry in travelOverlay) {
-      entry.draw(canvas, linePaint, 0);
     }
   }
 
