@@ -211,8 +211,274 @@ List<({int start, int end})> _roadBands(List<int> profile) {
   return bands;
 }
 
+List<double> _extrusion(
+  double x0,
+  double y0,
+  double x1,
+  double y1,
+  double z,
+  double role, {
+  double width = .45,
+}) => [x0, y0, z, x1, y1, z, width, role, 0, 50];
+
+Toolpath _wallAndInfill({required bool open, required bool wallsFirst}) {
+  final layers = <ToolpathLayer>[];
+  for (var i = 1; i <= 4; i++) {
+    final z = i * .25;
+    final walls = [
+      _extrusion(118, 125, 118, 131, z, 1),
+      _extrusion(118, 131, 138, 131, z, 1),
+      _extrusion(138, 131, 138, 125, z, 1),
+      if (open) ...[
+        _extrusion(138, 125, 132, 125, z, 1),
+        _extrusion(124, 125, 118, 125, z, 1),
+      ] else
+        _extrusion(138, 125, 118, 125, z, 1),
+    ];
+    final infill = [if (i == 2) _extrusion(120, 126.5, 136, 126.5, z, 2)];
+    layers.add(
+      ToolpathLayer(
+        z,
+        wallsFirst ? [...walls, ...infill] : [...infill, ...walls],
+      ),
+    );
+  }
+
+  // The neighboring stack exceeds the close-up mesh budget before the preview
+  // reaches the low layers of the small part. The stack is outside the sample.
+  for (var i = 1; i <= 43; i++) {
+    final z = 1 + i * .25;
+    layers.add(
+      ToolpathLayer(z, [
+        // A wide road elsewhere must not create holes in these narrow walls.
+        if (i == 43) _extrusion(144, 110, 148, 110, z, 1, width: 1.6),
+        for (var row = 0; row < 64; row++)
+          _extrusion(144, 113 + row * .45, 148, 113 + row * .45, z, 1),
+      ]),
+    );
+  }
+  return Toolpath(
+    layers,
+    60,
+    layers.fold(0, (count, layer) => count + layer.segments.length),
+  );
+}
+
+Toolpath _sameLayerWall({required bool infill, required bool mixedDetail}) {
+  const z = .25;
+  final layers = [
+    ToolpathLayer(z, [
+      if (infill) _extrusion(120, 126.5, 136, 126.5, z, 2),
+      // The travel ends the first road before the wall can claim mesh detail.
+      // The reference uses an off-screen road to spend the same budget.
+      if (mixedDetail) ...[
+        if (!infill) _extrusion(152, 110, 156, 110, z, 1),
+        _extrusion(136, 126.5, 118, 125, z, -1),
+      ],
+      _extrusion(118, 125, 138, 125, z, 1),
+    ]),
+    // Spend all but one detailed span on the neighboring stack. Only the
+    // first road on the sampled layer fits in the remaining budget.
+    if (mixedDetail)
+      for (var i = 1; i <= 41; i++)
+        ToolpathLayer(z + i * .25, [
+          for (var row = 0; row < (i == 41 ? 39 : 64); row++)
+            _extrusion(
+              152,
+              113 + row * .45,
+              156,
+              113 + row * .45,
+              z + i * .25,
+              1,
+            ),
+        ]),
+  ];
+  return Toolpath(
+    layers,
+    60,
+    layers.fold(0, (count, layer) => count + layer.segments.length),
+  );
+}
+
+Offset _nearWallCenter(Rect viewport) =>
+    Offset(viewport.center.dx, viewport.top + viewport.height * .6);
+
+Future<void> _zoomToNearWall(
+  WidgetTester tester, {
+  required bool oblique,
+}) async {
+  await orbit(
+    tester,
+    PointerDeviceKind.touch,
+    // The setup drag in orbit contributes 35 pixels to the yaw.
+    delta: Offset(oblique ? 0 : -103.75, -150),
+  );
+  final viewport = tester.getRect(find.byType(InteractiveViewer));
+  final mouse = TestPointer(41, PointerDeviceKind.mouse);
+  await tester.sendEventToBinding(mouse.hover(_nearWallCenter(viewport)));
+  await tester.sendEventToBinding(mouse.scroll(const Offset(0, -600)));
+  await tester.pumpAndSettle();
+}
+
+Future<List<int>> _nearWallChroma(WidgetTester tester) async {
+  final capture = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(_previewCapture),
+  );
+  final viewport = tester
+      .getRect(find.byType(InteractiveViewer))
+      .shift(-capture.localToGlobal(Offset.zero));
+  final sample = Rect.fromCenter(
+    center: _nearWallCenter(viewport),
+    width: 140,
+    height: 80,
+  );
+  return (await tester.runAsync(() async {
+    final image = await capture.toImage(pixelRatio: _captureRatio);
+    try {
+      final bytes = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      final chroma = <int>[];
+      for (
+        var y = (sample.top * _captureRatio).ceil();
+        y < (sample.bottom * _captureRatio).floor();
+        y++
+      ) {
+        for (
+          var x = (sample.left * _captureRatio).ceil();
+          x < (sample.right * _captureRatio).floor();
+          x++
+        ) {
+          final index = 4 * (y * image.width + x);
+          chroma.add(bytes.getUint8(index) - bytes.getUint8(index + 2));
+        }
+      }
+      return chroma;
+    } finally {
+      image.dispose();
+    }
+  }))!;
+}
+
+bool _wallPixel(int chroma) => chroma > _roadChromaThreshold;
+bool _infillPixel(int chroma) => chroma < -_roadChromaThreshold;
+
 void main() {
   final ios = TargetPlatformVariant({TargetPlatform.iOS});
+
+  for (final wallsFirst in [true, false]) {
+    testWidgets(
+      '3D shallow view occludes deep infill behind closed fallback walls '
+      '(${wallsFirst ? 'walls first' : 'infill first'})',
+      (tester) async {
+        final c = await preview(
+          tester,
+          path: _wallAndInfill(open: true, wallsFirst: wallsFirst),
+        );
+        await _zoomToNearWall(tester, oblique: false);
+        final open = (await _nearWallChroma(tester)).where(_infillPixel).length;
+        expect(open, greaterThan(100), reason: 'Infill at a real opening');
+
+        c.toolpath = _wallAndInfill(open: false, wallsFirst: wallsFirst);
+        c.setPreviewLayer(c.previewLayer);
+        await tester.pumpAndSettle();
+        final closed = await _nearWallChroma(tester);
+        expect(
+          closed.where(_wallPixel).length,
+          greaterThan(100),
+          reason: 'Near wall in the sample',
+        );
+        expect(closed.where(_infillPixel).length, lessThan(open / 20));
+
+        c.setPreviewRange(1, 1);
+        await tester.pumpAndSettle();
+        final clipped = await _nearWallChroma(tester);
+        expect(
+          clipped.where(_infillPixel).length,
+          greaterThan(100),
+          reason: 'Infill at the layer cut',
+        );
+      },
+      variant: ios,
+    );
+  }
+
+  for (final mixedDetail in [false, true]) {
+    testWidgets('3D shallow view keeps same-layer infill behind the near wall '
+        '(${mixedDetail ? 'mixed detail' : 'fully meshed'})', (tester) async {
+      final c = await preview(
+        tester,
+        path: _sameLayerWall(infill: false, mixedDetail: mixedDetail),
+      );
+      await _zoomToNearWall(tester, oblique: true);
+      final wall = await _nearWallChroma(tester);
+      expect(wall.where(_wallPixel).length, greaterThan(100));
+
+      c.toolpath = _sameLayerWall(infill: true, mixedDetail: mixedDetail);
+      c.setPreviewLayer(c.previewLayer);
+      await tester.pumpAndSettle();
+      final withInfill = await _nearWallChroma(tester);
+      var overlaps = 0, exposed = 0;
+      for (var i = 0; i < wall.length; i++) {
+        if (!_infillPixel(withInfill[i])) continue;
+        if (_wallPixel(wall[i])) {
+          overlaps++;
+        } else {
+          exposed++;
+        }
+      }
+      expect(exposed, greaterThan(100), reason: 'Infill above the near wall');
+      expect(overlaps, lessThan(25), reason: 'Infill within the near wall');
+    }, variant: ios);
+  }
+
+  testWidgets('3D shallow view occludes a ramp that crosses layer heights', (
+    tester,
+  ) async {
+    final c = await preview(
+      tester,
+      path: const Toolpath(
+        [
+          ToolpathLayer(.4, [
+            [118, 125, .4, 138, 125, .4, .45, 1, 0, 60],
+          ]),
+          ToolpathLayer(.6, [
+            [120, 129, .12, 136, 129, .6, .45, 2, 0, 60],
+          ]),
+        ],
+        60,
+        2,
+      ),
+    );
+    await _zoomToNearWall(tester, oblique: true);
+    final composite = await _nearWallChroma(tester);
+    c.setPreviewRange(0, 0);
+    await tester.pumpAndSettle();
+    final wall = await _nearWallChroma(tester);
+    c.setPreviewRange(1, 1);
+    await tester.pumpAndSettle();
+    final ramp = await _nearWallChroma(tester);
+
+    // Sample the projected intersection of the independently rendered roads.
+    // The ramp is farther from the camera even though it ends in a higher layer.
+    var intersection = 0, leaks = 0;
+    for (var i = 0; i < wall.length; i++) {
+      if (!_wallPixel(wall[i]) || !_infillPixel(ramp[i])) continue;
+      intersection++;
+      if (_infillPixel(composite[i])) leaks++;
+    }
+    expect(
+      intersection,
+      greaterThan(50),
+      reason: 'Ramp intersects the wall in projection',
+    );
+    expect(
+      leaks,
+      lessThan(intersection / 20),
+      reason: 'Near wall occludes the ramp',
+    );
+  }, variant: ios);
+
   for (final mode in ['Top view', '3D']) {
     testWidgets('$mode projects the road width with the road spacing', (
       tester,
