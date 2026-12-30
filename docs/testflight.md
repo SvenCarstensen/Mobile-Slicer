@@ -2,6 +2,10 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (22)
+
+Xcode confirmed the upload of build 22 to App Store Connect on December 30, 2026. The signed iPadOS 18+ build includes local slicing and the updated 3D preview. [Preview testing instructions](releases/0.4.2.md#build-22-on-ipad-and-android)
+
 ## Local-capable iPad build 0.4.2 (21)
 
 On December 29, 2026, App Store Connect showed **Testing** for build 21 in the existing **Public beta (outside France)** group. Automatic tester notifications were enabled. The verified IPA targets iPadOS 18 or later and includes 21 native exports and 1,281 bundled preset files.
