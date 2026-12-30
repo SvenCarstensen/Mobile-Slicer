@@ -26,30 +26,14 @@ class _ExtrusionMesh {
   );
 
   static const viewportCell = 192.0;
-  static const _circleSamples = 8;
+  static const _beadSamples = 8;
   static const _maxDetailedSpans = 2600;
   static const _maxIndexedVertices = 65536;
-  static const _diagonal = .7071067811865476;
-  static const _cos = [
-    1.0,
-    _diagonal,
-    0.0,
-    -_diagonal,
-    -1.0,
-    -_diagonal,
-    0.0,
-    _diagonal,
-  ];
-  static const _sin = [
-    0.0,
-    _diagonal,
-    1.0,
-    _diagonal,
-    0.0,
-    -_diagonal,
-    -1.0,
-    -_diagonal,
-  ];
+  // A deposited bead has flat contact surfaces against adjacent layers.
+  // Beveled corners preserve the visible seams between neighboring roads,
+  // including when their nominal paths shift on a curved wall.
+  static const _profileX = [1.0, .625, -.625, -1.0, -1.0, -.625, .625, 1.0];
+  static const _profileZ = [.5, 1.0, 1.0, .5, -.5, -1.0, -1.0, -.5];
 
   final Offset origin;
   final double scale, cosYaw, sinYaw, sinPitch, cosPitch;
@@ -67,17 +51,15 @@ class _ExtrusionMesh {
   final _polygon = <int>[], _trimmed = <int>[], _clipped = <int>[];
   final _stripIntersections = Int32List(4);
   final _slabPolygon = <int>[], _slabTrimmed = <int>[], _slabClipped = <int>[];
-  late final _columnWidth = scale * 8;
-  late final _columnsPerUnit = 1 / _columnWidth;
-  late final _firstColumn = (region.left * _columnsPerUnit).floor();
-  late final _lastColumn = (region.right * _columnsPerUnit).floor();
+  late double _columnWidth, _columnsPerUnit;
+  late int _firstColumn, _lastColumn;
   double _clipBase = double.negativeInfinity, _clipTop = double.infinity;
   Color? _sourceColor;
 
   _Vector? _end, _direction;
   int _ring = 0, _color = 0, _detailedSpans = 0;
   bool _detailed = false;
-  int get _sides => _detailed ? _circleSamples : _circleSamples ~/ 2;
+  int get _sides => _detailed ? _beadSamples : _beadSamples ~/ 2;
   double _width = 0, _height = 0;
   double _sideX = 1, _sideY = 0;
 
@@ -111,11 +93,18 @@ class _ExtrusionMesh {
 
   void startLayer({
     required bool longRoads,
+    required double shallowStripWidth,
     required bool detail,
     required bool sloped,
     required double level,
     required double layerHeight,
   }) {
+    // At low pitch a tiny error in depth order can become visible through
+    // a wall. Local strips bound that error on densely faceted contours.
+    _columnWidth = scale * (sinPitch < .3 ? shallowStripWidth : 8);
+    _columnsPerUnit = 1 / _columnWidth;
+    _firstColumn = (region.left * _columnsPerUnit).floor();
+    _lastColumn = (region.right * _columnsPerUnit).floor();
     final hasDetail = detail && _detailedSpans < _maxDetailedSpans;
     _deferOverviewFaces = longRoads && !hasDetail && !sloped;
     _heightCuts.clear();
@@ -125,7 +114,7 @@ class _ExtrusionMesh {
     // when the roads all have the same base and top.
     if (hasDetail && !sloped && sinPitch < .2 && layerHeight <= .6) {
       final half = math.max(.001, layerHeight) / 2;
-      for (final height in const [-_diagonal, 0.0, _diagonal]) {
+      for (final height in const [-.5, .5]) {
         _heightCuts.add(level - half * (1 - height));
       }
     }
@@ -240,9 +229,9 @@ class _ExtrusionMesh {
     final first = _heights.length;
     for (var side = 0; side < _sides; side++) {
       final cross = _detailed
-          ? _cos[side]
+          ? _profileX[side]
           : (side == 0 || side == 3 ? 1.0 : -1.0);
-      final top = _detailed ? _sin[side] : (side < 2 ? 1.0 : -1.0);
+      final top = _detailed ? _profileZ[side] : (side < 2 ? 1.0 : -1.0);
       final x =
           center.x + cross * radius * miter * _sideX + top * upRadius * upX;
       final y =
@@ -502,7 +491,7 @@ class _ExtrusionMesh {
     if (first == last &&
         minX >= first * _columnWidth &&
         maxX <= (last + 1) * _columnWidth) {
-      _recordFace(a, b, c, d, first, slope);
+      _recordFace(a, b, c, d, first, slope, minX, maxX);
       return;
     }
 
@@ -522,6 +511,8 @@ class _ExtrusionMesh {
           _clipped[3],
           column,
           slope,
+          minX,
+          maxX,
         );
       } else {
         for (var i = 1; i < _clipped.length - 1; i++) {
@@ -532,6 +523,8 @@ class _ExtrusionMesh {
             -1,
             column,
             slope,
+            minX,
+            maxX,
           );
         }
       }
@@ -639,7 +632,16 @@ class _ExtrusionMesh {
     return vertex;
   }
 
-  void _recordFace(int a, int b, int c, int d, int column, double slope) {
+  void _recordFace(
+    int a,
+    int b,
+    int c,
+    int d,
+    int column,
+    double slope,
+    double minX,
+    double maxX,
+  ) {
     final count = d < 0 ? 3 : 4;
     final averageDepth =
         (_depths[a] + _depths[b] + _depths[c] + (d < 0 ? 0 : _depths[d])) /
@@ -652,7 +654,9 @@ class _ExtrusionMesh {
         count;
     // Sample depth at the same projected X for every surface in this strip.
     // Comparing staggered face centers directly can reverse parallel roads.
-    final sampleX = (column + .5) * _columnWidth;
+    // Keep the sample on the original face: extrapolating short curved
+    // surfaces to a distant strip center can place them in front of a wall.
+    final sampleX = ((column + .5) * _columnWidth).clamp(minX, maxX);
     _faces.add((
       band: _faceBand,
       column: column,

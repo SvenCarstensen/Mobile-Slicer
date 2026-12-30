@@ -18,7 +18,11 @@ part 'toolpath_face_order.dart';
 
 typedef _PreviewDetail = ({double zoom, int column, int row});
 typedef _SlopedRoad = ({int layer, double base, double top});
-typedef _SpatialLayer = ({List<List<double>> moves, bool longRoads});
+typedef _SpatialLayer = ({
+  List<List<double>> moves,
+  bool longRoads,
+  double shallowStripWidth,
+});
 
 double _layerHeight(Toolpath path, int layer) {
   final height =
@@ -66,16 +70,27 @@ _SpatialLayer _spatialLayer(ToolpathLayer layer) {
   }
 
   final spatialMoves = compacted ?? moves;
-  var longRoads = 0;
+  var longRoads = 0, shortRoads = 0, veryShortRoads = 0;
   for (final move in spatialMoves) {
+    if (move[7] < 0) continue;
     final dx = move[3] - move[0], dy = move[4] - move[1];
-    // Whole-face ordering pays off if a layer has a group of roads that can
-    // span several 8 mm strips.
-    if (move[7] >= 0 && dx * dx + dy * dy >= 16 * 16 && ++longRoads == 8) {
-      break;
-    }
+    final lengthSquared = dx * dx + dy * dy;
+    // Whole-face ordering pays off on groups of roads spanning several
+    // overview strips. Short roads instead need local depth samples when
+    // their differently oriented faces overlap in a shallow view.
+    if (lengthSquared >= 16 * 16) longRoads++;
+    if (lengthSquared < 4 * 4) shortRoads++;
+    if (lengthSquared < 2.5 * 2.5) veryShortRoads++;
   }
-  return (moves: spatialMoves, longRoads: longRoads >= 8);
+  return (
+    moves: spatialMoves,
+    longRoads: longRoads >= 8,
+    shallowStripWidth: veryShortRoads >= 8
+        ? 1
+        : shortRoads >= 8
+        ? 2
+        : 8,
+  );
 }
 
 class ToolpathView extends StatefulWidget {
@@ -861,6 +876,7 @@ class _Paths extends CustomPainter {
         final geometry = spatialLayers[i];
         mesh.startLayer(
           longRoads: geometry.longRoads,
+          shallowStripWidth: geometry.shallowStripWidth,
           detail: canUseDetail,
           sloped: activeSlopedRoads.isNotEmpty,
           level: current.z,

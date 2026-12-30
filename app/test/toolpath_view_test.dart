@@ -340,6 +340,147 @@ List<List<double>> _denseCupMoves(double z, int layer, bool open) => [
         _extrusion(104 + row * .45, 104, 104 + row * .45, 152, z, 2),
 ];
 
+// A closed curved part with short, noncollinear perimeter moves and long
+// interior roads exercises depth ordering across a strip boundary. The changing
+// radius also tests contact between neighboring deposited layers.
+Toolpath _curvedWall(int facets, {bool open = false}) {
+  const layerCount = 33;
+  final layers = <ToolpathLayer>[];
+  for (var layer = 0; layer < layerCount; layer++) {
+    final z = (layer + 1) * .2;
+    final radius = 15 - 1.8 * math.exp(-math.pow((layer - 18) / 6, 2));
+    final moves = <List<double>>[];
+    for (final (r, role) in [(radius, 2.0), (radius - .4, 1.0)]) {
+      for (var i = 0; i < facets; i++) {
+        final a = i * 2 * math.pi / facets;
+        final b = ((i + 1) % facets) * 2 * math.pi / facets;
+        // Leave an actual opening in both perimeters facing the camera at
+        // zero yaw. The closed fixture has the same path and layer heights.
+        if (open &&
+            ((i + .5) * 2 * math.pi / facets - 1.5 * math.pi).abs() < .3) {
+          continue;
+        }
+        moves.add(
+          _extrusion(
+            128 + r * math.cos(a),
+            128 + r * math.sin(a),
+            128 + r * math.cos(b),
+            128 + r * math.sin(b),
+            z,
+            role,
+            width: .42,
+          ),
+        );
+      }
+    }
+    final infillRadius = radius - .9;
+    final direction = layer.isEven ? .4 : -.4;
+    for (var d = -infillRadius + .4; d < infillRadius - .4; d += .6) {
+      final span = math.sqrt(infillRadius * infillRadius - d * d);
+      Offset point(double x) => Offset(
+        128 + x * math.cos(direction) - d * math.sin(direction),
+        128 + x * math.sin(direction) + d * math.cos(direction),
+      );
+      final start = point(-span), end = point(span);
+      moves.add(
+        _extrusion(start.dx, start.dy, end.dx, end.dy, z, 4, width: .42),
+      );
+    }
+    layers.add(ToolpathLayer(z, moves));
+  }
+  return Toolpath(
+    layers,
+    60,
+    layers.fold(0, (count, layer) => count + layer.segments.length),
+  );
+}
+
+Future<({int wall, int interior, int total, int top})> _curvedWallSamples(
+  WidgetTester tester,
+  StudioController controller, {
+  required double zoom,
+  required double pitch,
+  required double topZ,
+}) async {
+  final size = tester.getSize(canvasFinder);
+  final center = Offset(size.width / 2, size.height * .6);
+  final mm =
+      math.min(
+        (size.width - 36) / controller.printer.bed,
+        (size.height - 36) / controller.printer.depth,
+      ) *
+      .8 *
+      zoom;
+  // Stay inside the central section of the near wall, away from its actual
+  // silhouette and open top. The top is sampled separately at its center.
+  final sample = Rect.fromLTRB(
+    center.dx - 9 * mm,
+    center.dy - ((topZ - 1.1) * math.cos(pitch) - 13.5 * math.sin(pitch)) * mm,
+    center.dx + 9 * mm,
+    center.dy - (1.0 * math.cos(pitch) - 13.5 * math.sin(pitch)) * mm,
+  );
+  final topSample = Rect.fromCenter(
+    center: center - Offset(0, topZ * math.cos(pitch) * mm),
+    width: 10 * mm,
+    height: 8 * math.sin(pitch) * mm,
+  );
+  final transform = viewer(tester).transformationController!.value;
+  return (await tester.runAsync(() async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)
+      ..scale(_captureRatio)
+      ..transform(transform.storage);
+    drawing(tester).paint(canvas, size);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(
+      (size.width * _captureRatio).round(),
+      (size.height * _captureRatio).round(),
+    );
+    try {
+      final bytes = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      bool interior(int i) =>
+          bytes.getUint8(i) - bytes.getUint8(i + 2) > 30 ||
+          bytes.getUint8(i) - bytes.getUint8(i + 1) > 30;
+      var wall = 0, hidden = 0, total = 0, top = 0;
+      for (
+        var y = (sample.top * _captureRatio).ceil();
+        y < (sample.bottom * _captureRatio).floor();
+        y++
+      ) {
+        for (
+          var x = (sample.left * _captureRatio).ceil();
+          x < (sample.right * _captureRatio).floor();
+          x++
+        ) {
+          final i = 4 * (y * image.width + x);
+          if (bytes.getUint8(i + 2) - bytes.getUint8(i) > 30) wall++;
+          if (interior(i)) hidden++;
+          total++;
+        }
+      }
+      for (
+        var y = (topSample.top * _captureRatio).ceil();
+        y < (topSample.bottom * _captureRatio).floor();
+        y++
+      ) {
+        for (
+          var x = (topSample.left * _captureRatio).ceil();
+          x < (topSample.right * _captureRatio).floor();
+          x++
+        ) {
+          if (interior(4 * (y * image.width + x))) top++;
+        }
+      }
+      return (wall: wall, interior: hidden, total: total, top: top);
+    } finally {
+      image.dispose();
+      picture.dispose();
+    }
+  }))!;
+}
+
 Offset _nearWallCenter(Rect viewport) =>
     Offset(viewport.center.dx, viewport.top + viewport.height * .6);
 
@@ -553,6 +694,108 @@ void main() {
       expect(pixels.where(_infillPixel).length, 0, reason: view);
     }
   }, variant: ios);
+
+  for (final facets in [32, 96]) {
+    testWidgets('3D curved $facets-facet wall stays opaque while orbiting', (
+      tester,
+    ) async {
+      final closed = _curvedWall(facets);
+      final c = await preview(tester, path: closed);
+      for (final zoom in [2.0, 10.0]) {
+        await tester.tap(find.byTooltip('Reset view'));
+        await tester.pumpAndSettle();
+        await _orbitNearWall(tester);
+        final viewport = tester.getRect(find.byType(InteractiveViewer));
+        final anchor = _nearWallCenter(viewport) - viewport.topLeft;
+        viewer(tester).transformationController!.value = Matrix4.identity()
+          ..translateByDouble(anchor.dx, anchor.dy, 0, 1)
+          ..scaleByDouble(zoom, zoom, zoom, 1)
+          ..translateByDouble(-anchor.dx, -anchor.dy, 0, 1);
+        await tester.pumpAndSettle();
+        final gesture = await tester.startGesture(
+          tester.getCenter(find.byType(InteractiveViewer)),
+        );
+        await gesture.moveBy(const Offset(35, 0));
+        await tester.pump();
+        var yaw = .28, pitch = .05;
+        for (final (nextYaw, nextPitch) in [
+          (0.0, .05),
+          (.07, .05),
+          (.45, .05),
+          (.83, .08),
+          (1.33, .15),
+          (3.45, .05),
+        ]) {
+          await gesture.moveBy(
+            Offset((nextYaw - yaw) / .008, (nextPitch - pitch) / .008),
+          );
+          await tester.pump();
+          yaw = nextYaw;
+          pitch = nextPitch;
+          final pixels = await _curvedWallSamples(
+            tester,
+            c,
+            zoom: zoom,
+            pitch: pitch,
+            topZ: 6.6,
+          );
+          final view = '$facets facets, $zoom×, yaw $yaw, pitch $pitch';
+          expect(pixels.wall, greaterThan(pixels.total * .995), reason: view);
+          expect(
+            pixels.interior,
+            lessThanOrEqualTo(math.max(2, pixels.total * .001)),
+            reason: view,
+          );
+          expect(
+            pixels.top,
+            greaterThan(20),
+            reason: '$view shows the cut surface',
+          );
+        }
+        await gesture.up();
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('Reset view'));
+      await tester.pumpAndSettle();
+      await _orbitNearWall(tester);
+      final viewport = tester.getRect(find.byType(InteractiveViewer));
+      final anchor = _nearWallCenter(viewport) - viewport.topLeft;
+      viewer(tester).transformationController!.value = Matrix4.identity()
+        ..translateByDouble(anchor.dx, anchor.dy, 0, 1)
+        ..scaleByDouble(10, 10, 10, 1)
+        ..translateByDouble(-anchor.dx, -anchor.dy, 0, 1);
+      c.toolpath = _curvedWall(facets, open: true);
+      c.setPreviewLayer(32);
+      await tester.pumpAndSettle();
+      final opened = await _curvedWallSamples(
+        tester,
+        c,
+        zoom: 10,
+        pitch: .05,
+        topZ: 6.6,
+      );
+      expect(
+        opened.interior,
+        greaterThan(opened.total * .1),
+        reason: 'Infill at a physical opening',
+      );
+      c.toolpath = closed;
+      c.setPreviewRange(0, 22);
+      await tester.pumpAndSettle();
+      final cut = await _curvedWallSamples(
+        tester,
+        c,
+        zoom: 10,
+        pitch: .05,
+        topZ: 4.6,
+      );
+      expect(
+        cut.top,
+        greaterThan(100),
+        reason: 'Infill remains visible at an intermediate layer cut',
+      );
+    }, variant: ios);
+  }
 
   testWidgets('3D shallow view occludes a ramp that crosses layer heights', (
     tester,
