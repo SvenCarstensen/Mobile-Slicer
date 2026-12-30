@@ -2,6 +2,12 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (23)
+
+On December 30, 2026, App Store Connect showed **Testing** for build 23 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled.
+
+Build 23 improves rotation in dense 3D previews and closes a gap that could expose infill through the back wall. Local slicing remains the default. You can still use the optional Helper or your own server. [What to test and simulator results](releases/0.4.2.md#build-23-on-ipad-and-android)
+
 ## Local-capable iPad build 0.4.2 (22)
 
 On December 30, 2026, App Store Connect showed **Testing** for build 22 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled. The signed iPadOS 18+ build includes local slicing and the updated 3D preview. [Preview testing instructions](releases/0.4.2.md#build-22-on-ipad-and-android)
