@@ -343,7 +343,7 @@ List<List<double>> _denseCupMoves(double z, int layer, bool open) => [
 // A closed curved part with short, noncollinear perimeter moves and long
 // interior roads exercises depth ordering across a strip boundary. The changing
 // radius also tests contact between neighboring deposited layers.
-Toolpath _curvedWall(int facets, {bool open = false}) {
+Toolpath _curvedWall(int facets, {bool open = false, double seamGap = 0}) {
   const layerCount = 33;
   final layers = <ToolpathLayer>[];
   for (var layer = 0; layer < layerCount; layer++) {
@@ -353,13 +353,27 @@ Toolpath _curvedWall(int facets, {bool open = false}) {
     for (final (r, role) in [(radius, 2.0), (radius - .4, 1.0)]) {
       for (var i = 0; i < facets; i++) {
         final a = i * 2 * math.pi / facets;
-        final b = ((i + 1) % facets) * 2 * math.pi / facets;
+        // Some slicers stop just short of the starting point. The deposited
+        // roads still meet because the gap is much smaller than the width.
+        final b = i == facets - 1 && seamGap > 0
+            ? 2 * math.pi - seamGap / r
+            : ((i + 1) % facets) * 2 * math.pi / facets;
         // Leave an actual opening in both perimeters facing the camera at
         // zero yaw. The closed fixture has the same path and layer heights.
         if (open &&
             ((i + .5) * 2 * math.pi / facets - 1.5 * math.pi).abs() < .3) {
           continue;
         }
+        // Variable-width outer walls may have the same continuous path
+        // through a change in width, including a seam elsewhere in the loop.
+        final width =
+            seamGap > 0 &&
+                role == 2 &&
+                layer.isEven &&
+                i >= facets ~/ 3 &&
+                i < 2 * facets ~/ 3
+            ? .40
+            : .42;
         moves.add(
           _extrusion(
             128 + r * math.cos(a),
@@ -368,7 +382,7 @@ Toolpath _curvedWall(int facets, {bool open = false}) {
             128 + r * math.sin(b),
             z,
             role,
-            width: .42,
+            width: width,
           ),
         );
       }
@@ -383,7 +397,15 @@ Toolpath _curvedWall(int facets, {bool open = false}) {
       );
       final start = point(-span), end = point(span);
       moves.add(
-        _extrusion(start.dx, start.dy, end.dx, end.dy, z, 4, width: .42),
+        _extrusion(
+          start.dx,
+          start.dy,
+          end.dx,
+          end.dy,
+          z,
+          layer.isEven ? 4 : 5,
+          width: .42,
+        ),
       );
     }
     layers.add(ToolpathLayer(z, moves));
@@ -395,7 +417,8 @@ Toolpath _curvedWall(int facets, {bool open = false}) {
   );
 }
 
-Future<({int wall, int interior, int total, int top})> _curvedWallSamples(
+Future<({int wall, int interior, int infill, int total, int top})>
+_curvedWallSamples(
   WidgetTester tester,
   StudioController controller, {
   required double zoom,
@@ -414,9 +437,9 @@ Future<({int wall, int interior, int total, int top})> _curvedWallSamples(
   // Stay inside the central section of the near wall, away from its actual
   // silhouette and open top. The top is sampled separately at its center.
   final sample = Rect.fromLTRB(
-    center.dx - 9 * mm,
+    center.dx - 11 * mm,
     center.dy - ((topZ - 1.1) * math.cos(pitch) - 13.5 * math.sin(pitch)) * mm,
-    center.dx + 9 * mm,
+    center.dx + 11 * mm,
     center.dy - (1.0 * math.cos(pitch) - 13.5 * math.sin(pitch)) * mm,
   );
   final topSample = Rect.fromCenter(
@@ -440,10 +463,18 @@ Future<({int wall, int interior, int total, int top})> _curvedWallSamples(
       final bytes = (await image.toByteData(
         format: ui.ImageByteFormat.rawRgba,
       ))!;
+      // Cyan outer walls always have R < G < B. Any reversed channel pair
+      // can reveal a yellow, red or green interior road, even when shaded.
       bool interior(int i) =>
-          bytes.getUint8(i) - bytes.getUint8(i + 2) > 30 ||
-          bytes.getUint8(i) - bytes.getUint8(i + 1) > 30;
-      var wall = 0, hidden = 0, total = 0, top = 0;
+          bytes.getUint8(i) > bytes.getUint8(i + 1) ||
+          bytes.getUint8(i + 1) > bytes.getUint8(i + 2);
+      bool infill(int i) {
+        final r = bytes.getUint8(i), g = bytes.getUint8(i + 1);
+        final b = bytes.getUint8(i + 2);
+        return (r > b && b > g) || (g > b && b > r);
+      }
+
+      var wall = 0, foreign = 0, exposedInfill = 0, total = 0, top = 0;
       for (
         var y = (sample.top * _captureRatio).ceil();
         y < (sample.bottom * _captureRatio).floor();
@@ -456,7 +487,8 @@ Future<({int wall, int interior, int total, int top})> _curvedWallSamples(
         ) {
           final i = 4 * (y * image.width + x);
           if (bytes.getUint8(i + 2) - bytes.getUint8(i) > 30) wall++;
-          if (interior(i)) hidden++;
+          if (interior(i)) foreign++;
+          if (infill(i)) exposedInfill++;
           total++;
         }
       }
@@ -470,10 +502,16 @@ Future<({int wall, int interior, int total, int top})> _curvedWallSamples(
           x < (topSample.right * _captureRatio).floor();
           x++
         ) {
-          if (interior(4 * (y * image.width + x))) top++;
+          if (infill(4 * (y * image.width + x))) top++;
         }
       }
-      return (wall: wall, interior: hidden, total: total, top: top);
+      return (
+        wall: wall,
+        interior: foreign,
+        infill: exposedInfill,
+        total: total,
+        top: top,
+      );
     } finally {
       image.dispose();
       picture.dispose();
@@ -695,11 +733,14 @@ void main() {
     }
   }, variant: ios);
 
-  for (final facets in [32, 96]) {
-    testWidgets('3D curved $facets-facet wall stays opaque while orbiting', (
-      tester,
-    ) async {
-      final closed = _curvedWall(facets);
+  for (final (facets, seamGap) in [(32, 0.0), (96, 0.0), (96, .04)]) {
+    final seam = seamGap > 0
+        ? ' with a $seamGap mm seam gap and varying width'
+        : '';
+    final description =
+        '3D curved $facets-facet wall$seam stays opaque while orbiting';
+    testWidgets(description, (tester) async {
+      final closed = _curvedWall(facets, seamGap: seamGap);
       final c = await preview(tester, path: closed);
       for (final zoom in [2.0, 10.0]) {
         await tester.tap(find.byTooltip('Reset view'));
@@ -725,6 +766,10 @@ void main() {
           (.83, .08),
           (1.33, .15),
           (3.45, .05),
+          // Orbit directly across the start/end seam on the +X side.
+          (4.65, .05),
+          (1.5 * math.pi, .05),
+          (4.78, .08),
         ]) {
           await gesture.moveBy(
             Offset((nextYaw - yaw) / .008, (nextPitch - pitch) / .008),
@@ -739,13 +784,9 @@ void main() {
             pitch: pitch,
             topZ: 6.6,
           );
-          final view = '$facets facets, $zoom×, yaw $yaw, pitch $pitch';
-          expect(pixels.wall, greaterThan(pixels.total * .995), reason: view);
-          expect(
-            pixels.interior,
-            lessThanOrEqualTo(math.max(2, pixels.total * .001)),
-            reason: view,
-          );
+          final view = '$facets facets$seam, $zoom×, yaw $yaw, pitch $pitch';
+          expect(pixels.interior, 0, reason: '$view shows no interior pixels');
+          expect(pixels.wall, pixels.total, reason: '$view shows opaque walls');
           expect(
             pixels.top,
             greaterThan(20),
@@ -764,7 +805,7 @@ void main() {
         ..translateByDouble(anchor.dx, anchor.dy, 0, 1)
         ..scaleByDouble(10, 10, 10, 1)
         ..translateByDouble(-anchor.dx, -anchor.dy, 0, 1);
-      c.toolpath = _curvedWall(facets, open: true);
+      c.toolpath = _curvedWall(facets, open: true, seamGap: seamGap);
       c.setPreviewLayer(32);
       await tester.pumpAndSettle();
       final opened = await _curvedWallSamples(
@@ -775,7 +816,7 @@ void main() {
         topZ: 6.6,
       );
       expect(
-        opened.interior,
+        opened.infill,
         greaterThan(opened.total * .1),
         reason: 'Infill at a physical opening',
       );
@@ -789,6 +830,8 @@ void main() {
         pitch: .05,
         topZ: 4.6,
       );
+      expect(cut.interior, 0, reason: 'Infill remains hidden behind the wall');
+      expect(cut.wall, cut.total, reason: 'The cut preserves the near wall');
       expect(
         cut.top,
         greaterThan(100),

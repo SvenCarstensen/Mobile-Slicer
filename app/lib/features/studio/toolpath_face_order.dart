@@ -15,7 +15,7 @@ List<_Polygon>? _orderOverviewFaces(
   double sin,
   void Function(_Polygon, double) splitAt,
 ) {
-  final roof = <_Polygon>[];
+  final roof = <_Polygon>[], exteriorRoof = <_Polygon>[];
   final sides = <_ProjectedSide>[];
   var roofZ = double.negativeInfinity;
   for (final face in polygons) {
@@ -28,7 +28,8 @@ List<_Polygon>? _orderOverviewFaces(
         (az - dz).abs() <= _faceTolerance) {
       if (roofZ.isFinite && (roofZ - az).abs() > _faceTolerance) return null;
       roofZ = az;
-      roof.add(face);
+      // Exactly coplanar exterior roof overlaps retain their exterior color.
+      (face.band == 1 ? exteriorRoof : roof).add(face);
       continue;
     }
 
@@ -135,7 +136,9 @@ List<_Polygon>? _orderOverviewFaces(
     }
   }
   if (ordered.length != sides.length) return null;
-  return ordered..addAll(roof);
+  return ordered
+    ..addAll(roof)
+    ..addAll(exteriorRoof);
 }
 
 class _ProjectedSide {

@@ -10,7 +10,13 @@ typedef _Polygon = ({
   int c,
   int d,
 });
-typedef _MeshSection = ({int first, int last, int pieces, double slope});
+typedef _MeshSection = ({
+  int first,
+  int last,
+  int pieces,
+  double slope,
+  bool exterior,
+});
 
 // A CPU-projected mesh with ordered, opaque triangles. Shared vertices keep
 // connected moves continuous and let each visible flank carry smooth lighting.
@@ -29,6 +35,7 @@ class _ExtrusionMesh {
   static const _beadSamples = 8;
   static const _maxDetailedSpans = 2600;
   static const _maxIndexedVertices = 65536;
+  static const _exteriorWallRole = 2;
   // A deposited bead has flat contact surfaces against adjacent layers.
   // Beveled corners preserve the visible seams between neighboring roads,
   // including when their nominal paths shift on a curved wall.
@@ -43,6 +50,8 @@ class _ExtrusionMesh {
   final _depths = <double>[];
   final _colors = <int>[];
   final _faces = <_Polygon>[];
+  final _flatRoofs = <_Polygon>[], _exteriorRoofs = <_Polygon>[];
+  List<_Polygon>? _roofTarget;
   final _sections = <_MeshSection>[];
   final _heightCuts = <double>[];
   int _faceBand = 0;
@@ -56,8 +65,12 @@ class _ExtrusionMesh {
   double _clipBase = double.negativeInfinity, _clipTop = double.infinity;
   Color? _sourceColor;
 
-  _Vector? _end, _direction;
-  int _ring = 0, _color = 0, _detailedSpans = 0;
+  _Vector? _end, _direction, _roadStart, _startDirection;
+  int _ring = 0, _startRing = 0, _color = 0, _detailedSpans = 0;
+  double _startWidth = 0;
+  bool _startDetailed = false, _levelRoad = false, _exterior = false;
+  double? _roofZ;
+  double _contactWidth = 0, _contactDepth = 0;
   bool _detailed = false;
   int get _sides => _detailed ? _beadSamples : _beadSamples ~/ 2;
   double _width = 0, _height = 0;
@@ -96,6 +109,7 @@ class _ExtrusionMesh {
     required double shallowStripWidth,
     required bool detail,
     required bool sloped,
+    required bool hasPreviousLayer,
     required double level,
     required double layerHeight,
   }) {
@@ -109,11 +123,22 @@ class _ExtrusionMesh {
     _deferOverviewFaces = longRoads && !hasDetail && !sloped;
     _heightCuts.clear();
     _faceBand = 0;
+    _roofZ = sloped ? null : level;
+    // The footprint of stacked overview beads includes a small contact
+    // tolerance for rounded slicer positions. It is bounded in XY, leaves
+    // the upper surface Z and first visible layer exact, and never modifies
+    // source moves.
+    _contactWidth = hasPreviousLayer && layerHeight <= .6 ? .010 : 0;
+    // A micrometer of overlap at the contact plane also prevents a shared
+    // nominal layer edge from disappearing at a subpixel raster boundary.
+    _contactDepth = hasPreviousLayer && layerHeight <= .6
+        ? math.min(.001, layerHeight * .005)
+        : 0;
     // At a shallow angle, X alone is a poor depth sample for facing bevels.
     // The boundary heights of an eight-sided bead provide shared depth bands
     // when the roads all have the same base and top.
     if (hasDetail && !sloped && sinPitch < .2 && layerHeight <= .6) {
-      final half = math.max(.001, layerHeight) / 2;
+      final half = (math.max(.001, layerHeight) + _contactDepth) / 2;
       for (final height in const [-.5, .5]) {
         _heightCuts.add(level - half * (1 - height));
       }
@@ -140,6 +165,7 @@ class _ExtrusionMesh {
     if (length < 1e-8) return;
     final direction = (x: dx / length, y: dy / length, z: dz / length);
     final argb = identical(_sourceColor, color) ? _color : color.toARGB32();
+    final exterior = move[7] == _exteriorWallRole;
     final previous = _direction;
     if (_end == start &&
         previous != null &&
@@ -153,7 +179,7 @@ class _ExtrusionMesh {
           previous.x * direction.x +
           previous.y * direction.y +
           previous.z * direction.z;
-      if (alignment > .999999999) {
+      if (alignment > .999999999 && _exterior == exterior) {
         _end = end;
         return;
       }
@@ -170,11 +196,23 @@ class _ExtrusionMesh {
 
         _end = end;
         _direction = direction;
+        _exterior = exterior;
         return;
       }
     }
 
-    finishRoad();
+    // Keep the contact relationship of a continuous planar road even when
+    // varying extrusion width or the detail budget starts a new mesh span.
+    final continuesRoad =
+        _end == start &&
+        previous != null &&
+        previous.z == 0 &&
+        direction.z == 0 &&
+        _clipBase == clipBase &&
+        _clipTop == clipTop &&
+        _color == argb &&
+        _height == height;
+    finishRoad(endRoad: !continuesRoad);
     _end = end;
     _direction = direction;
     _color = argb;
@@ -183,21 +221,61 @@ class _ExtrusionMesh {
     _clipTop = clipTop;
     _width = width;
     _height = height;
+    _levelRoad = level != null;
+    _exterior = exterior;
     _sideX = 1;
     _sideY = 0;
     // A four-sided prism retains the full width and height in the overview.
     _detailed = useDetail;
     _ring = _addRing(start, direction, 1);
+    if (!continuesRoad) {
+      _startRing = _ring;
+      _roadStart = start;
+      _startDirection = direction;
+      _startWidth = width;
+      _startDetailed = useDetail;
+    }
     _cap(_ring, start: true);
   }
 
-  void finishRoad() {
+  void finishRoad({bool endRoad = true}) {
     final end = _end;
     if (end == null) return;
-    final ring = _addRing(end, _direction!, 1);
+    final direction = _direction!;
+    final ring = _addRing(end, direction, 1);
     _connect(_ring, ring);
-    _cap(ring, start: false);
+    if (endRoad && _hasSeamContact(end, direction)) {
+      if (_startWidth == _width && _startDetailed == _detailed) {
+        _connect(ring, _startRing);
+      } else {
+        // Mesh rings with different cross sections cannot share indices.
+        // Their common contact footprint still spans the small seam.
+        _cap(ring, start: false);
+        _width = math.min(_width, _startWidth);
+        _detailed = _detailed || _startDetailed;
+        final contact = _addRing(end, direction, 1);
+        final start = _addRing(_roadStart!, _startDirection!, 1);
+        _connect(contact, start);
+      }
+    } else {
+      _cap(ring, start: false);
+    }
     _end = null;
+  }
+
+  bool _hasSeamContact(_Vector end, _Vector direction) {
+    final start = _roadStart!, first = _startDirection!;
+    if (start.z != end.z || first.z != 0 || direction.z != 0) return false;
+    final dx = start.x - end.x, dy = start.y - end.y;
+    final gap = math.sqrt(dx * dx + dy * dy);
+    if (gap > math.min(_width, _startWidth) * .25) return false;
+    // The ends of a nearly continuous planar bead have overlapping contact
+    // footprints. Join just that small seam when both tangents continue
+    // into it. Other ends retain their original cap and open spacing.
+    if (first.x * direction.x + first.y * direction.y < .95) return false;
+    return gap <= 1e-8 ||
+        (first.x * dx + first.y * dy >= gap * .9 &&
+            direction.x * dx + direction.y * dy >= gap * .9);
   }
 
   int _addRing(_Vector center, _Vector direction, double miter) {
@@ -223,8 +301,13 @@ class _ExtrusionMesh {
     final upZ = planarRoad ? 1.0 : direction.x * _sideY - direction.y * _sideX;
     final sideLight = -.18 * _sideX - .14 * _sideY;
     final topLight = -.10 * upX - .08 * upY + .22 * upZ;
-    final radius = _width / 2;
-    final halfHeight = _height / 2;
+    final radius =
+        _width / 2 +
+        (_levelRoad && planarRoad && !_detailed
+            ? math.min(_contactWidth, _width * .025)
+            : 0);
+    final halfHeight =
+        (_height + (_levelRoad && planarRoad ? _contactDepth : 0)) / 2;
     final upRadius = halfHeight + (radius - halfHeight) * direction.z.abs();
     final first = _heights.length;
     for (var side = 0; side < _sides; side++) {
@@ -313,7 +396,13 @@ class _ExtrusionMesh {
       _directionX += deltaX * deltaX;
       _directionY += deltaY * deltaY;
       _directionXY += deltaX * deltaY;
-      _sections.add((first: start, last: end, pieces: pieces, slope: slope));
+      _sections.add((
+        first: start,
+        last: end,
+        pieces: pieces,
+        slope: slope,
+        exterior: _exterior,
+      ));
       return;
     }
     _emitSpan(start, end, pieces, slope);
@@ -358,7 +447,13 @@ class _ExtrusionMesh {
 
   void _cap(int ring, {required bool start}) {
     if (_deferOverviewFaces) {
-      _sections.add((first: ring, last: -1, pieces: start ? 0 : 1, slope: 0));
+      _sections.add((
+        first: ring,
+        last: -1,
+        pieces: start ? 0 : 1,
+        slope: 0,
+        exterior: _exterior,
+      ));
       return;
     }
     _emitCap(ring, start);
@@ -398,7 +493,32 @@ class _ExtrusionMesh {
 
   void _clipToSlab(int a, int b, int c, int d, double slope) {
     if (_emitWholeFaces) {
-      _faces.add((band: 0, column: 0, depth: 0, a: a, b: b, c: c, d: d));
+      _faces.add((
+        band: _exterior ? 1 : 0,
+        column: 0,
+        depth: 0,
+        a: a,
+        b: b,
+        c: c,
+        d: d,
+      ));
+      return;
+    }
+    final roof = _roofZ;
+    if (roof != null &&
+        _heights[a] == roof &&
+        _heights[b] == roof &&
+        _heights[c] == roof &&
+        (d < 0 || _heights[d] == roof)) {
+      // All of these roofs have exactly the same Z. Where their actual
+      // footprints overlap, resolve the otherwise ambiguous material color
+      // in favor of the exterior extrusion. Side faces retain depth order.
+      // Keep subdivision for shared raster edges, but coplanar fragments do
+      // not need individual depth samples or sorting.
+      _roofTarget = _exterior ? _exteriorRoofs : _flatRoofs;
+      _sliceFace(a, b, c, d, slope);
+      _roofTarget = null;
+      _faceBand = 0;
       return;
     }
     if (_heightCuts.isNotEmpty) {
@@ -642,6 +762,11 @@ class _ExtrusionMesh {
     double minX,
     double maxX,
   ) {
+    final roof = _roofTarget;
+    if (roof != null) {
+      roof.add((band: 0, column: column, depth: 0, a: a, b: b, c: c, d: d));
+      return;
+    }
     final count = d < 0 ? 3 : 4;
     final averageDepth =
         (_depths[a] + _depths[b] + _depths[c] + (d < 0 ? 0 : _depths[d])) /
@@ -657,10 +782,23 @@ class _ExtrusionMesh {
     // Keep the sample on the original face: extrapolating short curved
     // surfaces to a distant strip center can place them in front of a wall.
     final sampleX = ((column + .5) * _columnWidth).clamp(minX, maxX);
+    final minDepth = math.min(
+      math.min(_depths[a], _depths[b]),
+      math.min(_depths[c], d < 0 ? _depths[c] : _depths[d]),
+    );
+    final maxDepth = math.max(
+      math.max(_depths[a], _depths[b]),
+      math.max(_depths[c], d < 0 ? _depths[c] : _depths[d]),
+    );
+    final sampledDepth = averageDepth + (sampleX - averageX) * slope;
     _faces.add((
       band: _faceBand,
       column: column,
-      depth: averageDepth + (sampleX - averageX) * slope,
+      // Favor the common strip sample but retain a small contribution from
+      // the clipped face's mean vertex depth. This avoids assigning a whole
+      // fragment the depth of an extreme endpoint when it covers only part
+      // of the strip or has a sharply angled flank.
+      depth: .8 * sampledDepth.clamp(minDepth, maxDepth) + .2 * averageDepth,
       a: a,
       b: b,
       c: c,
@@ -671,7 +809,14 @@ class _ExtrusionMesh {
   void _emitSections({required bool whole}) {
     _emitWholeFaces = whole;
     for (final section in _sections) {
-      final (first: start, last: end, pieces: pieces, slope: slope) = section;
+      final (
+        first: start,
+        last: end,
+        pieces: pieces,
+        slope: slope,
+        exterior: exterior,
+      ) = section;
+      _exterior = exterior;
       if (end < 0) {
         _emitCap(start, pieces == 0);
         continue;
@@ -731,7 +876,7 @@ class _ExtrusionMesh {
     _faces.remove(face);
     for (final side in [_trimmed, _clipped]) {
       _faces.add((
-        band: 0,
+        band: face.band,
         column: 0,
         depth: 0,
         a: side[0],
@@ -758,6 +903,9 @@ class _ExtrusionMesh {
         final depth = a.depth.compareTo(b.depth);
         return depth == 0 ? a.column.compareTo(b.column) : depth;
       });
+      _faces
+        ..addAll(_flatRoofs)
+        ..addAll(_exteriorRoofs);
       faces = _faces;
     }
     if (faces.isEmpty) {
@@ -831,6 +979,8 @@ class _ExtrusionMesh {
     _depths.clear();
     _colors.clear();
     _faces.clear();
+    _flatRoofs.clear();
+    _exteriorRoofs.clear();
     _sections.clear();
     _directionX = _directionY = _directionXY = 0;
   }

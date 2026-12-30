@@ -879,6 +879,7 @@ class _Paths extends CustomPainter {
           shallowStripWidth: geometry.shallowStripWidth,
           detail: canUseDetail,
           sloped: activeSlopedRoads.isNotEmpty,
+          hasPreviousLayer: i > firstLayer && current.z > path.layers[i - 1].z,
           level: current.z,
           layerHeight: height,
         );
