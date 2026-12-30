@@ -4,7 +4,7 @@ This is an independent, unofficial project, not affiliated with or endorsed by O
 
 ## Local-capable iPad build 0.4.2 (22)
 
-Xcode confirmed the upload of build 22 to App Store Connect on December 30, 2026. The signed iPadOS 18+ build includes local slicing and the updated 3D preview. [Preview testing instructions](releases/0.4.2.md#build-22-on-ipad-and-android)
+On December 30, 2026, App Store Connect showed **Testing** for build 22 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled. The signed iPadOS 18+ build includes local slicing and the updated 3D preview. [Preview testing instructions](releases/0.4.2.md#build-22-on-ipad-and-android)
 
 ## Local-capable iPad build 0.4.2 (21)
 
