@@ -2,6 +2,12 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (24)
+
+On December 30, 2026, App Store Connect showed **Testing** for build 24 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled.
+
+Rotate a curved model at a shallow angle in **Preview → 3D** and check that the infill stays behind closed walls. Lower the upper layer slider to check that the layer cut still reveals the infill. In **Prepare**, drag with two fingers to pan between plates and pinch or spread to zoom around their midpoint. An iPad simulator test of a 288-layer curved model found no off-color pixels in the sampled wall areas across 98 views. Physical iPad testing is pending. [What to test and simulator results](releases/0.4.2.md#build-24-on-ipad-and-android)
+
 ## Local-capable iPad build 0.4.2 (23)
 
 On December 30, 2026, App Store Connect showed **Testing** for build 23 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled.
