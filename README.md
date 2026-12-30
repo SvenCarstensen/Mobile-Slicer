@@ -8,13 +8,13 @@ Open the link on your iPad to install the beta or update an existing copy. No em
 
 A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**.
 
-**[Download Mobile Slicer 0.4.2 (23) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-23/Mobile-Slicer-0.4.2-23-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-23)
+**[Download Mobile Slicer 0.4.2 (24) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-24/Mobile-Slicer-0.4.2-24-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-24)
 
-Build 23 makes it smoother to rotate complex prints in the shaded 3D preview. Closed walls hide the infill even at shallow viewing angles. Openings and layer cuts still reveal it. [Preview changes and test results](docs/releases/0.4.2.md#build-23-on-ipad-and-android)
+Android build 24 improves the shaded **Preview → 3D** so curved walls hide infill at seams and shallow viewing angles. Openings and layer cuts still reveal it. In **Prepare**, drag with two fingers to pan between print plates, or pinch and spread to zoom around the midpoint between your fingers. [Build 24 changes and test results](docs/releases/0.4.2.md#android-build-24)
 
 The Device tab can remember LAN printer connections across app restarts. On Android, you can also navigate with a mouse on desktop setups such as Samsung DeX. Hold the middle mouse button and drag to pan, or scroll to zoom around the pointer. Both controls work in **Prepare** and in **Preview**, including its **Top view**. Synthetic mouse input was verified on an Android emulator. Physical Samsung DeX validation is pending.
 
-Both editions of build 23 slice on the tablet by default. Choose a printer, import a model and slice without a computer or network connection. To offload slicing, open **Settings → Slicing server**. An existing enabled server connection stays selected after an update.
+Both platforms support slicing on the tablet by default. Choose a printer, import a model and slice without a computer or network connection. To offload slicing, open **Settings → Slicing server**. An existing enabled server connection stays selected after an update.
 
 | Platform | Slicing options | Printer connections |
 | --- | --- | --- |
@@ -23,13 +23,13 @@ Both editions of build 23 slice on the tablet by default. Choose a printer, impo
 
 **Use a computer with iPad.** Open [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) on your Mac, Windows PC or Linux computer. In the iPad’s slicing server settings, tap **Find a computer**, choose its name and compare the two six-digit codes. Approve the matching request on the computer. If discovery is blocked, open **Connect iPad** on the computer and scan its QR code from the app. A [self-hosted Docker service](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) can also be configured with its address and token. Remote slicing sends the model and print settings to the selected computer. See [privacy](docs/privacy.md).
 
-On iPad, check TestFlight for **0.4.2 (23)**. To try the updated preview, open **Preview → 3D**, lower the upper layer slider and rotate the part until you can see the back wall. See the [TestFlight build history](docs/testflight.md).
+On iPad, check TestFlight for the latest available beta. See the [TestFlight build history](docs/testflight.md).
 
 Both the iPad and Android tablet platform integrations are implemented in this repository. The 0.4.2 interface supports **English, German, French and Spanish**. Documentation is in English.
 
 ## Early development snapshot — testers wanted
 
-**Android 0.4.2 (23)** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
+**Android 0.4.2 (24)** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
 
 **Version 0.4.1** fixes issues with 3MF modifier settings and closing editing dialogs. This is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was used to check slicing and layer preview in 0.4.0. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
@@ -118,7 +118,7 @@ python3 scripts/build_store_client.py --device --no-codesign
 python3 scripts/build_store_client.py --ipa
 ```
 
-These commands prepare the pinned Core, bundle the printer and material presets, and build **0.4.2 (23)** under `Build/ipad-local/app`. The package checks verify the linked slicing and printer interfaces and bundled presets. The IPA command requires a signing configuration and exports locally. Use `--verify-ipa "/path/to/Mobile Slicer.ipa"` to check a signed export.
+These commands prepare the pinned Core, bundle the printer and material presets, and build **0.4.2 (24)** under `Build/ipad-local/app`. The package checks verify the linked slicing and printer interfaces and bundled presets. The IPA command requires a signing configuration and exports locally. Use `--verify-ipa "/path/to/Mobile Slicer.ipa"` to check a signed export.
 
 For Flutter development and simulator tests from `app/`, prepare the checkout first with `python3 scripts/prepare_ios.py --sdk iphonesimulator`. Use `--sdk iphoneos` for hardware. After preparing an SDK, add `--reuse-native` to the packaging command to reuse its verified archives. The [distribution guide](LICENSING.md) covers the bundled engine and matching source.
 
