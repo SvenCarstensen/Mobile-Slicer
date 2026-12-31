@@ -5,7 +5,7 @@ part of 'toolpath.dart';
 class _PreviewFileReader {
   static FormatException fileTooLarge(int maxBytes) => FormatException(
     maxBytes == Toolpath.maximumFileBytes
-        ? 'The toolpath preview exceeds 256 MiB.'
+        ? 'The toolpath preview exceeds 512 MiB.'
         : 'The toolpath preview exceeds the file size limit.',
   );
   static const _invalid = FormatException('Invalid toolpath preview.');

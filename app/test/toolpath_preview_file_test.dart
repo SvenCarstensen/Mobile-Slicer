@@ -118,7 +118,13 @@ void main() {
     expect(path.segments, 4);
     expect(
       () => Toolpath.readFile(preview.path, maxBytes: length - 1),
-      throwsFormatException,
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          'The toolpath preview exceeds the file size limit.',
+        ),
+      ),
     );
     expect(
       () => Toolpath.readFile(preview.path, maxLayers: 3),
@@ -130,8 +136,8 @@ void main() {
     );
   });
 
-  test('rejects a file above the default size limit', () async {
-    expect(Toolpath.maximumFileBytes, greaterThan(96 * 1024 * 1024));
+  test('rejects a file one byte above the 512 MiB default limit', () async {
+    expect(Toolpath.maximumFileBytes, 512 * 1024 * 1024);
     final file = await preview.open(mode: FileMode.write);
     try {
       // A sparse file exercises the actual default cap without writing hundreds
@@ -146,7 +152,7 @@ void main() {
         isA<FormatException>().having(
           (error) => error.message,
           'message',
-          'The toolpath preview exceeds 256 MiB.',
+          'The toolpath preview exceeds 512 MiB.',
         ),
       ),
     );

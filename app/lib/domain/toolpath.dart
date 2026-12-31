@@ -5,7 +5,7 @@ import 'dart:typed_data';
 part 'toolpath_file.dart';
 
 class Toolpath {
-  static const maximumFileBytes = 256 * 1024 * 1024;
+  static const maximumFileBytes = 512 * 1024 * 1024;
   // Match the native G-code preview processing limits.
   static const maximumSegments = 3000000;
   static const maximumLayers = 100000;

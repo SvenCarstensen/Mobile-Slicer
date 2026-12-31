@@ -113,7 +113,7 @@ Preview opens in 3D after slicing or G-code import. Drag with a finger/Pencil to
 
 Build 25 automatically enables GPU rendering for non-empty 3D previews, including small toolpaths, on supported iPad and Android devices. The iPad uses Metal. Android tries Vulkan 1.0 first and falls back to OpenGL ES 3.0 if Vulkan is unavailable or initialization or mesh upload fails. The Android **Prepare** viewport continues to use OpenGL ES 3.0. An hourglass appears while the GPU preview is prepared. The renderer reuses uploaded geometry during camera and layer-range changes. The optional travel overlay is also rendered on the GPU. GPU previews above 30,000 segments use a simpler extrusion profile with less bevel detail in close-ups. The combined GPU geometry buffers, including travel moves, have a 128 MiB limit. The app automatically falls back to CPU rendering if that limit is exceeded, no GPU backend can initialize and upload the mesh, or rendering fails after upload. Top view continues to use CPU rendering.
 
-The generated preview JSON has a size limit separate from model and G-code file sizes. Build 25 limits it to 256 MiB, up from 96 MiB in build 24. The three-million-segment limit and the separate remote Helper transfer limits still apply, including 256 MiB for all result files combined.
+Build 26 accepts generated preview JSON files up to 512 MiB on iPad and Android. Build 25 allows 256 MiB, up from 96 MiB in build 24. This limit is separate from model and G-code file sizes. The three-million-segment limit still applies. The remote Helper also limits all result files combined to 256 MiB.
 
 Zoom in on a layer in **3D** to see the lit tops and sides of individual extrusion paths. Rotate the view to inspect where adjacent paths meet.
 

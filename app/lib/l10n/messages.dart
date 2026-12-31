@@ -511,10 +511,10 @@ const messagesStrings = <String, List<String>>{
     "Tranchage annulé",
     "Laminado cancelado",
   ],
-  "The toolpath preview exceeds 256 MiB.": [
-    "Die Werkzeugwegvorschau ist größer als 256 MiB.",
-    "L’aperçu des trajectoires dépasse 256 Mio.",
-    "La vista previa de la trayectoria supera los 256 MiB.",
+  "The toolpath preview exceeds 512 MiB.": [
+    "Die Werkzeugwegvorschau ist größer als 512 MiB.",
+    "L’aperçu des trajectoires dépasse 512 Mio.",
+    "La vista previa de la trayectoria supera los 512 MiB.",
   ],
   "The toolpath preview exceeds the file size limit.": [
     "Die Werkzeugwegvorschau überschreitet die maximale Dateigröße.",

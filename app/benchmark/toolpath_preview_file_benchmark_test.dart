@@ -6,18 +6,24 @@ import 'package:plate_studio/domain/toolpath.dart';
 
 // Run explicitly from app/:
 // flutter test --concurrency=1 --reporter=expanded benchmark/toolpath_preview_file_benchmark_test.dart
-// This writes a real JSON preview containing more than 96 MiB of toolpath
+// This writes a real JSON preview containing more than 256 MiB of toolpath
 // coordinates. Timings and process memory are observations, not assertions.
 void main() {
-  test('loads and retains a toolpath preview larger than 96 MiB', () async {
+  test('loads and retains a toolpath preview larger than 256 MiB', () async {
     final directory = await Directory.systemTemp.createTemp('large-preview-');
     addTearDown(() => directory.delete(recursive: true));
     final file = File('${directory.path}/preview.json');
-    const layerCount = 256;
+    const layerCount = 448;
     const pairsPerLayer = 3000;
     const movesPerLayer = pairsPerLayer * 2;
     const moves = layerCount * movesPerLayer;
     const seconds = 123456.75;
+    // Native float coordinates are serialized as doubles in the preview JSON.
+    const x1 = 100.12345886230469;
+    const y1 = 120.23456573486328;
+    const x2 = 110.3456802368164;
+    const y2 = 123.456787109375;
+    const width = 0.42135700583457947;
 
     // Write complete extrusion and travel rows in bounded batches by layer.
     // Repeating the pair avoids retaining the full JSON document in memory.
@@ -26,10 +32,8 @@ void main() {
       await out.writeString('{"seconds":$seconds,"layers":[');
       for (var layer = 0; layer < layerCount; layer++) {
         final z = (layer + 1) / 5;
-        final extrusion =
-            '[100.123456,120.234567,$z,110.345678,123.456789,$z,0.421357,2,1,80.125]';
-        final travel =
-            '[110.345678,123.456789,$z,100.123456,120.234567,$z,0,-1,1,150.25]';
+        final extrusion = '[$x1,$y1,$z,$x2,$y2,$z,$width,2,1,80.125]';
+        final travel = '[$x2,$y2,$z,$x1,$y1,$z,0,-1,1,150.25]';
         if (layer > 0) await out.writeString(',');
         await out.writeString('{"z":$z,"segments":[');
         await out.writeString('$extrusion,$travel');
@@ -42,7 +46,8 @@ void main() {
     }
 
     final bytes = await file.length();
-    expect(bytes, greaterThan(96 * 1024 * 1024));
+    expect(bytes, greaterThan(256 * 1024 * 1024));
+    expect(bytes, lessThanOrEqualTo(Toolpath.maximumFileBytes));
     final rssBefore = ProcessInfo.currentRss;
     final parsing = Stopwatch()..start();
     final path = await compute(Toolpath.readFile, file.path);
@@ -55,30 +60,8 @@ void main() {
       final z = (index + 1) / 5;
       expect(layer.z, z);
       expect(layer.segments, hasLength(movesPerLayer));
-      expect(layer.segments.first, [
-        100.123456,
-        120.234567,
-        z,
-        110.345678,
-        123.456789,
-        z,
-        0.421357,
-        2,
-        1,
-        80.125,
-      ]);
-      expect(layer.segments.last, [
-        110.345678,
-        123.456789,
-        z,
-        100.123456,
-        120.234567,
-        z,
-        0,
-        -1,
-        1,
-        150.25,
-      ]);
+      expect(layer.segments.first, [x1, y1, z, x2, y2, z, width, 2, 1, 80.125]);
+      expect(layer.segments.last, [x2, y2, z, x1, y1, z, 0, -1, 1, 150.25]);
     }
     // ignore: avoid_print
     print(
