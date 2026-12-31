@@ -2,6 +2,12 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (26)
+
+On December 31, 2026, App Store Connect showed **Testing** for build 26 in [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH). Automatic tester notifications were enabled.
+
+Build 26 doubles the toolpath preview file limit from 256 MiB to 512 MiB. Slice directly on the iPad to test the higher limit. The remote Helper still limits all result files combined to 256 MiB. Each preview supports up to three million segments. [Build 26 changes and Pawn testing guide](releases/0.4.2.md#build-26-on-ipad-and-android)
+
 ## Local-capable iPad build 0.4.2 (25)
 
 On December 31, 2026, App Store Connect showed **Testing** for build 25 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled.

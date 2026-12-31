@@ -25,13 +25,13 @@ Both editions slice on the tablet by default. Choose a printer, import a model a
 
 **Use a computer with iPad.** Open [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) on your Mac, Windows PC or Linux computer. In the iPad’s slicing server settings, tap **Find a computer**, choose its name and compare the two six-digit codes. Approve the matching request on the computer. If discovery is blocked, open **Connect iPad** on the computer and scan its QR code from the app. A [self-hosted Docker service](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) can also be configured with its address and token. Remote slicing sends the model and print settings to the selected computer. See [privacy](docs/privacy.md).
 
-On iPad, update to **0.4.2 (25)** in TestFlight. See the [TestFlight build history](docs/testflight.md).
+On iPad, update to **0.4.2 (26)** in TestFlight. See the [TestFlight build history](docs/testflight.md).
 
 Both the iPad and Android tablet platform integrations are implemented in this repository. The 0.4.2 interface supports **English, German, French and Spanish**. Documentation is in English.
 
 ## Early development snapshot — testers wanted
 
-**0.4.2 for iPad and Android** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
+**0.4.2 (26) for iPad and Android** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
 
 **Version 0.4.1** fixes issues with 3MF modifier settings and closing editing dialogs. This is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was used to check slicing and layer preview in 0.4.0. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
