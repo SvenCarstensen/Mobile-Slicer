@@ -8,9 +8,9 @@ Open the link on your iPad to install the beta or update an existing copy. No em
 
 A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**.
 
-**[Download Mobile Slicer 0.4.2 (25) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-25/Mobile-Slicer-0.4.2-25-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-25)
+**[Download Mobile Slicer 0.4.2 (26) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-26/Mobile-Slicer-0.4.2-26-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-26)
 
-Build 25 on iPad and Android uses the GPU to draw the shaded **Preview → 3D**, including optional travel moves. iPad uses Metal. Android tries Vulkan first, with OpenGL ES fallback. The renderer reuses geometry during rotation, zoom and layer selection. The preview JSON limit has increased from 96 MiB to 256 MiB. Physical tablet performance testing is pending. [Build 25 changes and testing guide](docs/releases/0.4.2.md#build-25-on-ipad-and-android)
+Build 26 doubles the toolpath preview file limit from **256 MiB to 512 MiB**. To try it, slice a large plate directly on your tablet and open **Preview → 3D**. The three-million-segment limit still applies. [Build 26 changes and testing guide](docs/releases/0.4.2.md#build-26-on-ipad-and-android)
 
 In **Prepare**, drag with two fingers to pan between print plates. Pinch or spread to zoom around the midpoint between your fingers.
 
@@ -31,7 +31,7 @@ Both the iPad and Android tablet platform integrations are implemented in this r
 
 ## Early development snapshot — testers wanted
 
-**0.4.2 (25) for iPad and Android** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
+**0.4.2 for iPad and Android** uses [OrcaSlicer 2.5.4](https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4). The first launch follows the device language and falls back to English. Choose a language or check the engine version and community credits under **Settings**. Turn on **Advanced settings** above the process preset to access the full list. Switching modes leaves existing values intact. See the [release notes and testing guide](docs/releases/0.4.2.md).
 
 **Version 0.4.1** fixes issues with 3MF modifier settings and closing editing dialogs. This is an early development build. Some desktop features are still in progress. Automated tests cover the iPad simulator and an Android emulator. A Samsung Galaxy Tab (SM-X620) was used to check slicing and layer preview in 0.4.0. We welcome reports from physical iPads, Android tablets, Apple Pencil and stylus users, and different printer and firmware combinations.
 
