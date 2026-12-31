@@ -13,6 +13,9 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "ToolpathGPUPlugin") {
+      ToolpathGPUPlugin.register(with: registrar)
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "PlateViewport") {
       mobileServices = MobileServices(messenger: registrar.messenger())
       registrar.register(CameraViewportFactory(messenger: registrar.messenger()), withId: "plate_studio/camera")

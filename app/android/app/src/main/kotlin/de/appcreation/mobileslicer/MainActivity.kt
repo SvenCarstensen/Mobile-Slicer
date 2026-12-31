@@ -12,6 +12,7 @@ import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
     private var mobileServices: MobileServices? = null
+    private var toolpathGpu: ToolpathGpu? = null
     private var lastSecondaryMouseEventMs: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,6 +28,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         mobileServices = MobileServices(this, messenger)
+        toolpathGpu = ToolpathGpu(messenger, flutterEngine.renderer)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "plate_studio/camera",
             CameraViewportFactory(messenger),
@@ -102,6 +104,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        toolpathGpu?.dispose()
+        toolpathGpu = null
         mobileServices?.dispose()
         mobileServices = null
         super.cleanUpFlutterEngine(flutterEngine)

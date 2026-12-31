@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C47000000000000000000009 /* ToolpathGPU.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4700000000000000000000A /* ToolpathGPU.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		17B01DAE38546B30CF524C04 /* TransformGizmo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 155A8133671A69CDE1067B8B /* TransformGizmo.swift */; };
 		2D54DED6DDA8DA1C5ED610E8 /* CameraViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 902ACFADDA6B624F7FC27273 /* CameraViewport.swift */; };
@@ -54,6 +55,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		C4700000000000000000000A /* ToolpathGPU.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ToolpathGPU.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		155A8133671A69CDE1067B8B /* TransformGizmo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TransformGizmo.swift; sourceTree = "<group>"; };
@@ -155,6 +157,7 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				6A6B6B128FD855B662D2EC79 /* MetalViewport.swift */,
+				C4700000000000000000000A /* ToolpathGPU.swift */,
 				4D23225FC77143960FA6F17B /* MobileServices.swift */,
 				115B371D2F8547CBAFEE7E31 /* AppLanguage.swift */,
 				2A21F00165454038A3BA71F8 /* InfoPlist.strings */,
@@ -333,6 +336,7 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				FEF824C2EA5906E9CFC43557 /* MetalViewport.swift in Sources */,
+				C47000000000000000000009 /* ToolpathGPU.swift in Sources */,
 				A2DC50B6A50D7FB36A470C0C /* MobileServices.swift in Sources */,
 				ADF190C10B7B44B1B03BCC22 /* AppLanguage.swift in Sources */,
 				2D54DED6DDA8DA1C5ED610E8 /* CameraViewport.swift in Sources */,

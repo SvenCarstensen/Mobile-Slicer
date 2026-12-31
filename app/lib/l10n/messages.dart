@@ -511,10 +511,30 @@ const messagesStrings = <String, List<String>>{
     "Tranchage annulé",
     "Laminado cancelado",
   ],
-  "The toolpath preview exceeds 96 MB.": [
-    "Die Werkzeugwegvorschau ist größer als 96 MB.",
-    "L’aperçu des trajectoires dépasse 96 Mo.",
-    "La vista previa de la trayectoria supera los 96 MB.",
+  "The toolpath preview exceeds 256 MiB.": [
+    "Die Werkzeugwegvorschau ist größer als 256 MiB.",
+    "L’aperçu des trajectoires dépasse 256 Mio.",
+    "La vista previa de la trayectoria supera los 256 MiB.",
+  ],
+  "The toolpath preview exceeds the file size limit.": [
+    "Die Werkzeugwegvorschau überschreitet die maximale Dateigröße.",
+    "L’aperçu des trajectoires dépasse la taille maximale des fichiers.",
+    "La vista previa de la trayectoria supera el tamaño máximo de archivo.",
+  ],
+  "Invalid toolpath preview.": [
+    "Ungültige Werkzeugwegvorschau.",
+    "Aperçu des trajectoires non valide.",
+    "Vista previa de la trayectoria no válida.",
+  ],
+  "Toolpath preview exceeds three million segments.": [
+    "Die Werkzeugwegvorschau enthält mehr als drei Millionen Segmente.",
+    "L’aperçu des trajectoires dépasse trois millions de segments.",
+    "La vista previa de la trayectoria supera los tres millones de segmentos.",
+  ],
+  "The toolpath contains too many layers.": [
+    "Der Werkzeugweg enthält zu viele Schichten.",
+    "La trajectoire contient trop de couches.",
+    "La trayectoria contiene demasiadas capas.",
   ],
 
   // Print host descriptions and connection feedback.

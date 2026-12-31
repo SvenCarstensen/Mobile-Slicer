@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plate_studio/domain/toolpath.dart';
 import 'package:plate_studio/features/studio/studio_controller.dart';
@@ -10,7 +12,16 @@ import 'package:plate_studio/features/studio/toolpath_view.dart';
 
 const _previewCapture = ValueKey('toolpath-preview-capture');
 
-Future<StudioController> preview(WidgetTester tester, {Toolpath? path}) async {
+Future<StudioController> preview(
+  WidgetTester tester, {
+  Toolpath? path,
+  void Function(StudioController)? configure,
+}) async {
+  // These pixel and gesture regressions explicitly exercise the CPU painter.
+  const gpu = MethodChannel('plate_studio/toolpath_gpu');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(gpu, (_) async => null);
+  addTearDown(() => messenger.setMockMethodCallHandler(gpu, null));
   tester.view.physicalSize = const Size(1210, 834);
   tester.view.devicePixelRatio = 1;
   addTearDown(() {
@@ -32,6 +43,7 @@ Future<StudioController> preview(WidgetTester tester, {Toolpath? path}) async {
           8,
         )
     ..previewLayer = path == null ? 3 : path.layers.length - 1;
+  configure?.call(c);
   addTearDown(c.dispose);
   await tester.pumpWidget(
     MaterialApp(
@@ -46,6 +58,7 @@ Future<StudioController> preview(WidgetTester tester, {Toolpath? path}) async {
       ),
     ),
   );
+  await tester.pumpAndSettle();
   return c;
 }
 
@@ -57,6 +70,61 @@ final canvasFinder = find.descendant(
 );
 CustomPainter drawing(WidgetTester tester) =>
     tester.widget<CustomPaint>(canvasFinder).painter!;
+
+Wrap _toolbar(WidgetTester tester) => tester.widget<Wrap>(
+  find
+      .ancestor(
+        of: find.widgetWithText(ChoiceChip, '3D'),
+        matching: find.byType(Wrap),
+      )
+      .first,
+);
+
+// Read the actual painted viewport, including the InteractiveViewer's
+// transform, to catch a missed repaint notification while orbiting.
+Future<Uint8List> _renderedPreviewPixels(WidgetTester tester) async {
+  final capture = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(_previewCapture),
+  );
+  final viewport = tester
+      .getRect(find.byType(InteractiveViewer))
+      .shift(-capture.localToGlobal(Offset.zero));
+  final left = viewport.left.ceil();
+  final top = viewport.top.ceil();
+  final width = viewport.right.floor() - left;
+  final height = viewport.bottom.floor() - top;
+  return (await tester.runAsync(() async {
+    final image = await capture.toImage();
+    try {
+      final data = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      final pixels = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
+      final result = Uint8List(width * height * 4);
+      for (var y = 0; y < height; y++) {
+        final start = ((top + y) * image.width + left) * 4;
+        result.setRange(y * width * 4, (y + 1) * width * 4, pixels, start);
+      }
+      return result;
+    } finally {
+      image.dispose();
+    }
+  }))!;
+}
+
+int _changedRoadPixels(Uint8List before, Uint8List after) {
+  expect(after.length, before.length);
+  var changes = 0;
+  for (var i = 0; i < before.length; i += 4) {
+    final oldRoad = _wallPixel(before[i] - before[i + 2]);
+    final newRoad = _wallPixel(after[i] - after[i + 2]);
+    if (oldRoad != newRoad) changes++;
+  }
+  return changes;
+}
 
 Future<void> orbit(
   WidgetTester tester,
@@ -591,6 +659,40 @@ Future<List<int>> _nearWallChroma(
 bool _wallPixel(int chroma) => chroma > _roadChromaThreshold;
 bool _infillPixel(int chroma) => chroma < -_roadChromaThreshold;
 
+Future<Uint8List> _previewPixels(WidgetTester tester) async {
+  final size = tester.getSize(canvasFinder);
+  final painter = drawing(tester);
+  final transform = viewer(tester).transformationController!.value;
+  return (await tester.runAsync(() async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder)
+      ..clipRect(Offset.zero & size)
+      ..transform(transform.storage);
+    painter.paint(canvas, size);
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(
+      size.width.round(),
+      size.height.round(),
+    );
+    try {
+      final data = (await image.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } finally {
+      image.dispose();
+      picture.dispose();
+    }
+  }))!;
+}
+
+Future<void> _selectPreviewColor(WidgetTester tester, String mode) async {
+  await tester.tap(find.byType(DropdownButton<String>));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(mode).last);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   final ios = TargetPlatformVariant({TargetPlatform.iOS});
 
@@ -732,6 +834,107 @@ void main() {
       expect(pixels.where(_infillPixel).length, 0, reason: view);
     }
   }, variant: ios);
+
+  testWidgets(
+    '3D overview orbit and cache invalidation match a fresh preview',
+    (tester) async {
+      final closed = _curvedWall(64);
+      final open = _curvedWall(64, open: true);
+      const filamentColor = Color(0xffcc3377);
+
+      Future<StudioController> atCamera(Toolpath path) async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        final c = await preview(
+          tester,
+          path: path,
+          configure: (c) => c
+            ..plates = List.generate(6, (i) => 'Plate ${i + 1}')
+            ..activePlate = 4,
+        );
+        await _orbitNearWall(tester);
+        final size = tester.getSize(canvasFinder);
+        final anchor = Offset(size.width / 2, size.height * .6);
+        // A fully contained part with narrow, planar roads at overview detail.
+        // This allows its world-space geometry to be reused during the orbit.
+        viewer(tester).transformationController!.value = Matrix4.identity()
+          ..translateByDouble(anchor.dx, anchor.dy, 0, 1)
+          ..scaleByDouble(4, 4, 4, 1)
+          ..translateByDouble(-anchor.dx, -anchor.dy, 0, 1);
+        await tester.pumpAndSettle();
+        return c;
+      }
+
+      Future<void> orbitAtZoom() =>
+          orbit(tester, PointerDeviceKind.touch, delta: const Offset(-25, 8));
+
+      final warm = await atCamera(closed);
+      final beforeOrbit = await _previewPixels(tester);
+      await orbitAtZoom();
+      final snapshots = <Uint8List>[await _previewPixels(tester)];
+      await _selectPreviewColor(tester, 'Filament');
+      snapshots.add(await _previewPixels(tester));
+      warm.setFilamentColor(0, filamentColor);
+      await tester.pumpAndSettle();
+      snapshots.add(await _previewPixels(tester));
+      await _selectPreviewColor(tester, 'Speed');
+      snapshots.add(await _previewPixels(tester));
+      warm.setPreviewRange(3, 21);
+      await tester.pumpAndSettle();
+      snapshots.add(await _previewPixels(tester));
+      warm.toolpath = open;
+      warm.setPreviewRange(3, 21);
+      await tester.pumpAndSettle();
+      snapshots.add(await _previewPixels(tester));
+      final changedViews = [beforeOrbit, ...snapshots];
+      for (var i = 1; i < changedViews.length; i++) {
+        final previous = changedViews[i - 1], next = changedViews[i];
+        expect(next.length, previous.length);
+        var changedPixels = 0;
+        for (var byte = 0; byte < next.length; byte += 4) {
+          if (previous[byte] != next[byte] ||
+              previous[byte + 1] != next[byte + 1] ||
+              previous[byte + 2] != next[byte + 2] ||
+              previous[byte + 3] != next[byte + 3]) {
+            changedPixels++;
+          }
+        }
+        expect(
+          changedPixels,
+          greaterThan(20),
+          reason: 'Checkpoint ${i - 1} visibly changes the preview',
+        );
+      }
+
+      // Create an independent viewer at exactly the same camera and detail
+      // bucket. Its placeholder geometry warms a different cache. Assign the
+      // desired toolpath only after all settings have been applied, so the
+      // first paint of that geometry builds its cache with the new settings.
+      for (final (index, settings) in [
+        (closed, 'Line type', false, 0, 32),
+        (closed, 'Filament', false, 0, 32),
+        (closed, 'Filament', true, 0, 32),
+        (closed, 'Speed', true, 0, 32),
+        (closed, 'Speed', true, 3, 21),
+        (open, 'Speed', true, 3, 21),
+      ].indexed) {
+        final (path, mode, recolor, first, last) = settings;
+        final fresh = await atCamera(_roads([128]));
+        await orbitAtZoom();
+        if (mode != 'Line type') await _selectPreviewColor(tester, mode);
+        if (recolor) fresh.setFilamentColor(0, filamentColor);
+        fresh.toolpath = path;
+        fresh.setPreviewRange(first, last);
+        await tester.pumpAndSettle();
+        final pixels = await _previewPixels(tester);
+        expect(
+          listEquals(snapshots[index], pixels),
+          isTrue,
+          reason: 'Warm and fresh preview pixels agree at checkpoint $index',
+        );
+      }
+    },
+    variant: ios,
+  );
 
   for (final (facets, seamGap) in [(32, 0.0), (96, 0.0), (96, .04)]) {
     final seam = seamGap > 0
@@ -1161,14 +1364,31 @@ void main() {
     ) async {
       final c = await preview(tester), path = c.toolpath, revision = c.revision;
       final initial = drawing(tester);
+      final toolbar = _toolbar(tester);
+      final pixels = await _renderedPreviewPixels(tester);
       expect(
         tester
             .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '3D'))
             .selected,
         isTrue,
       );
-      await orbit(tester, kind);
-      expect(drawing(tester).shouldRepaint(initial), isTrue);
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(InteractiveViewer)),
+        kind: kind,
+      );
+      await gesture.moveBy(const Offset(35, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(90, 40));
+      await tester.pump();
+      expect(drawing(tester), same(initial));
+      expect(_toolbar(tester), same(toolbar));
+      expect(
+        _changedRoadPixels(pixels, await _renderedPreviewPixels(tester)),
+        greaterThan(20),
+        reason: 'Roads rotate before the pointer is released',
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
       // Rotation must not become a 2D translation or edit the sliced data.
       expect(
         viewer(tester).transformationController!.value,
@@ -1179,7 +1399,7 @@ void main() {
       expect(c.previewLayer, 3);
       await tester.tap(find.byTooltip('Reset view'));
       await tester.pumpAndSettle();
-      expect(drawing(tester).shouldRepaint(initial), isFalse);
+      expect(listEquals(pixels, await _renderedPreviewPixels(tester)), isTrue);
       expect(tester.takeException(), isNull);
     });
   }
@@ -1191,6 +1411,8 @@ void main() {
       await tester.tap(find.widgetWithText(ChoiceChip, mode));
       await tester.pumpAndSettle();
       final initialDrawing = drawing(tester);
+      final toolbar = _toolbar(tester);
+      final initialPixels = await _renderedPreviewPixels(tester);
       final viewport = tester.getRect(find.byType(InteractiveViewer));
       final controller = viewer(tester).transformationController!;
       final mouse = TestPointer(41, PointerDeviceKind.mouse);
@@ -1214,7 +1436,8 @@ void main() {
       await tester.pump();
       expect(canvas.localToGlobal(point), offsetMoreOrLessEquals(outside));
       expect(controller.value.getMaxScaleOnAxis(), zoom);
-      expect(drawing(tester).shouldRepaint(initialDrawing), isFalse);
+      expect(drawing(tester), same(initialDrawing));
+      expect(_toolbar(tester), same(toolbar));
 
       final afterRelease = controller.value.clone();
       await tester.sendEventToBinding(mouse.up());
@@ -1248,6 +1471,13 @@ void main() {
       await tester.sendEventToBinding(mouse.hover(anchor));
       await tester.pumpAndSettle();
       expect(controller.value, beforeCancel);
+      controller.value = Matrix4.identity();
+      await tester.pumpAndSettle();
+      expect(
+        listEquals(initialPixels, await _renderedPreviewPixels(tester)),
+        isTrue,
+        reason: 'Mouse panning preserves the camera orientation',
+      );
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant({TargetPlatform.android}));
 
@@ -1258,6 +1488,8 @@ void main() {
       await tester.tap(find.widgetWithText(ChoiceChip, mode));
       await tester.pumpAndSettle();
       final initialDrawing = drawing(tester);
+      final toolbar = _toolbar(tester);
+      final initialPixels = await _renderedPreviewPixels(tester);
       final viewport = tester.getRect(find.byType(InteractiveViewer));
       final controller = viewer(tester).transformationController!;
       final canvas = tester.renderObject<RenderBox>(canvasFinder);
@@ -1296,83 +1528,118 @@ void main() {
       await tester.sendEventToBinding(mouse.scroll(const Offset(20, 0)));
       await tester.pump();
       expect(controller.value, atMin);
-      expect(drawing(tester).shouldRepaint(initialDrawing), isFalse);
+      expect(drawing(tester), same(initialDrawing));
+      expect(_toolbar(tester), same(toolbar));
+      controller.value = Matrix4.identity();
+      await tester.pumpAndSettle();
+      expect(
+        listEquals(initialPixels, await _renderedPreviewPixels(tester)),
+        isTrue,
+        reason: 'Wheel zoom preserves the camera orientation',
+      );
       expect(tester.takeException(), isNull);
     }, variant: TargetPlatformVariant({TargetPlatform.android}));
   }
-  testWidgets(
-    'pinch, layer slider and top view preserve independent controls',
-    (tester) async {
-      final c = await preview(tester), initial = drawing(tester);
-      await orbit(tester, PointerDeviceKind.touch);
-      final rotated = drawing(tester);
-      final center = tester.getCenter(find.byType(InteractiveViewer));
-      final a = await tester.startGesture(
-        center - const Offset(50, 0),
-        pointer: 1,
-      );
-      final b = await tester.startGesture(
-        center + const Offset(50, 0),
-        pointer: 2,
-      );
-      await a.moveBy(const Offset(-35, 0));
-      await b.moveBy(const Offset(35, 0));
-      await tester.pump();
-      await a.moveBy(const Offset(-20, 0));
-      await b.moveBy(const Offset(20, 0));
-      await tester.pump();
-      await a.up();
-      await b.up();
-      await tester.pumpAndSettle();
-      final matrix = viewer(tester).transformationController!.value.clone();
-      expect(matrix.getMaxScaleOnAxis(), greaterThan(1.2));
-      expect(drawing(tester).shouldRepaint(rotated), isFalse);
-      final slider = tester.getRect(find.byType(RangeSlider));
-      final top = Offset(slider.center.dx, slider.top + 24);
-      await tester.dragFrom(top, slider.center - top);
-      await tester.pumpAndSettle();
-      expect(c.previewLayer, lessThan(3));
-      expect(viewer(tester).transformationController!.value, matrix);
-      c.setPreviewLayer(3);
-      await tester.pump();
-      expect(drawing(tester).shouldRepaint(rotated), isFalse);
-      await tester.tap(find.text('Top view'));
-      await tester.pumpAndSettle();
-      expect(viewer(tester).panEnabled, isTrue);
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Top view'))
-            .selected,
-        isTrue,
-      );
-      // Tapping Top view a second time deactivates it and returns to rotatable 3D mode.
-      await tester.tap(find.text('Top view'));
-      await tester.pumpAndSettle();
-      expect(viewer(tester).panEnabled, isFalse);
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Top view'))
-            .selected,
-        isFalse,
-      );
-      expect(
-        tester
-            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '3D'))
-            .selected,
-        isTrue,
-      );
-      // Dragging with a finger rotates the build plate again immediately.
-      final beforeOrbit = drawing(tester);
-      await orbit(tester, PointerDeviceKind.touch);
-      expect(drawing(tester).shouldRepaint(beforeOrbit), isTrue);
-      await tester.tap(find.byTooltip('Reset view'));
-      await tester.pumpAndSettle();
-      expect(drawing(tester).shouldRepaint(initial), isFalse);
-      expect(
-        viewer(tester).transformationController!.value,
-        Matrix4.identity(),
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('pinch, layer slider and top view preserve independent controls', (
+    tester,
+  ) async {
+    final c = await preview(tester), initial = drawing(tester);
+    final initialPixels = await _renderedPreviewPixels(tester);
+    final toolbar = _toolbar(tester);
+    await orbit(tester, PointerDeviceKind.touch);
+    final rotatedPixels = await _renderedPreviewPixels(tester);
+    expect(_changedRoadPixels(initialPixels, rotatedPixels), greaterThan(20));
+    expect(drawing(tester), same(initial));
+    expect(_toolbar(tester), same(toolbar));
+    final center = tester.getCenter(find.byType(InteractiveViewer));
+    final a = await tester.startGesture(
+      center - const Offset(50, 0),
+      pointer: 1,
+    );
+    final b = await tester.startGesture(
+      center + const Offset(50, 0),
+      pointer: 2,
+    );
+    await a.moveBy(const Offset(-35, 0));
+    await b.moveBy(const Offset(35, 0));
+    await tester.pump();
+    await a.moveBy(const Offset(-20, 0));
+    await b.moveBy(const Offset(20, 0));
+    await tester.pump();
+    await a.up();
+    await b.up();
+    await tester.pumpAndSettle();
+    final matrix = viewer(tester).transformationController!.value.clone();
+    expect(matrix.getMaxScaleOnAxis(), greaterThan(1.2));
+    expect(drawing(tester), same(initial));
+    expect(_toolbar(tester), same(toolbar));
+    final zoomedPixels = await _renderedPreviewPixels(tester);
+    final transform = viewer(tester).transformationController!;
+    transform.value = Matrix4.identity();
+    await tester.pumpAndSettle();
+    expect(
+      listEquals(rotatedPixels, await _renderedPreviewPixels(tester)),
+      isTrue,
+      reason: 'Pinching preserves the camera orientation',
+    );
+    transform.value = matrix;
+    await tester.pumpAndSettle();
+    final slider = tester.getRect(find.byType(RangeSlider));
+    final top = Offset(slider.center.dx, slider.top + 24);
+    await tester.dragFrom(top, slider.center - top);
+    await tester.pumpAndSettle();
+    expect(c.previewLayer, lessThan(3));
+    expect(viewer(tester).transformationController!.value, matrix);
+    c.setPreviewLayer(3);
+    await tester.pumpAndSettle();
+    expect(
+      listEquals(zoomedPixels, await _renderedPreviewPixels(tester)),
+      isTrue,
+    );
+    await tester.tap(find.text('Top view'));
+    await tester.pumpAndSettle();
+    expect(viewer(tester).panEnabled, isTrue);
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Top view'))
+          .selected,
+      isTrue,
+    );
+    // Tapping Top view a second time deactivates it and returns to rotatable 3D mode.
+    await tester.tap(find.text('Top view'));
+    await tester.pumpAndSettle();
+    expect(viewer(tester).panEnabled, isFalse);
+    expect(
+      tester
+          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Top view'))
+          .selected,
+      isFalse,
+    );
+    expect(
+      tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, '3D')).selected,
+      isTrue,
+    );
+    // Dragging with a finger rotates the build plate again immediately.
+    final beforeOrbit = drawing(tester);
+    final beforeOrbitPixels = await _renderedPreviewPixels(tester);
+    final orbitToolbar = _toolbar(tester);
+    await orbit(tester, PointerDeviceKind.touch);
+    expect(drawing(tester), same(beforeOrbit));
+    expect(_toolbar(tester), same(orbitToolbar));
+    expect(
+      _changedRoadPixels(
+        beforeOrbitPixels,
+        await _renderedPreviewPixels(tester),
+      ),
+      greaterThan(20),
+    );
+    await tester.tap(find.byTooltip('Reset view'));
+    await tester.pumpAndSettle();
+    expect(
+      listEquals(initialPixels, await _renderedPreviewPixels(tester)),
+      isTrue,
+    );
+    expect(viewer(tester).transformationController!.value, Matrix4.identity());
+    expect(tester.takeException(), isNull);
+  });
 }

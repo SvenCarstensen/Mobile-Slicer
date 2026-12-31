@@ -1,8 +1,38 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+part 'toolpath_file.dart';
+
 class Toolpath {
+  static const maximumFileBytes = 256 * 1024 * 1024;
+  // Match the native G-code preview processing limits.
+  static const maximumSegments = 3000000;
+  static const maximumLayers = 100000;
+
   final List<ToolpathLayer> layers;
   final double seconds;
   final int segments;
   const Toolpath(this.layers, this.seconds, this.segments);
+
+  /// Reads a bounded preview incrementally. Call on a worker isolate.
+  static Toolpath readFile(
+    String path, {
+    int maxBytes = maximumFileBytes,
+    int maxSegments = maximumSegments,
+    int maxLayers = maximumLayers,
+  }) {
+    final file = File(path).openSync();
+    try {
+      if (file.lengthSync() > maxBytes) {
+        throw _PreviewFileReader.fileTooLarge(maxBytes);
+      }
+      return _PreviewFileReader(file, maxBytes, maxSegments, maxLayers).read();
+    } finally {
+      file.closeSync();
+    }
+  }
+
   factory Toolpath.fromJson(Map<String, dynamic> j) => Toolpath(
     (j['layers'] as List)
         .map(

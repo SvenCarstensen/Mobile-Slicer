@@ -28,8 +28,9 @@ class _ExtrusionMesh {
     this.sinYaw,
     this.sinPitch,
     this.cosPitch,
-    this.region,
-  );
+    this.region, [
+    this._gpu,
+  ]);
 
   static const viewportCell = 192.0;
   static const _beadSamples = 8;
@@ -45,10 +46,42 @@ class _ExtrusionMesh {
   final Offset origin;
   final double scale, cosYaw, sinYaw, sinPitch, cosPitch;
   final Rect region;
-  final _positions = <double>[];
-  final _heights = <double>[];
-  final _depths = <double>[];
-  final _colors = <int>[];
+  final _GpuMeshBuilder? _gpu;
+  // Reuse the largest slab's storage throughout the frame. Typed arrays
+  // avoid allocating boxed coordinates for every clipped vertex.
+  var _positions = Float64List(2048);
+  var _heights = Float64List(1024);
+  var _depths = Float64List(1024);
+  var _colors = Int32List(1024);
+  var _drawPositions = Float32List(2048);
+  var _drawIndices = Uint16List(2048);
+  late final _vertexPaint = Paint();
+  var _vertexCount = 0;
+
+  void _appendVertex(double x, double y, double z, double depth, int color) {
+    final i = _vertexCount++;
+    if (_gpu case final gpu?) {
+      gpu.vertex(x, y, z, color);
+      return;
+    }
+    if (i == _heights.length) _reserveVertices(i + 1);
+    _positions[2 * i] = x;
+    _positions[2 * i + 1] = y;
+    _heights[i] = z;
+    _depths[i] = depth;
+    _colors[i] = color;
+  }
+
+  void _reserveVertices(int count) {
+    final old = _heights.length;
+    if (count <= old) return;
+    final capacity = math.max(old * 2, count);
+    _positions = Float64List(capacity * 2)..setRange(0, old * 2, _positions);
+    _heights = Float64List(capacity)..setRange(0, old, _heights);
+    _depths = Float64List(capacity)..setRange(0, old, _depths);
+    _colors = Int32List(capacity)..setRange(0, old, _colors);
+  }
+
   final _faces = <_Polygon>[];
   final _flatRoofs = <_Polygon>[], _exteriorRoofs = <_Polygon>[];
   List<_Polygon>? _roofTarget;
@@ -56,6 +89,7 @@ class _ExtrusionMesh {
   final _heightCuts = <double>[];
   int _faceBand = 0;
   bool _deferOverviewFaces = false, _emitWholeFaces = false;
+  bool _captureOverview = false;
   double _directionX = 0, _directionY = 0, _directionXY = 0;
   final _polygon = <int>[], _trimmed = <int>[], _clipped = <int>[];
   final _stripIntersections = Int32List(4);
@@ -104,6 +138,97 @@ class _ExtrusionMesh {
         math.min(start.dy, end.dy) - margin <= region.bottom;
   }
 
+  bool containsLevelBounds(Rect bounds, double z) {
+    return region.contains(project(bounds.left, bounds.top, z)) &&
+        region.contains(project(bounds.left, bounds.bottom, z)) &&
+        region.contains(project(bounds.right, bounds.top, z)) &&
+        region.contains(project(bounds.right, bounds.bottom, z));
+  }
+
+  void beginOverviewCapture() {
+    _captureOverview = true;
+  }
+
+  _OverviewGeometry finishOverviewCapture() {
+    finishRoad();
+    _captureOverview = false;
+    final sections = Int32List(_sections.length * 3);
+    var i = 0;
+    for (final section in _sections) {
+      sections[i++] = section.first;
+      sections[i++] = section.last < 0
+          ? (section.pieces == 0 ? -1 : -2)
+          : section.last;
+      sections[i++] = section.exterior ? 1 : 0;
+    }
+    final rings = Float64List(_vertexCount ~/ 4 * 6);
+    for (
+      var vertex = 0, ring = 0;
+      vertex < _vertexCount;
+      vertex += 4, ring += 6
+    ) {
+      rings[ring] = _positions[2 * vertex];
+      rings[ring + 1] = _positions[2 * vertex + 1];
+      rings[ring + 2] = _positions[2 * vertex + 2];
+      rings[ring + 3] = _positions[2 * vertex + 3];
+      rings[ring + 4] = _heights[vertex];
+      rings[ring + 5] = _heights[vertex + 2];
+    }
+    final geometry = _OverviewGeometry(
+      rings,
+      _colors.sublist(0, _vertexCount),
+      sections,
+    );
+    _sections.clear();
+    _vertexCount = 0;
+    return geometry;
+  }
+
+  void replayOverview(_OverviewGeometry geometry) {
+    _detailed = false;
+    _clipBase = double.negativeInfinity;
+    _clipTop = double.infinity;
+    _vertexCount = geometry.colors.length;
+    _reserveVertices(_vertexCount);
+    _colors.setRange(0, _vertexCount, geometry.colors);
+    final rings = geometry.rings;
+    for (var i = 0, ring = 0; i < _vertexCount; i += 4, ring += 6) {
+      final ax = rings[ring], ay = rings[ring + 1];
+      final bx = rings[ring + 2], by = rings[ring + 3];
+      final top = rings[ring + 4], bottom = rings[ring + 5];
+      final rya = ax * sinYaw + ay * cosYaw;
+      final ryb = bx * sinYaw + by * cosYaw;
+      final xa = origin.dx + scale * (ax * cosYaw - ay * sinYaw);
+      final xb = origin.dx + scale * (bx * cosYaw - by * sinYaw);
+      _positions[2 * i] = _positions[2 * (i + 3)] = xa;
+      _positions[2 * (i + 1)] = _positions[2 * (i + 2)] = xb;
+      _positions[2 * i + 1] =
+          origin.dy - scale * (rya * sinPitch + top * cosPitch);
+      _positions[2 * (i + 1) + 1] =
+          origin.dy - scale * (ryb * sinPitch + top * cosPitch);
+      _positions[2 * (i + 2) + 1] =
+          origin.dy - scale * (ryb * sinPitch + bottom * cosPitch);
+      _positions[2 * (i + 3) + 1] =
+          origin.dy - scale * (rya * sinPitch + bottom * cosPitch);
+      _heights[i] = _heights[i + 1] = top;
+      _heights[i + 2] = _heights[i + 3] = bottom;
+      _depths[i] = top * sinPitch - rya * cosPitch;
+      _depths[i + 1] = top * sinPitch - ryb * cosPitch;
+      _depths[i + 2] = bottom * sinPitch - ryb * cosPitch;
+      _depths[i + 3] = bottom * sinPitch - rya * cosPitch;
+    }
+    final sections = geometry.sections;
+    for (var i = 0; i < sections.length; i += 3) {
+      _exterior = sections[i + 2] != 0;
+      final start = sections[i], end = sections[i + 1];
+      if (end < 0) {
+        _cap(start, start: end == -1);
+      } else {
+        _connect(start, end);
+      }
+    }
+  }
+
   void startLayer({
     required bool longRoads,
     required double shallowStripWidth,
@@ -113,6 +238,13 @@ class _ExtrusionMesh {
     required double level,
     required double layerHeight,
   }) {
+    // Bound the footprint tolerance in XY and retain the exact upper surface
+    // and first layer. A micrometer overlap closes contact-plane raster gaps.
+    _contactWidth = hasPreviousLayer && layerHeight <= .6 ? .010 : 0;
+    _contactDepth = hasPreviousLayer && layerHeight <= .6
+        ? math.min(.001, layerHeight * .005)
+        : 0;
+    if (_gpu != null) return;
     // At low pitch a tiny error in depth order can become visible through
     // a wall. Local strips bound that error on densely faceted contours.
     _columnWidth = scale * (sinPitch < .3 ? shallowStripWidth : 8);
@@ -124,16 +256,6 @@ class _ExtrusionMesh {
     _heightCuts.clear();
     _faceBand = 0;
     _roofZ = sloped ? null : level;
-    // The footprint of stacked overview beads includes a small contact
-    // tolerance for rounded slicer positions. It is bounded in XY, leaves
-    // the upper surface Z and first visible layer exact, and never modifies
-    // source moves.
-    _contactWidth = hasPreviousLayer && layerHeight <= .6 ? .010 : 0;
-    // A micrometer of overlap at the contact plane also prevents a shared
-    // nominal layer edge from disappearing at a subpixel raster boundary.
-    _contactDepth = hasPreviousLayer && layerHeight <= .6
-        ? math.min(.001, layerHeight * .005)
-        : 0;
     // At a shallow angle, X alone is a poor depth sample for facing bevels.
     // The boundary heights of an eight-sided bead provide shared depth bands
     // when the roads all have the same base and top.
@@ -155,7 +277,8 @@ class _ExtrusionMesh {
     double clipBase = double.negativeInfinity,
     double clipTop = double.infinity,
   }) {
-    final useDetail = detailed && _detailedSpans < _maxDetailedSpans;
+    final useDetail =
+        detailed && (_gpu != null || _detailedSpans < _maxDetailedSpans);
     final width = useDetail ? move[6] : math.max(overviewMinWidth, move[6]);
     final height = roadHeight(layerHeight, move[6]);
     final start = (x: move[0], y: move[1], z: level ?? move[2]);
@@ -279,6 +402,14 @@ class _ExtrusionMesh {
   }
 
   int _addRing(_Vector center, _Vector direction, double miter) {
+    final first = _vertexCount;
+    if (_gpu case final gpu? when gpu.counting) {
+      // Ring coordinates and shading affect the captured vertices, but not
+      // whether a road joins, closes, or emits a new ring.
+      gpu.countRing(_sides);
+      _vertexCount += _sides;
+      return first;
+    }
     final planar = math.sqrt(
       direction.x * direction.x + direction.y * direction.y,
     );
@@ -309,7 +440,6 @@ class _ExtrusionMesh {
     final halfHeight =
         (_height + (_levelRoad && planarRoad ? _contactDepth : 0)) / 2;
     final upRadius = halfHeight + (radius - halfHeight) * direction.z.abs();
-    final first = _heights.length;
     for (var side = 0; side < _sides; side++) {
       final cross = _detailed
           ? _profileX[side]
@@ -322,17 +452,22 @@ class _ExtrusionMesh {
       final z = planarRoad
           ? center.z - halfHeight * (1 - top)
           : center.z - halfHeight + top * upRadius * upZ;
-      final projected = project(x, y, z);
-      _positions
-        ..add(projected.dx)
-        ..add(projected.dy);
-      _heights.add(z);
-      _depths.add(z * sinPitch - (x * sinYaw + y * cosYaw) * cosPitch);
+      final ry = x * sinYaw + y * cosYaw;
+      final capture = _captureOverview || _gpu != null;
+      final px = capture ? x : origin.dx + scale * (x * cosYaw - y * sinYaw);
+      final py = capture
+          ? y
+          : origin.dy - scale * (ry * sinPitch + z * cosPitch);
+      final depth = capture ? 0.0 : z * sinPitch - ry * cosPitch;
       if (!_detailed) {
         final light = ((.72 + sideLight * cross + topLight * top) * 256)
             .round()
             .clamp(0, 256);
-        _colors.add(
+        _appendVertex(
+          px,
+          py,
+          z,
+          depth,
           (_color & 0xff000000) |
               (((_color >> 16) & 255) * light >> 8) << 16 |
               (((_color >> 8) & 255) * light >> 8) << 8 |
@@ -354,7 +489,7 @@ class _ExtrusionMesh {
       );
       final light = .44 + .61 * diffuse;
       final highlight = 35 * diffuse * diffuse;
-      _colors.add(_shade(light, highlight));
+      _appendVertex(px, py, z, depth, _shade(light, highlight));
     }
     return first;
   }
@@ -369,14 +504,32 @@ class _ExtrusionMesh {
   }
 
   void _connect(int start, int end) {
+    if (_gpu case final gpu?) {
+      for (var side = 0; side < _sides; side++) {
+        final adjacent = (side + 1) % _sides;
+        gpu.triangle(start + side, start + adjacent, end + adjacent, _exterior);
+        gpu.triangle(start + side, end + adjacent, end + side, _exterior);
+      }
+      return;
+    }
+    if (_captureOverview) {
+      _sections.add((
+        first: start,
+        last: end,
+        pieces: 0,
+        slope: 0.0,
+        exterior: _exterior,
+      ));
+      return;
+    }
     final deltaZ = (_heights[start] - _heights[end]).abs();
     final opposite = _sides ~/ 2;
-    double centerX(int ring) =>
-        (_positions[ring * 2] + _positions[(ring + opposite) * 2]) * .5;
-    double centerDepth(int ring) =>
-        (_depths[ring] + _depths[ring + opposite]) * .5;
-    final deltaX = centerX(end) - centerX(start);
-    final deltaDepth = centerDepth(end) - centerDepth(start);
+    final deltaX =
+        (_positions[end * 2] + _positions[(end + opposite) * 2]) * .5 -
+        (_positions[start * 2] + _positions[(start + opposite) * 2]) * .5;
+    final deltaDepth =
+        (_depths[end] + _depths[end + opposite]) * .5 -
+        (_depths[start] + _depths[start + opposite]) * .5;
     final acrossView =
         deltaX.abs() > math.max(.001, deltaDepth.abs() * scale * .35);
     final slope = acrossView ? deltaDepth / deltaX : 0.0;
@@ -430,23 +583,31 @@ class _ExtrusionMesh {
   }
 
   int _interpolateRing(int start, int end, double fraction) {
-    final ring = _heights.length;
+    final ring = _vertexCount;
     double interpolate(List<double> values, int a, int b) =>
         values[a] + (values[b] - values[a]) * fraction;
     for (var side = 0; side < _sides; side++) {
       final a = start + side, b = end + side;
-      _positions
-        ..add(interpolate(_positions, a * 2, b * 2))
-        ..add(interpolate(_positions, a * 2 + 1, b * 2 + 1));
-      _heights.add(interpolate(_heights, a, b));
-      _depths.add(interpolate(_depths, a, b));
-      _colors.add(_colors[a]);
+      _appendVertex(
+        interpolate(_positions, a * 2, b * 2),
+        interpolate(_positions, a * 2 + 1, b * 2 + 1),
+        interpolate(_heights, a, b),
+        interpolate(_depths, a, b),
+        _colors[a],
+      );
     }
     return ring;
   }
 
   void _cap(int ring, {required bool start}) {
-    if (_deferOverviewFaces) {
+    if (_gpu case final gpu?) {
+      for (var side = 1; side < _sides - 1; side++) {
+        final b = ring + side, c = b + 1;
+        gpu.triangle(ring, start ? c : b, start ? b : c, _exterior);
+      }
+      return;
+    }
+    if (_captureOverview || _deferOverviewFaces) {
       _sections.add((
         first: ring,
         last: -1,
@@ -471,24 +632,24 @@ class _ExtrusionMesh {
   }
 
   void _face(int a, int b, int c, int d, double slope) {
-    final firstFacesView = _facesView(a, b, c);
-    if (d >= 0 && _facesView(a, c, d) != firstFacesView) {
-      // The two halves of a twisted quad can disagree near a steep join.
-      if (firstFacesView) {
-        _clipToSlab(a, b, c, -1, slope);
-      } else {
-        _clipToSlab(a, c, d, -1, slope);
-      }
-    } else if (firstFacesView) {
-      _clipToSlab(a, b, c, d, slope);
-    }
-  }
-
-  bool _facesView(int a, int b, int c) {
     final ax = _positions[2 * a], ay = _positions[2 * a + 1];
     final bx = _positions[2 * b], by = _positions[2 * b + 1];
     final cx = _positions[2 * c], cy = _positions[2 * c + 1];
-    return (bx - ax) * (cy - ay) < (by - ay) * (cx - ax);
+    final firstFacesView = (bx - ax) * (cy - ay) < (by - ay) * (cx - ax);
+    if (d >= 0) {
+      final dx = _positions[2 * d], dy = _positions[2 * d + 1];
+      final secondFacesView = (cx - ax) * (dy - ay) < (cy - ay) * (dx - ax);
+      if (firstFacesView != secondFacesView) {
+        // The two halves of a twisted quad can disagree near a steep join.
+        if (firstFacesView) {
+          _clipToSlab(a, b, c, -1, slope);
+        } else {
+          _clipToSlab(a, c, d, -1, slope);
+        }
+        return;
+      }
+    }
+    if (firstFacesView) _clipToSlab(a, b, c, d, slope);
   }
 
   void _clipToSlab(int a, int b, int c, int d, double slope) {
@@ -732,21 +893,20 @@ class _ExtrusionMesh {
   int _clipVertex(int from, int to, double fraction, double edge, bool byZ) {
     double blend(List<double> values, int first, int last) =>
         values[first] + (values[last] - values[first]) * fraction;
-    final vertex = _heights.length;
+    final vertex = _vertexCount;
     final x = byZ ? blend(_positions, from * 2, to * 2) : edge;
     final y = blend(_positions, from * 2 + 1, to * 2 + 1);
-    _positions
-      ..add(x)
-      ..add(y);
-    _heights.add(byZ ? edge : blend(_heights, from, to));
-    _depths.add(blend(_depths, from, to));
     final a = _colors[from], b = _colors[to];
     int channel(int shift) {
       final start = (a >> shift) & 255, end = (b >> shift) & 255;
       return (start + (end - start) * fraction).round() << shift;
     }
 
-    _colors.add(
+    _appendVertex(
+      x,
+      y,
+      byZ ? edge : blend(_heights, from, to),
+      blend(_depths, from, to),
       a == b ? a : channel(24) | channel(16) | channel(8) | channel(0),
     );
     return vertex;
@@ -768,29 +928,26 @@ class _ExtrusionMesh {
       return;
     }
     final count = d < 0 ? 3 : 4;
-    final averageDepth =
-        (_depths[a] + _depths[b] + _depths[c] + (d < 0 ? 0 : _depths[d])) /
-        count;
-    final averageX =
-        (_positions[2 * a] +
-            _positions[2 * b] +
-            _positions[2 * c] +
-            (d < 0 ? 0 : _positions[2 * d])) /
-        count;
-    // Sample depth at the same projected X for every surface in this strip.
-    // Comparing staggered face centers directly can reverse parallel roads.
-    // Keep the sample on the original face: extrapolating short curved
-    // surfaces to a distant strip center can place them in front of a wall.
-    final sampleX = ((column + .5) * _columnWidth).clamp(minX, maxX);
-    final minDepth = math.min(
-      math.min(_depths[a], _depths[b]),
-      math.min(_depths[c], d < 0 ? _depths[c] : _depths[d]),
-    );
-    final maxDepth = math.max(
-      math.max(_depths[a], _depths[b]),
-      math.max(_depths[c], d < 0 ? _depths[c] : _depths[d]),
-    );
-    final sampledDepth = averageDepth + (sampleX - averageX) * slope;
+    final da = _depths[a], db = _depths[b], dc = _depths[c];
+    final dd = d < 0 ? 0.0 : _depths[d];
+    final averageDepth = (da + db + dc + dd) / count;
+    var sampledDepth = averageDepth;
+    if (slope != 0) {
+      final averageX =
+          (_positions[2 * a] +
+              _positions[2 * b] +
+              _positions[2 * c] +
+              (d < 0 ? 0 : _positions[2 * d])) /
+          count;
+      // Sample depth at the same projected X for every surface in this strip.
+      // Comparing staggered face centers directly can reverse parallel roads.
+      // Keep the sample on the original face: extrapolating short curved
+      // surfaces to a distant strip center can place them in front of a wall.
+      final sampleX = ((column + .5) * _columnWidth).clamp(minX, maxX);
+      sampledDepth = averageDepth + (sampleX - averageX) * slope;
+    }
+    final minDepth = math.min(math.min(da, db), math.min(dc, d < 0 ? dc : dd));
+    final maxDepth = math.max(math.max(da, db), math.max(dc, d < 0 ? dc : dd));
     _faces.add((
       band: _faceBand,
       column: column,
@@ -838,7 +995,7 @@ class _ExtrusionMesh {
   }
 
   List<_Polygon>? _orderOverview() {
-    final originalVertices = _heights.length;
+    final originalVertices = _vertexCount;
     final angle = math.atan2(2 * _directionXY, _directionX - _directionY) / 2;
     final cos = math.cos(angle), sin = math.sin(angle);
     _emitSections(whole: true);
@@ -858,8 +1015,7 @@ class _ExtrusionMesh {
       if (!split) break;
     }
     _faces.clear();
-    _positions.length = originalVertices * 2;
-    _heights.length = _depths.length = _colors.length = originalVertices;
+    _vertexCount = originalVertices;
     return null;
   }
 
@@ -912,24 +1068,32 @@ class _ExtrusionMesh {
       _clear();
       return;
     }
-    if (_heights.length <= _maxIndexedVertices) {
-      final indices = Uint16List(faces.length * 6);
+    if (_vertexCount <= _maxIndexedVertices) {
+      final indexCount = faces.length * 6;
+      if (_drawIndices.length < indexCount) {
+        _drawIndices = Uint16List(indexCount);
+      }
       var i = 0;
       for (final face in faces) {
-        indices[i++] = face.a;
-        indices[i++] = face.b;
-        indices[i++] = face.c;
+        _drawIndices[i++] = face.a;
+        _drawIndices[i++] = face.b;
+        _drawIndices[i++] = face.c;
         if (face.d >= 0) {
-          indices[i++] = face.a;
-          indices[i++] = face.c;
-          indices[i++] = face.d;
+          _drawIndices[i++] = face.a;
+          _drawIndices[i++] = face.c;
+          _drawIndices[i++] = face.d;
         }
       }
+      final positionCount = _vertexCount * 2;
+      if (_drawPositions.length < positionCount) {
+        _drawPositions = Float32List(positionCount);
+      }
+      _drawPositions.setRange(0, positionCount, _positions);
       _drawVertices(
         canvas,
-        Float32List.fromList(_positions),
-        Int32List.fromList(_colors),
-        indices: Uint16List.sublistView(indices, 0, i),
+        Float32List.sublistView(_drawPositions, 0, positionCount),
+        Int32List.sublistView(_colors, 0, _vertexCount),
+        indices: Uint16List.sublistView(_drawIndices, 0, i),
       );
     } else {
       // Large individual layers can exceed the 16-bit index range. Stream
@@ -974,10 +1138,7 @@ class _ExtrusionMesh {
   }
 
   void _clear() {
-    _positions.clear();
-    _heights.clear();
-    _depths.clear();
-    _colors.clear();
+    _vertexCount = 0;
     _faces.clear();
     _flatRoofs.clear();
     _exteriorRoofs.clear();
@@ -985,7 +1146,7 @@ class _ExtrusionMesh {
     _directionX = _directionY = _directionXY = 0;
   }
 
-  static void _drawVertices(
+  void _drawVertices(
     Canvas canvas,
     Float32List positions,
     Int32List colors, {
@@ -997,7 +1158,7 @@ class _ExtrusionMesh {
       colors: colors,
       indices: indices,
     );
-    canvas.drawVertices(vertices, BlendMode.dst, Paint());
+    canvas.drawVertices(vertices, BlendMode.dst, _vertexPaint);
     vertices.dispose();
   }
 }

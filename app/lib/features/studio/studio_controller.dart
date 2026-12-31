@@ -5794,12 +5794,4 @@ Float32List _merge(List<SceneObject> objects) {
   return out;
 }
 
-Future<Toolpath> _parsePreviewFile(String path) async {
-  final file = File(path);
-  if (await file.length() > 96 * 1024 * 1024) {
-    throw const FormatException('The toolpath preview exceeds 96 MB.');
-  }
-  return Toolpath.fromJson(
-    jsonDecode(await file.readAsString()) as Map<String, dynamic>,
-  );
-}
+Toolpath _parsePreviewFile(String path) => Toolpath.readFile(path);

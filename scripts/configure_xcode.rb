@@ -6,7 +6,7 @@ engine_exports, tls_exports = ffi_exports.partition { |name| name.start_with?('_
 project = Xcodeproj::Project.open(File.join(root, 'app/ios/Runner.xcodeproj'))
 runner = project.targets.find { |t| t.name == 'Runner' }
 group = project.main_group.find_subpath('Runner', false)
-['MetalViewport.swift', 'TransformGizmo.swift', 'CutPlaneGizmo.swift', 'CutConnectorGizmo.swift', 'MobileServices.swift', 'CameraViewport.swift'].each do |name|
+['MetalViewport.swift', 'ToolpathGPU.swift', 'TransformGizmo.swift', 'CutPlaneGizmo.swift', 'CutConnectorGizmo.swift', 'MobileServices.swift', 'CameraViewport.swift'].each do |name|
   ref = group.files.find { |f| f.path == name } || group.new_file(name)
   runner.source_build_phase.add_file_reference(ref, true)
 end

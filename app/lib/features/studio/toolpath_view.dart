@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -5,6 +6,7 @@ import 'package:plate_studio/l10n/strings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'studio_icon.dart' show studioAccent, studioMutedText;
 import '../../domain/multicolor.dart';
 import '../../domain/layer_events.dart';
@@ -15,13 +17,19 @@ import 'layer_events_editor.dart';
 
 part 'toolpath_mesh.dart';
 part 'toolpath_face_order.dart';
+part 'toolpath_overview_cache.dart';
+part 'toolpath_gpu.dart';
 
 typedef _PreviewDetail = ({double zoom, int column, int row});
+typedef _PreviewCamera = ({double yaw, double pitch});
 typedef _SlopedRoad = ({int layer, double base, double top});
 typedef _SpatialLayer = ({
   List<List<double>> moves,
   bool longRoads,
   double shallowStripWidth,
+  double minWidth,
+  Rect? bounds,
+  bool level,
 });
 
 double _layerHeight(Toolpath path, int layer) {
@@ -71,8 +79,18 @@ _SpatialLayer _spatialLayer(ToolpathLayer layer) {
 
   final spatialMoves = compacted ?? moves;
   var longRoads = 0, shortRoads = 0, veryShortRoads = 0;
+  var minWidth = double.infinity;
+  var minX = double.infinity, minY = double.infinity;
+  var maxX = double.negativeInfinity, maxY = double.negativeInfinity;
+  var level = true;
   for (final move in spatialMoves) {
     if (move[7] < 0) continue;
+    minWidth = math.min(minWidth, move[6]);
+    minX = math.min(minX, math.min(move[0], move[3]));
+    maxX = math.max(maxX, math.max(move[0], move[3]));
+    minY = math.min(minY, math.min(move[1], move[4]));
+    maxY = math.max(maxY, math.max(move[1], move[4]));
+    level = level && _isLevelRoad(move, layer.z);
     final dx = move[3] - move[0], dy = move[4] - move[1];
     final lengthSquared = dx * dx + dy * dy;
     // Whole-face ordering pays off on groups of roads spanning several
@@ -90,6 +108,9 @@ _SpatialLayer _spatialLayer(ToolpathLayer layer) {
         : shortRoads >= 8
         ? 2
         : 8,
+    minWidth: minWidth,
+    bounds: minX.isFinite ? Rect.fromLTRB(minX, minY, maxX, maxY) : null,
+    level: level,
   );
 }
 
@@ -104,50 +125,31 @@ class _ToolpathViewState extends State<ToolpathView> {
   static const initialYaw = .55, initialPitch = .65;
   static const minScale = .5, maxScale = 12.0;
   bool travel = false, spatial = true;
-  double yaw = initialYaw, pitch = initialPitch;
+  final _camera = ValueNotifier<_PreviewCamera>((
+    yaw: initialYaw,
+    pitch: initialPitch,
+  ));
   String colorMode = 'Line type';
   Toolpath? _lastToolpath;
   List<int> _usedExtruders = const [];
-  double _widestExtrusion = 0;
-  Map<List<double>, _SlopedRoad> _slopedRoads = const {};
-  List<_SpatialLayer> _spatialLayers = const [];
+  _CpuToolpathGeometry? _cpuGeometry;
+  final _overviewCache = _OverviewCache();
   final transform = TransformationController();
   final _detail = ValueNotifier<_PreviewDetail>((zoom: 1.0, column: 0, row: 0));
   final _middleMouseGesture = EagerGestureRecognizer();
   int? _middleMousePointer;
   Matrix4? _pointerSignalTransform;
 
-  void _measureExtrusions(Toolpath p) {
+  void _inspectExtruders(Toolpath p) {
     final seen = <int>{};
-    final sloped = Map<List<double>, _SlopedRoad>.identity();
-    var widest = 0.0;
-    for (var i = 0; i < p.layers.length; i++) {
-      final layer = p.layers[i];
-      final thickness = _layerHeight(p, i);
+    for (final layer in p.layers) {
       for (final seg in layer.segments) {
-        if (seg[7] < 0) continue;
-        if (seen.length < 16) seen.add(seg[8].toInt());
-        widest = math.max(widest, seg[6]);
-        if (_isLevelRoad(seg, layer.z)) continue;
-        // A ramp or an off-height road can occupy more than its source layer.
-        // Bound its slanted cross-section before assigning it to drawing slabs.
-        final height = _ExtrusionMesh.roadHeight(thickness, seg[6]);
-        final dz = (seg[5] - seg[2]).abs();
-        final dx = seg[3] - seg[0], dy = seg[4] - seg[1];
-        final length = math.sqrt(dx * dx + dy * dy + dz * dz);
-        final tilt = length < 1e-8 ? 0 : dz / length;
-        final margin = math.max(0.0, seg[6] - height) * tilt / 2;
-        sloped[seg] = (
-          layer: i,
-          base: math.min(seg[2], seg[5]) - height - margin,
-          top: math.max(seg[2], seg[5]) + margin,
-        );
+        if (seg[7] >= 0) seen.add(seg[8].toInt());
+        if (seen.length >= 16) break;
       }
+      if (seen.length >= 16) break;
     }
     _usedExtruders = seen.toList()..sort();
-    _widestExtrusion = widest;
-    _slopedRoads = sloped;
-    _spatialLayers = p.layers.map(_spatialLayer).toList();
   }
 
   void _startMousePan(PointerDownEvent event) {
@@ -203,10 +205,14 @@ class _ToolpathViewState extends State<ToolpathView> {
       return;
     }
     if (spatial && details.pointerCount == 1) {
-      setState(() {
-        yaw += details.focalPointDelta.dx * .008;
-        pitch = (pitch + details.focalPointDelta.dy * .008).clamp(.05, 1.55);
-      });
+      final camera = _camera.value;
+      _camera.value = (
+        yaw: camera.yaw + details.focalPointDelta.dx * .008,
+        pitch: (camera.pitch + details.focalPointDelta.dy * .008).clamp(
+          .05,
+          1.55,
+        ),
+      );
     }
   }
 
@@ -233,7 +239,9 @@ class _ToolpathViewState extends State<ToolpathView> {
   void dispose() {
     _middleMouseGesture.dispose();
     transform.dispose();
+    _camera.dispose();
     _detail.dispose();
+    _overviewCache.clear();
     super.dispose();
   }
 
@@ -243,8 +251,8 @@ class _ToolpathViewState extends State<ToolpathView> {
     if (p == null || p.layers.isEmpty) {
       _lastToolpath = null;
       _usedExtruders = const [];
-      _slopedRoads = const {};
-      _spatialLayers = const [];
+      _cpuGeometry = null;
+      _overviewCache.clear();
       _middleMousePointer = null;
       return Center(
         child: SingleChildScrollView(
@@ -294,7 +302,9 @@ class _ToolpathViewState extends State<ToolpathView> {
     }
     if (!identical(p, _lastToolpath)) {
       _lastToolpath = p;
-      _measureExtrusions(p);
+      _overviewCache.clear();
+      _cpuGeometry = _CpuToolpathGeometry(p);
+      _inspectExtruders(p);
       if (_usedExtruders.length > 1 ||
           c.layerEvents.any((event) => event.color != null)) {
         colorMode = 'Filament';
@@ -394,8 +404,7 @@ class _ToolpathViewState extends State<ToolpathView> {
                 tooltip: context.tr('Reset view'),
                 onPressed: () => setState(() {
                   spatial = true;
-                  yaw = initialYaw;
-                  pitch = initialPitch;
+                  _camera.value = (yaw: initialYaw, pitch: initialPitch);
                   transform.value = Matrix4.identity();
                 }),
                 icon: const Icon(Icons.center_focus_strong),
@@ -456,15 +465,13 @@ class _ToolpathViewState extends State<ToolpathView> {
                       travel,
                       colorMode,
                       spatial,
-                      yaw,
-                      pitch,
+                      _camera,
                       c.printer.localBedShape,
                       c.printer.originX,
                       c.printer.originY,
                       _detail,
-                      _widestExtrusion,
-                      _slopedRoads,
-                      _spatialLayers,
+                      _cpuGeometry!,
+                      _overviewCache,
                       c.plates.length,
                       c.activePlate,
                       c.filamentColors,
@@ -492,20 +499,25 @@ class _ToolpathViewState extends State<ToolpathView> {
                                 }
                               }
                             : null,
-                        child: InteractiveViewer(
-                          transformationController: transform,
-                          panEnabled: !spatial,
-                          boundaryMargin: spatial
-                              ? EdgeInsets.zero
-                              : const EdgeInsets.all(160),
-                          onInteractionStart: _startInteraction,
-                          onInteractionUpdate: _updateInteraction,
-                          minScale: minScale,
-                          maxScale: maxScale,
-                          child: RepaintBoundary(
-                            child: CustomPaint(
-                              size: constraints.biggest,
-                              painter: painter,
+                        child: _GpuViewport(
+                          painter: painter,
+                          size: constraints.biggest,
+                          transform: transform,
+                          viewer: (underlay) => InteractiveViewer(
+                            transformationController: transform,
+                            panEnabled: !spatial,
+                            boundaryMargin: spatial
+                                ? EdgeInsets.zero
+                                : const EdgeInsets.all(160),
+                            onInteractionStart: _startInteraction,
+                            onInteractionUpdate: _updateInteraction,
+                            minScale: minScale,
+                            maxScale: maxScale,
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                size: constraints.biggest,
+                                painter: underlay,
+                              ),
                             ),
                           ),
                         ),
@@ -586,6 +598,44 @@ class _ToolpathViewState extends State<ToolpathView> {
   }
 }
 
+// Keep CPU-only compaction and ramp bookkeeping lazy so opening a large
+// preview on a supported renderer does not build the same mesh twice.
+class _CpuToolpathGeometry {
+  _CpuToolpathGeometry(this.path);
+
+  final Toolpath path;
+  bool _prepared = false;
+  double widestExtrusion = 0;
+  final slopedRoads = Map<List<double>, _SlopedRoad>.identity();
+  List<_SpatialLayer> spatialLayers = const [];
+
+  void prepare() {
+    if (_prepared) return;
+    for (var i = 0; i < path.layers.length; i++) {
+      final layer = path.layers[i];
+      final thickness = _layerHeight(path, i);
+      for (final seg in layer.segments) {
+        if (seg[7] < 0) continue;
+        widestExtrusion = math.max(widestExtrusion, seg[6]);
+        if (_isLevelRoad(seg, layer.z)) continue;
+        final height = _ExtrusionMesh.roadHeight(thickness, seg[6]);
+        final dz = (seg[5] - seg[2]).abs();
+        final dx = seg[3] - seg[0], dy = seg[4] - seg[1];
+        final length = math.sqrt(dx * dx + dy * dy + dz * dz);
+        final tilt = length < 1e-8 ? 0 : dz / length;
+        final margin = math.max(0.0, seg[6] - height) * tilt / 2;
+        slopedRoads[seg] = (
+          layer: i,
+          base: math.min(seg[2], seg[5]) - height - margin,
+          top: math.max(seg[2], seg[5]) + margin,
+        );
+      }
+    }
+    spatialLayers = path.layers.map(_spatialLayer).toList();
+    _prepared = true;
+  }
+}
+
 class _Paths extends CustomPainter {
   static const _spatialScale = .8;
   final Toolpath path;
@@ -595,12 +645,13 @@ class _Paths extends CustomPainter {
   final List<Color> filamentColors;
   final List<LayerEvent> layerEvents;
   final bool travel, spatial;
-  final double yaw, pitch;
+  final ValueListenable<_PreviewCamera> camera;
+  double get yaw => camera.value.yaw;
+  double get pitch => camera.value.pitch;
   final String mode;
   final ValueListenable<_PreviewDetail> detail;
-  final double widestExtrusion;
-  final Map<List<double>, _SlopedRoad> slopedRoads;
-  final List<_SpatialLayer> spatialLayers;
+  final _CpuToolpathGeometry cpuGeometry;
+  final _OverviewCache overviewCache;
   _Paths(
     this.path,
     this.firstLayer,
@@ -610,20 +661,18 @@ class _Paths extends CustomPainter {
     this.travel,
     this.mode,
     this.spatial,
-    this.yaw,
-    this.pitch,
+    this.camera,
     this.bedShape,
     this.originX,
     this.originY,
     this.detail,
-    this.widestExtrusion,
-    this.slopedRoads,
-    this.spatialLayers, [
+    this.cpuGeometry,
+    this.overviewCache, [
     this.plateCount = 1,
     this.activePlate = 0,
     this.filamentColors = const [],
     this.layerEvents = const [],
-  ]) : super(repaint: detail);
+  ]) : super(repaint: Listenable.merge([detail, if (spatial) camera]));
   static const colors = [
     Color(0xfff4a340),
     Color(0xffffd04d),
@@ -639,7 +688,15 @@ class _Paths extends CustomPainter {
     (i) => HSVColor.fromAHSV(1, 240 - (i / 15) * 240, .8, .95).toColor(),
   );
 
-  (int, Color) _style(List<double> v, Color? changedColor) {
+  (int, Color) _style(List<double> v, Color? changedColor) =>
+      _styleFor(v, changedColor, mode, filamentColors);
+
+  static (int, Color) _styleFor(
+    List<double> v,
+    Color? changedColor,
+    String mode,
+    List<Color> filamentColors,
+  ) {
     final kind = v[7];
     if (kind < 0) return (100, const Color(0xff60656d));
     if (mode == 'Filament') {
@@ -712,7 +769,9 @@ class _Paths extends CustomPainter {
   }
 
   @override
-  void paint(Canvas canvas, Size size) {
+  void paint(Canvas canvas, Size size) => _paint(canvas, size);
+
+  void _paint(Canvas canvas, Size size, {bool bedsOnly = false}) {
     final lay = _layout(size);
     final s = lay.s;
     if (s <= 0) return;
@@ -765,6 +824,8 @@ class _Paths extends CustomPainter {
       canvas.drawPath(bed, borderPaint);
     }
 
+    if (bedsOnly) return;
+
     final activeOff = PlateLayout.plateOffset(
       activePlate,
       plateCount,
@@ -804,6 +865,10 @@ class _Paths extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     if (spatial) {
+      cpuGeometry.prepare();
+      final widestExtrusion = cpuGeometry.widestExtrusion;
+      final slopedRoads = cpuGeometry.slopedRoads;
+      final spatialLayers = cpuGeometry.spatialLayers;
       final origin = projectWithOffset(-originX, -originY, 0, adx, ady);
       final cell = _ExtrusionMesh.viewportCell / zoom;
       // Each detail bucket already uses the smallest possible zoom. Include
@@ -818,6 +883,13 @@ class _Paths extends CustomPainter {
       final detailSize = zoom >= 2 ? 2.5 : 4.0;
       final canUseDetail = widestExtrusion * s3 * zoom >= detailSize;
       final mesh = _ExtrusionMesh(origin, s3, cosY, sinY, sinP, cosP, region);
+      overviewCache.prepare(
+        path,
+        firstLayer,
+        mode,
+        filamentColors,
+        layerEvents,
+      );
       final layers = <ui.Picture>[];
       final travelBatches = <int, _StrokeBatch>{};
       final enterSlab = <int, List<MapEntry<List<double>, _SlopedRoad>>>{};
@@ -883,9 +955,31 @@ class _Paths extends CustomPainter {
           level: current.z,
           layerHeight: height,
         );
-        for (final move in geometry.moves) {
+        final contained =
+            geometry.level &&
+            geometry.bounds != null &&
+            mesh.containsLevelBounds(geometry.bounds!, current.z);
+        final cacheable =
+            !canUseDetail &&
+            contained &&
+            activeSlopedRoads.isEmpty &&
+            overviewMinWidth <= geometry.minWidth;
+        final cached = cacheable ? overviewCache.layers[i] : null;
+        final capture =
+            cacheable &&
+            cached == null &&
+            overviewCache.canCapture(geometry.moves.length);
+        if (cached != null) {
+          mesh.replayOverview(cached);
+        } else if (capture) {
+          mesh.beginOverviewCapture();
+        }
+        final moves = cached != null && !travel
+            ? const <List<double>>[]
+            : geometry.moves;
+        for (final move in moves) {
           if (move[7] < 0) {
-            mesh.finishRoad();
+            if (cached == null) mesh.finishRoad();
             if (travel) {
               final width = math.max(.65, move[6] * s);
               final batch = travelBatches.putIfAbsent(
@@ -898,8 +992,10 @@ class _Paths extends CustomPainter {
             }
             continue;
           }
-          if (slopedRoads.containsKey(move) ||
-              !mesh.intersectsViewport(move, height, overviewMinWidth)) {
+          if (cached != null) continue;
+          if ((!geometry.level && slopedRoads.containsKey(move)) ||
+              (!contained &&
+                  !mesh.intersectsViewport(move, height, overviewMinWidth))) {
             mesh.finishRoad();
             continue;
           }
@@ -913,6 +1009,11 @@ class _Paths extends CustomPainter {
           );
         }
         mesh.finishRoad();
+        if (capture) {
+          final recorded = mesh.finishOverviewCapture();
+          overviewCache.store(i, recorded);
+          mesh.replayOverview(recorded);
+        }
         if (activeSlopedRoads.isNotEmpty) {
           final base = i == firstLayer
               ? double.negativeInfinity
@@ -1011,22 +1112,24 @@ class _Paths extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _Paths old) =>
-      old.spatial != spatial ||
-      old.yaw != yaw ||
-      old.pitch != pitch ||
+      _bedsChanged(old) ||
       old.path != path ||
       old.firstLayer != firstLayer ||
       old.layer != layer ||
-      old.plateCount != plateCount ||
-      old.activePlate != activePlate ||
       old.travel != travel ||
       old.mode != mode ||
-      old.width != width ||
-      old.depth != depth ||
       old.originX != originX ||
       old.originY != originY ||
       !listEquals(old.filamentColors, filamentColors) ||
-      !listEquals(old.layerEvents, layerEvents) ||
+      !listEquals(old.layerEvents, layerEvents);
+
+  bool _bedsChanged(_Paths old) =>
+      old.spatial != spatial ||
+      old.camera != camera ||
+      old.plateCount != plateCount ||
+      old.activePlate != activePlate ||
+      old.width != width ||
+      old.depth != depth ||
       old.bedShape.length != bedShape.length ||
       List.generate(
         bedShape.length,
