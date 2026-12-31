@@ -2,6 +2,12 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (25)
+
+On December 31, 2026, App Store Connect showed **Testing** for build 25 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled.
+
+Build 25 uses Metal to draw the 3D toolpath preview and optional travel moves. The preview JSON limit has increased from 96 MiB to 256 MiB. Slice a complex model, rotate and zoom at a shallow angle, toggle **Travel moves** and adjust the layer range. Check that closed walls hide infill and that openings and layer cuts reveal it. Physical iPad performance testing is pending. [Build 25 changes and testing guide](releases/0.4.2.md#build-25-on-ipad-and-android)
+
 ## Local-capable iPad build 0.4.2 (24)
 
 On December 30, 2026, App Store Connect showed **Testing** for build 24 in the existing [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH) group. Automatic tester notifications were enabled.
