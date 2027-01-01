@@ -8,9 +8,9 @@ Open the link on your iPad to install the beta or update an existing copy. No em
 
 A free Flutter app for **11-inch and 13-inch Apple Silicon iPads (iPadOS 18 or later)** and **64-bit ARM Android tablets (Android 8.0 / API 26 or later)**.
 
-**[Download Mobile Slicer 0.4.2 (26) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-26/Mobile-Slicer-0.4.2-26-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-26)
+**[Download Mobile Slicer 0.4.2 (27) for Android](https://github.com/SvenCarstensen/Mobile-Slicer/releases/download/v0.4.2-27/Mobile-Slicer-0.4.2-27-arm64-v8a.apk)** · [Release notes and SHA-256 checksum](https://github.com/SvenCarstensen/Mobile-Slicer/releases/tag/v0.4.2-27)
 
-Build 26 doubles the toolpath preview file limit from **256 MiB to 512 MiB**. To try it, slice a large plate directly on your tablet and open **Preview → 3D**. The three-million-segment limit still applies. [Build 26 changes and testing guide](docs/releases/0.4.2.md#build-26-on-ipad-and-android)
+Build 27 keeps larger toolpath previews on the GPU with a **256 MiB geometry limit**. Rotate or zoom in **Preview → 3D** to try the adaptive resolution. Pause to see the full detail again. [Build 27 changes and Benchy testing guide](docs/releases/0.4.2.md#build-27-on-ipad-and-android)
 
 In **Prepare**, drag with two fingers to pan between print plates. Pinch or spread to zoom around the midpoint between your fingers.
 
