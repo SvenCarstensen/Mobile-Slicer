@@ -22,6 +22,8 @@ internal object ToolpathVulkan {
     external fun nativeDraw(
         handle: Long,
         surface: Surface,
+        width: Int,
+        height: Int,
         transform: FloatArray,
         first: Int,
         count: Int,

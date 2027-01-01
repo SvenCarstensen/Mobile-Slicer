@@ -17,7 +17,7 @@ namespace {
 constexpr char kTag[] = "ToolpathVulkan";
 constexpr uint32_t kMaxSide = 4096;
 constexpr uint64_t kMaxPixels = 8ull * 1024 * 1024;
-constexpr uint64_t kMaxMeshBytes = 128ull * 1024 * 1024;
+constexpr uint64_t kMaxMeshBytes = 256ull * 1024 * 1024;
 constexpr uint32_t kMaxSwapchainImages = 16;
 constexpr uint64_t kFrameTimeout = 2'000'000'000ull;
 constexpr uint32_t kVertexBytes = 16;
@@ -143,9 +143,9 @@ public:
         return true;
     }
 
-    bool draw(JNIEnv* env, jobject javaSurface, jfloatArray transform, jint first, jint count,
+    bool draw(JNIEnv* env, jobject javaSurface, VkExtent2D size, jfloatArray transform, jint first, jint count,
               jint travelFirst, jint travelInstances, float travelScale, float travelMinWidth) {
-        if (!javaSurface || !transform || env->GetArrayLength(transform) != 16 ||
+        if (!javaSurface || !validExtent(size) || !transform || env->GetArrayLength(transform) != 16 ||
             !meshUploaded || first < 0 || count < 0 || first > indexCount - count ||
             travelFirst < 0 || travelInstances < 0 || travelFirst > travelCount - travelInstances) {
             return false;
@@ -157,6 +157,12 @@ public:
         constants.travelScale = travelScale;
         constants.travelMinWidth = travelMinWidth;
 
+        if (requestedExtent.width != size.width || requestedExtent.height != size.height) {
+            // A resized SurfaceTexture can retain the same native window. Retire only
+            // the old window and swapchain, keeping the device and uploaded mesh.
+            releaseWindow();
+            requestedExtent = size;
+        }
         if (!ensureWindow(env, javaSurface) || !waitForFrame()) return false;
         // A producer can be resized or replaced while rendering. Retry with a
         // fresh surface or swapchain once before reporting a failed frame.
@@ -535,6 +541,7 @@ private:
             extent = caps.currentExtent;
         }
         if (!validExtent(extent) ||
+            extent.width != requestedExtent.width || extent.height != requestedExtent.height ||
             extent.width > deviceProperties.limits.maxFramebufferWidth ||
             extent.height > deviceProperties.limits.maxFramebufferHeight ||
             extent.width > deviceProperties.limits.maxImageDimension2D ||
@@ -813,13 +820,14 @@ Java_de_appcreation_mobileslicer_ToolpathVulkan_nativeUpload(JNIEnv* env, jobjec
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_de_appcreation_mobileslicer_ToolpathVulkan_nativeDraw(JNIEnv* env, jobject, jlong handle, jobject surface,
-                                                           jfloatArray transform, jint first, jint count,
-                                                           jint travelFirst, jint travelCount,
+                                                           jint width, jint height, jfloatArray transform,
+                                                           jint first, jint count, jint travelFirst, jint travelCount,
                                                            jfloat travelScale, jfloat travelMinWidth) {
     auto* renderer = rendererFor(handle);
     if (!renderer) return JNI_FALSE;
     try {
-        return renderer->draw(env, surface, transform, first, count, travelFirst, travelCount,
+        const VkExtent2D size{static_cast<uint32_t>(width), static_cast<uint32_t>(height)};
+        return renderer->draw(env, surface, size, transform, first, count, travelFirst, travelCount,
                               travelScale, travelMinWidth) ? JNI_TRUE : JNI_FALSE;
     } catch (const std::bad_alloc&) {
         renderer->releaseWindow();

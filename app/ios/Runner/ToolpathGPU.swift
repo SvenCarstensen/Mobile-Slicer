@@ -1,12 +1,11 @@
 import CoreVideo
 import Flutter
 import Metal
+import UIKit
 
 /// Renders toolpaths into IOSurface-backed textures consumed directly by Flutter.
 final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
-    private static let maximumDimension = 4096
-    private static let maximumPixels = 8 * 1024 * 1024
-    private static let maximumMeshBytes = 128 * 1024 * 1024
+    private static let maximumMeshBytes = 256 * 1024 * 1024
     private static let maximumSurfaces = 4
 
     private weak var registry: FlutterTextureRegistry?
@@ -14,12 +13,28 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
     private var surfaces: [Int64: ToolpathGPUSurface] = [:]
     private var creating = 0
     private var detached = false
+    private var renderingSuspended = false
     // Only the worker accesses the lazily initialized Metal context.
     private var context: ToolpathGPUContext?
 
-    private init(registry: FlutterTextureRegistry) {
+    init(registry: FlutterTextureRegistry) {
         self.registry = registry
         super.init()
+        renderingSuspended = UIApplication.shared.applicationState != .active
+        NotificationCenter.default.addObserver(self, selector: #selector(suspendRendering(_:)),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(resumeRendering(_:)),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @objc private func suspendRendering(_ notification: Notification) {
+        renderingSuspended = true
+        for surface in surfaces.values { surface.setRenderingSuspended(true) }
+    }
+
+    @objc private func resumeRendering(_ notification: Notification) {
+        renderingSuspended = false
+        for surface in surfaces.values { surface.setRenderingSuspended(false) }
     }
 
     static func register(with registrar: FlutterPluginRegistrar) {
@@ -33,13 +48,12 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
         let arguments = call.arguments as? [String: Any] ?? [:]
         switch call.method {
         case "create":
-            guard !detached, let width = arguments["width"] as? Int, let height = arguments["height"] as? Int,
-                  width > 0, height > 0, width <= Self.maximumDimension, height <= Self.maximumDimension,
-                  width * height <= Self.maximumPixels, surfaces.count + creating < Self.maximumSurfaces else {
+            guard !detached, let size = ToolpathGPUSize(arguments: arguments),
+                  surfaces.count + creating < Self.maximumSurfaces else {
                 result(nil)
                 return
             }
-            create(width: width, height: height, result: result)
+            create(size: size, result: result)
         case "upload":
             let travels = arguments["travels"] as? FlutterStandardTypedData
             let travelData = travels?.data ?? Data()
@@ -57,7 +71,9 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
             }
             surface.upload(vertices: vertices.data, indices: indices.data, travels: travelData, result: result)
         case "render":
-            guard let surface = surface(for: arguments),
+            let size = ToolpathGPUSize(arguments: arguments)
+            guard (arguments["width"] == nil && arguments["height"] == nil) || size != nil,
+                  let surface = surface(for: arguments),
                   let transform = arguments["transform"] as? FlutterStandardTypedData, transform.type == .float32,
                   transform.data.count == 64,
                   let first = arguments["first"] as? Int, let count = arguments["count"] as? Int,
@@ -65,7 +81,7 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
                 result(false)
                 return
             }
-            surface.render(transform: transform.data, first: first, count: count, travel: travel, result: result)
+            surface.render(transform: transform.data, first: first, count: count, travel: travel, size: size, result: result)
         case "dispose":
             if let id = arguments["id"] as? Int64, let surface = surfaces.removeValue(forKey: id) {
                 surface.close()
@@ -79,6 +95,7 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
 
     func detachFromEngine(for registrar: FlutterPluginRegistrar) {
         detached = true
+        NotificationCenter.default.removeObserver(self)
         for (id, surface) in surfaces {
             surface.close()
             registry?.unregisterTexture(id)
@@ -92,7 +109,7 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
         return surfaces[id]
     }
 
-    private func create(width: Int, height: Int, result: @escaping FlutterResult) {
+    private func create(size: ToolpathGPUSize, result: @escaping FlutterResult) {
         creating += 1
         worker.async { [weak self] in
             guard let self else {
@@ -101,7 +118,7 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
             }
             if self.context == nil { self.context = ToolpathGPUContext() }
             let surface = self.context.flatMap {
-                ToolpathGPUSurface(context: $0, worker: self.worker, width: width, height: height)
+                ToolpathGPUSurface(context: $0, worker: self.worker, size: size)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { result(nil); return }
@@ -110,6 +127,7 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
                     result(nil)
                     return
                 }
+                surface.setRenderingSuspended(self.renderingSuspended)
                 let id = registry.register(surface)
                 // Flutter can assign zero to the first texture in an engine.
                 guard id >= 0 else { result(nil); return }
@@ -118,6 +136,29 @@ final class ToolpathGPUPlugin: NSObject, FlutterPlugin {
                 result(id)
             }
         }
+    }
+}
+
+private struct ToolpathGPUSize: Equatable {
+    private static let maximumDimension = 4096
+    private static let maximumPixels = 8 * 1024 * 1024
+    let width: Int
+    let height: Int
+
+    init?(arguments: [String: Any]) {
+        guard let width = Self.dimension(arguments["width"]),
+              let height = Self.dimension(arguments["height"]),
+              width * height <= Self.maximumPixels else { return nil }
+        self.width = width
+        self.height = height
+    }
+
+    private static func dimension(_ value: Any?) -> Int? {
+        // Flutter encodes integer dimensions as NSNumber. Exclude booleans and floating-point values.
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !["f", "d"].contains(String(cString: number.objCType)),
+              let dimension = number as? Int, dimension > 0, dimension <= maximumDimension else { return nil }
+        return dimension
     }
 }
 
@@ -325,49 +366,25 @@ private struct ToolpathGPUMesh {
     }
 }
 
-private final class ToolpathGPUSurface: NSObject, FlutterTexture {
-    private struct Frame {
-        let transform: Data
-        let first: Int
-        let count: Int
-        let travel: ToolpathGPUTravelRange
-        let generation: Int
-        let result: FlutterResult?
-    }
+/// Size-dependent resources owned exclusively by the render worker.
+private struct ToolpathGPURenderTarget {
+    let size: ToolpathGPUSize
+    let pool: CVPixelBufferPool
+    let cache: CVMetalTextureCache
+    let depth: MTLTexture
 
-    private let context: ToolpathGPUContext
-    private let worker: DispatchQueue
-    private let pool: CVPixelBufferPool
-    private let cache: CVMetalTextureCache
-    private let depth: MTLTexture
-    private let width: Int
-    private let height: Int
-    // The raster thread may retain the last completed pixel buffer at any time.
-    private let pixelLock = NSLock()
-    private var publishedPixelBuffer: CVPixelBuffer?
-    // All remaining mutable state is confined to the platform (main) thread.
-    var frameAvailable: (() -> Void)?
-    private var mesh: ToolpathGPUMesh?
-    private var uploadResult: FlutterResult?
-    private var generation = 0
-    private var hasPublishedFrame = false
-    private var firstFrameResult: FlutterResult?
-    private var active: Frame?
-    private var pending: Frame?
-    private var closed = false
-
-    init?(context: ToolpathGPUContext, worker: DispatchQueue, width: Int, height: Int) {
+    init?(device: MTLDevice, size: ToolpathGPUSize) {
         let attributes: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: width,
-            kCVPixelBufferHeightKey as String: height,
+            kCVPixelBufferWidthKey as String: size.width,
+            kCVPixelBufferHeightKey as String: size.height,
             kCVPixelBufferMetalCompatibilityKey as String: true,
             kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
         ]
         var pool: CVPixelBufferPool?
         var cache: CVMetalTextureCache?
         let depthDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .depth32Float,
-                                                                         width: width, height: height, mipmapped: false)
+                                                                         width: size.width, height: size.height, mipmapped: false)
         depthDescriptor.usage = .renderTarget
         #if targetEnvironment(simulator)
         depthDescriptor.storageMode = .private
@@ -375,15 +392,56 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
         depthDescriptor.storageMode = .memoryless
         #endif
         guard CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool) == kCVReturnSuccess,
-              CVMetalTextureCacheCreate(nil, nil, context.device, nil, &cache) == kCVReturnSuccess,
-              let pool, let cache, let depth = context.device.makeTexture(descriptor: depthDescriptor) else { return nil }
-        self.context = context
-        self.worker = worker
+              CVMetalTextureCacheCreate(nil, nil, device, nil, &cache) == kCVReturnSuccess,
+              let pool, let cache, let depth = device.makeTexture(descriptor: depthDescriptor) else { return nil }
+        self.size = size
         self.pool = pool
         self.cache = cache
         self.depth = depth
-        self.width = width
-        self.height = height
+    }
+}
+
+private final class ToolpathGPUSurface: NSObject, FlutterTexture {
+    private struct Frame {
+        let transform: Data
+        let first: Int
+        let count: Int
+        let travel: ToolpathGPUTravelRange
+        let size: ToolpathGPUSize
+        let generation: Int
+        let result: FlutterResult?
+    }
+
+    private let context: ToolpathGPUContext
+    private let worker: DispatchQueue
+    // Only the worker accesses the current target. In-flight and published buffers retain their IOSurfaces.
+    private var target: ToolpathGPURenderTarget?
+    // The raster thread may retain the last completed pixel buffer at any time.
+    private let pixelLock = NSLock()
+    private var publishedPixelBuffer: CVPixelBuffer?
+    // Synchronize lifecycle transitions with command submission on the worker.
+    private let submissionLock = NSLock()
+    private var renderingSuspended = false
+    private var closed = false
+    // All remaining mutable state is confined to the platform (main) thread.
+    var frameAvailable: (() -> Void)?
+    private var requestedSize: ToolpathGPUSize
+    private var mesh: ToolpathGPUMesh?
+    private var uploadResult: FlutterResult?
+    private var generation = 0
+    private var hasPublishedFrame = false
+    private var firstFrameResult: FlutterResult?
+    private var active: Frame?
+    private var pending: Frame?
+    private var suspensionGeneration = 0
+    private var activeSuspensionGeneration = 0
+
+    init?(context: ToolpathGPUContext, worker: DispatchQueue, size: ToolpathGPUSize) {
+        guard let target = ToolpathGPURenderTarget(device: context.device, size: size) else { return nil }
+        self.context = context
+        self.worker = worker
+        self.target = target
+        self.requestedSize = size
         super.init()
     }
 
@@ -402,28 +460,37 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
     func upload(vertices: Data, indices: Data, travels: Data, result: @escaping FlutterResult) {
         guard !closed, uploadResult == nil else { result(false); return }
         uploadResult = result
+        // A replacement upload invalidates the previous geometry. Release its
+        // buffers before allocating the next mesh. Active commands keep their
+        // own references until completion.
+        generation += 1
+        mesh = nil
+        hasPublishedFrame = false
+        let first = firstFrameResult
+        let waiting = pending?.result
+        firstFrameResult = nil
+        pending = nil
+        first?(false)
+        waiting?(false)
         worker.async { [weak self] in
             guard let self else { return }
+            self.submissionLock.lock()
+            let closed = self.closed
+            self.submissionLock.unlock()
+            guard !closed else { return }
             let uploaded = ToolpathGPUMesh(device: self.context.device, vertices: vertices, indices: indices, travels: travels)
             DispatchQueue.main.async { [weak self] in
                 guard let self, let result = self.uploadResult else { return }
                 self.uploadResult = nil
-                if let uploaded {
-                    self.generation += 1
-                    self.mesh = uploaded
-                    self.hasPublishedFrame = false
-                    self.firstFrameResult?(false)
-                    self.firstFrameResult = nil
-                    self.pending?.result?(false)
-                    self.pending = nil
-                }
+                self.mesh = uploaded
                 result(uploaded != nil)
                 self.startNextFrame()
             }
         }
     }
 
-    func render(transform: Data, first: Int, count: Int, travel: ToolpathGPUTravelRange, result: @escaping FlutterResult) {
+    func render(transform: Data, first: Int, count: Int, travel: ToolpathGPUTravelRange,
+                size: ToolpathGPUSize?, result: @escaping FlutterResult) {
         guard !closed, uploadResult == nil, let mesh,
               first >= 0, first <= mesh.indexCount, count >= 0, count <= mesh.indexCount - first,
               first % 3 == 0, count % 3 == 0,
@@ -431,22 +498,26 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
               transform.withUnsafeBytes({ bytes in
                   (0..<16).allSatisfy { bytes.loadUnaligned(fromByteOffset: $0 * 4, as: Float.self).isFinite }
               }) else { result(false); return }
+        requestedSize = size ?? requestedSize
         var frameResult: FlutterResult? = result
         if !hasPublishedFrame && firstFrameResult == nil {
             // The first caller must see a completed frame, even when later requests coalesce.
             firstFrameResult = result
             frameResult = nil
         }
-        pending?.result?(true)
+        let previousResult = pending?.result
         pending = Frame(transform: transform, first: first, count: count, travel: travel,
-                        generation: generation, result: frameResult)
+                        size: requestedSize, generation: generation, result: frameResult)
+        previousResult?(true)
         startNextFrame()
     }
 
     private func startNextFrame() {
-        guard !closed, uploadResult == nil, active == nil, let frame = pending, let mesh else { return }
+        guard !closed, !renderingSuspended, uploadResult == nil, active == nil,
+              let frame = pending, let mesh else { return }
         pending = nil
         active = frame
+        activeSuspensionGeneration = suspensionGeneration
         worker.async { [weak self] in
             guard let self else { return }
             self.encodeFrame(mesh: mesh, frame: frame) { [weak self] pixelBuffer in
@@ -459,13 +530,25 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
         guard let frame = active else { return }
         active = nil
         if !closed && frame.generation == generation {
+            if pixelBuffer == nil && activeSuspensionGeneration != suspensionGeneration {
+                // Metal may reject work across a background transition. Retain the newest request
+                // and retry after activation instead of abandoning the resident mesh.
+                if pending == nil {
+                    pending = frame
+                } else {
+                    frame.result?(true)
+                }
+                startNextFrame()
+                return
+            }
+            let firstFrameResult = self.firstFrameResult
+            self.firstFrameResult = nil
             if let pixelBuffer {
                 publish(pixelBuffer)
                 hasPublishedFrame = true
                 frameAvailable?()
             }
             firstFrameResult?(pixelBuffer != nil)
-            firstFrameResult = nil
             frame.result?(pixelBuffer != nil)
         } else {
             frame.result?(false)
@@ -473,29 +556,55 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
         startNextFrame()
     }
 
+    func setRenderingSuspended(_ suspended: Bool) {
+        submissionLock.lock()
+        let changed = renderingSuspended != suspended
+        renderingSuspended = suspended
+        submissionLock.unlock()
+        if changed && suspended { suspensionGeneration += 1 }
+        if !suspended { startNextFrame() }
+    }
+
     func close() {
+        submissionLock.lock()
         closed = true
+        submissionLock.unlock()
         frameAvailable = nil
-        uploadResult?(false)
+        let callbacks = [uploadResult, firstFrameResult, active?.result, pending?.result]
         uploadResult = nil
-        firstFrameResult?(false)
         firstFrameResult = nil
-        active?.result?(false)
         active = nil
-        pending?.result?(false)
         pending = nil
         mesh = nil
         publish(nil)
+        worker.async { self.target = nil }
+        for callback in callbacks { callback?(false) }
+    }
+
+    private func canSubmit() -> Bool {
+        submissionLock.lock()
+        defer { submissionLock.unlock() }
+        return !closed && !renderingSuspended
     }
 
     private func encodeFrame(mesh: ToolpathGPUMesh, frame: Frame,
                              retries: Int = 4, completion: @escaping (CVPixelBuffer?) -> Void) {
+        guard canSubmit() else { completion(nil); return }
+        if target?.size != frame.size {
+            guard let resized = ToolpathGPURenderTarget(device: context.device, size: frame.size) else {
+                completion(nil)
+                return
+            }
+            target = resized
+        }
+        guard let target else { completion(nil); return }
+        let width = target.size.width, height = target.size.height
         // Never overwrite a buffer held by Flutter. The pool bounds the number of IOSurfaces.
         let attributes = [kCVPixelBufferPoolAllocationThresholdKey as String: 4] as CFDictionary
         var pixelBuffer: CVPixelBuffer?
-        let allocation = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, attributes, &pixelBuffer)
+        let allocation = CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, target.pool, attributes, &pixelBuffer)
         if allocation == kCVReturnWouldExceedAllocationThreshold && retries > 0 {
-            CVMetalTextureCacheFlush(cache, 0)
+            CVMetalTextureCacheFlush(target.cache, 0)
             worker.asyncAfter(deadline: .now() + .milliseconds(8)) {
                 self.encodeFrame(mesh: mesh, frame: frame, retries: retries - 1, completion: completion)
             }
@@ -503,7 +612,7 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
         }
         guard allocation == kCVReturnSuccess, let pixelBuffer else { completion(nil); return }
         var metalTexture: CVMetalTexture?
-        guard CVMetalTextureCacheCreateTextureFromImage(nil, cache, pixelBuffer, nil,
+        guard CVMetalTextureCacheCreateTextureFromImage(nil, target.cache, pixelBuffer, nil,
                                                         .bgra8Unorm, width, height, 0, &metalTexture) == kCVReturnSuccess,
               let metalTexture, let color = CVMetalTextureGetTexture(metalTexture),
               let command = context.queue.makeCommandBuffer() else { completion(nil); return }
@@ -512,7 +621,7 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.depthAttachment.texture = depth
+        pass.depthAttachment.texture = target.depth
         pass.depthAttachment.loadAction = frame.count > 0 ? .clear : .dontCare
         pass.depthAttachment.storeAction = .dontCare
         pass.depthAttachment.clearDepth = 1
@@ -542,12 +651,19 @@ private final class ToolpathGPUSurface: NSObject, FlutterTexture {
                                    instanceCount: frame.travel.count)
         }
         encoder.endEncoding()
+        submissionLock.lock()
+        guard !closed && !renderingSuspended else {
+            submissionLock.unlock()
+            completion(nil)
+            return
+        }
         command.addCompletedHandler { command in
-            // Keep the CoreVideo wrapper and IOSurface alive until Metal finishes writing.
-            withExtendedLifetime(metalTexture) {
+            // Keep the target and CoreVideo wrapper alive until Metal finishes writing.
+            withExtendedLifetime((target, metalTexture)) {
                 completion(command.status == .completed ? pixelBuffer : nil)
             }
         }
         command.commit()
+        submissionLock.unlock()
     }
 }

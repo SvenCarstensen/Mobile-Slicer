@@ -49,16 +49,17 @@ class ToolpathGpu(
         val session = sessions[id]
         when (call.method) {
             "create" -> {
-                val width = arguments?.get("width") as? Int
-                val height = arguments?.get("height") as? Int
-                if (width == null || height == null ||
-                    width !in 1..MAX_SIDE || height !in 1..MAX_SIDE ||
-                    width.toLong() * height > MAX_PIXELS || sessions.size + closingSessions >= MAX_SESSIONS
-                ) {
+                val size = parseSize(arguments)
+                if (size == null || sessions.size + closingSessions >= MAX_SESSIONS) {
                     result.success(null)
                 } else {
-                    create(width, height, result)
+                    create(size, result)
                 }
+            }
+            "meshBudget" -> {
+                val runtime = Runtime.getRuntime()
+                val available = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+                result.success((available - 32L * 1024 * 1024).coerceIn(0L, MAX_MESH_BYTES))
             }
             "upload" -> {
                 val vertices = arguments?.get("vertices") as? ByteArray
@@ -85,7 +86,12 @@ class ToolpathGpu(
                 val travelCount = (arguments?.get("travelCount") ?: 0) as? Int
                 val travelScale = (arguments?.get("travelScale") ?: 0.0) as? Double
                 val travelMinWidth = (arguments?.get("travelMinWidth") ?: 0.0) as? Double
-                if (session == null || transform == null || transform.size != 16 ||
+                val size = if (arguments?.containsKey("width") == true || arguments?.containsKey("height") == true) {
+                    parseSize(arguments)
+                } else {
+                    session?.requestedSize
+                }
+                if (session == null || size == null || transform == null || transform.size != 16 ||
                     !transform.all { it.isFinite() } || first == null || count == null ||
                     first % 3 != 0 || count % 3 != 0 ||
                     travelFirst == null || travelCount == null ||
@@ -99,7 +105,7 @@ class ToolpathGpu(
                     session.render(
                         Frame(
                             transform, first, count, travelFirst, travelCount,
-                            travelScale.toFloat(), travelMinWidth.toFloat(),
+                            travelScale.toFloat(), travelMinWidth.toFloat(), size,
                         ),
                         result,
                     )
@@ -113,14 +119,26 @@ class ToolpathGpu(
         }
     }
 
-    private fun create(width: Int, height: Int, result: MethodChannel.Result) {
+    private data class Size(val width: Int, val height: Int)
+
+    private fun parseSize(arguments: Map<*, *>?): Size? {
+        val width = arguments?.get("width") as? Int ?: return null
+        val height = arguments["height"] as? Int ?: return null
+        return if (width in 1..MAX_SIDE && height in 1..MAX_SIDE && width.toLong() * height <= MAX_PIXELS) {
+            Size(width, height)
+        } else {
+            null
+        }
+    }
+
+    private fun create(size: Size, result: MethodChannel.Result) {
         var producer: TextureRegistry.SurfaceProducer? = null
         try {
             // Preview textures must retain the most recent image when the app is backgrounded.
             producer = textures.createSurfaceProducer(TextureRegistry.SurfaceLifecycle.manual)
-            producer.setSize(width, height)
+            producer.setSize(size.width, size.height)
             val surface = producer.surface
-            val session = Session(producer, width, height)
+            val session = Session(producer, size)
             producer.setCallback(session)
             sessions[producer.id()] = session
             session.initialize(surface, result)
@@ -159,22 +177,23 @@ class ToolpathGpu(
         val travelCount: Int,
         val travelScale: Float,
         val travelMinWidth: Float,
+        val size: Size,
     )
 
     private data class RenderRequest(
         val frame: Frame,
-        val surface: Surface,
         val generation: Int,
-        val result: MethodChannel.Result?,
+        val results: List<MethodChannel.Result>,
     )
 
     // Session state lives on the platform thread. The renderer is owned by the GPU worker.
     private inner class Session(
         private val producer: TextureRegistry.SurfaceProducer,
-        width: Int,
-        height: Int,
+        initialSize: Size,
     ) : TextureRegistry.SurfaceProducer.Callback {
-        private val renderer = ToolpathRenderer(width, height)
+        private val renderer = ToolpathRenderer(initialSize.width, initialSize.height)
+        var requestedSize = initialSize
+            private set
         @Volatile private var closed = false
         private var initialized = false
         private var surfaceAvailable = true
@@ -182,12 +201,9 @@ class ToolpathGpu(
         private var travelInstanceCount = 0
         private var uploading = false
         private var generation = 0
-        private var frameReady = false
-        private var renderFailed = false
         private var rendering = false
         private var pending: RenderRequest? = null
         private var lastFrame: Frame? = null
-        private val firstFrameWaiters = mutableListOf<MethodChannel.Result>()
 
         fun initialize(surface: Surface, result: MethodChannel.Result) {
             worker.post {
@@ -219,7 +235,6 @@ class ToolpathGpu(
             val count = indices.size
             val instances = (travels?.size ?: 0) / TRAVEL_FLOATS
             generation++
-            frameReady = false
             lastFrame = null
             cancelPending()
             worker.post {
@@ -229,7 +244,6 @@ class ToolpathGpu(
                     queuedMeshBytes -= bytes
                     meshIndexCount = if (success) count else null
                     travelInstanceCount = if (success) instances else 0
-                    renderFailed = !success
                     result.success(!closed && success)
                 }
             }
@@ -237,7 +251,7 @@ class ToolpathGpu(
 
         fun render(frame: Frame, result: MethodChannel.Result?) {
             val size = meshIndexCount
-            if (closed || !initialized || !surfaceAvailable || uploading || renderFailed ||
+            if (closed || !initialized || !surfaceAvailable || uploading ||
                 size == null || frame.first < 0 || frame.count < 0 || frame.first > size - frame.count ||
                 frame.travelFirst < 0 || frame.travelCount < 0 ||
                 frame.travelFirst > travelInstanceCount - frame.travelCount
@@ -245,34 +259,17 @@ class ToolpathGpu(
                 result?.success(false)
                 return
             }
-            val surface = try {
-                producer.surface
-            } catch (error: RuntimeException) {
-                Log.w(TAG, "Could not obtain toolpath surface", error)
-                result?.success(false)
-                return
-            } catch (error: OutOfMemoryError) {
-                Log.w(TAG, "Could not allocate toolpath surface", error)
-                result?.success(false)
+            // Coalesce the latest pose and dimensions before acquiring a surface. Complete
+            // superseded requests when the coalesced frame has actually been presented.
+            val waiters = pending?.results.orEmpty()
+            if (result != null && waiters.size >= MAX_RENDER_WAITERS) {
+                result.success(false)
                 return
             }
-            val request = RenderRequest(frame, surface, generation, result)
+            val request = RenderRequest(frame, generation, waiters + listOfNotNull(result))
+            requestedSize = frame.size
             lastFrame = frame
             if (rendering) {
-                // Keep one latest camera/range request while an actual frame is in flight.
-                val superseded = pending?.result
-                if (superseded != null) {
-                    if (frameReady) {
-                        superseded.success(true)
-                    } else {
-                        // Before the first swap, never report that the texture is ready.
-                        if (firstFrameWaiters.size == MAX_FIRST_FRAME_WAITERS) {
-                            result?.success(false)
-                            return
-                        }
-                        firstFrameWaiters.add(superseded)
-                    }
-                }
                 pending = request
             } else {
                 draw(request)
@@ -281,42 +278,48 @@ class ToolpathGpu(
 
         private fun draw(request: RenderRequest) {
             rendering = true
+            val frame = request.frame
+            // SurfaceProducer is owned by the platform thread. Resize it only between
+            // actual draws so an in-flight swap cannot race a camera-driven size change.
+            val surface = try {
+                if (producer.width != frame.size.width || producer.height != frame.size.height) {
+                    producer.setSize(frame.size.width, frame.size.height)
+                }
+                producer.surface
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Could not obtain toolpath surface", error)
+                null
+            } catch (error: OutOfMemoryError) {
+                Log.w(TAG, "Could not allocate toolpath surface", error)
+                null
+            }
+            if (surface == null || closed || !surfaceAvailable || request.generation != generation) {
+                completeDraw(request, false)
+                return
+            }
             worker.post {
-                val frame = request.frame
                 val success = !closed && renderer.draw(
-                    request.surface, frame.transform, frame.first, frame.count,
+                    surface, frame.size.width, frame.size.height, frame.transform, frame.first, frame.count,
                     frame.travelFirst, frame.travelCount, frame.travelScale, frame.travelMinWidth,
                 )
-                main.post {
-                    rendering = false
-                    val isCurrent = !closed && request.generation == generation
-                    request.result?.success(!closed && success)
-                    if (isCurrent) {
-                        frameReady = success
-                        renderFailed = !success
-                        firstFrameWaiters.forEach { it.success(success) }
-                        firstFrameWaiters.clear()
-                        val next = pending
-                        pending = null
-                        if (success && next != null) {
-                            draw(next)
-                        } else {
-                            next?.result?.success(false)
-                        }
-                    } else {
-                        val next = pending
-                        pending = null
-                        if (!closed && next != null) draw(next)
-                    }
-                }
+                main.post { completeDraw(request, success) }
             }
+        }
+
+        private fun completeDraw(request: RenderRequest, success: Boolean) {
+            rendering = false
+            val presented = !closed && surfaceAvailable && request.generation == generation && success
+            request.results.forEach { it.success(presented) }
+            val next = pending
+            pending = null
+            if (!closed && surfaceAvailable && next != null) draw(next)
+            else next?.results?.forEach { it.success(false) }
         }
 
         override fun onSurfaceCleanup() {
             if (closed) return
             surfaceAvailable = false
             generation++
-            frameReady = false
             cancelPending()
             worker.post { renderer.releaseWindow() }
         }
@@ -324,15 +327,12 @@ class ToolpathGpu(
         override fun onSurfaceAvailable() {
             if (closed) return
             surfaceAvailable = true
-            renderFailed = false
             lastFrame?.let { render(it, null) }
         }
 
         private fun cancelPending() {
-            pending?.result?.success(false)
+            pending?.results?.forEach { it.success(false) }
             pending = null
-            firstFrameWaiters.forEach { it.success(false) }
-            firstFrameWaiters.clear()
         }
 
         fun close() {
@@ -356,13 +356,13 @@ class ToolpathGpu(
         const val MAX_SIDE = 4096
         const val MAX_SESSIONS = 4
         const val MAX_PIXELS = 8L * 1024 * 1024
-        const val MAX_MESH_BYTES = 128L * 1024 * 1024
-        const val MAX_FIRST_FRAME_WAITERS = 32
+        const val MAX_MESH_BYTES = 256L * 1024 * 1024
+        const val MAX_RENDER_WAITERS = 32
     }
 }
 
 /** Selects a GPU backend on the worker without retaining the uploaded mesh arrays. */
-private class ToolpathRenderer(private val width: Int, private val height: Int) {
+private class ToolpathRenderer(private var width: Int, private var height: Int) {
     private var vulkanHandle = 0L
     private var egl: ToolpathEglRenderer? = null
     private var surface: Surface? = null
@@ -417,6 +417,8 @@ private class ToolpathRenderer(private val width: Int, private val height: Int) 
 
     fun draw(
         surface: Surface,
+        width: Int,
+        height: Int,
         transform: FloatArray,
         first: Int,
         count: Int,
@@ -426,17 +428,19 @@ private class ToolpathRenderer(private val width: Int, private val height: Int) 
         travelMinWidth: Float,
     ): Boolean {
         this.surface = surface
+        this.width = width
+        this.height = height
         if (vulkanHandle != 0L) {
             // Mesh data is resident on the GPU. Flutter's CPU preview handles render failures.
             return vulkanCall("render", false) {
                 ToolpathVulkan.nativeDraw(
-                    vulkanHandle, surface, transform, first, count,
+                    vulkanHandle, surface, width, height, transform, first, count,
                     travelFirst, travelCount, travelScale, travelMinWidth,
                 )
             }
         }
         return egl?.draw(
-            surface, transform, first, count, travelFirst, travelCount, travelScale, travelMinWidth,
+            surface, width, height, transform, first, count, travelFirst, travelCount, travelScale, travelMinWidth,
         ) == true
     }
 
@@ -513,7 +517,7 @@ private class ToolpathRenderer(private val width: Int, private val height: Int) 
 }
 
 /** An EGL ES 3.0 renderer. All calls are made from the same GPU worker thread. */
-private class ToolpathEglRenderer(private val width: Int, private val height: Int) {
+private class ToolpathEglRenderer(private var width: Int, private var height: Int) {
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var displayInitialized = false
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
@@ -526,6 +530,7 @@ private class ToolpathEglRenderer(private val width: Int, private val height: In
     private var transformUniform = -1
     private var travelProgram = 0
     private var travelTransformUniform = -1
+    private var viewportUniform = -1
     private var travelScaleUniform = -1
     private var travelMinWidthUniform = -1
     private val buffers = IntArray(3)
@@ -572,7 +577,7 @@ private class ToolpathEglRenderer(private val width: Int, private val height: In
         check(transformUniform >= 0)
         travelProgram = createProgram(TRAVEL_VERTEX_SHADER, TRAVEL_FRAGMENT_SHADER)
         travelTransformUniform = GLES30.glGetUniformLocation(travelProgram, "uTransform")
-        val viewportUniform = GLES30.glGetUniformLocation(travelProgram, "uViewport")
+        viewportUniform = GLES30.glGetUniformLocation(travelProgram, "uViewport")
         travelScaleUniform = GLES30.glGetUniformLocation(travelProgram, "uScale")
         travelMinWidthUniform = GLES30.glGetUniformLocation(travelProgram, "uMinWidth")
         check(travelTransformUniform >= 0 && viewportUniform >= 0 &&
@@ -654,6 +659,17 @@ private class ToolpathEglRenderer(private val width: Int, private val height: In
             checkEgl(window != EGL14.EGL_NO_SURFACE, "eglCreateWindowSurface")
             nativeWindow = surface
             makeCurrent(window)
+            // Confirm the window really has the requested physical pixel size.
+            // A smaller viewport alone would still require full-size color and depth buffers.
+            val dimension = IntArray(1)
+            val correctSize = EGL14.eglQuerySurface(display, window, EGL14.EGL_WIDTH, dimension, 0) &&
+                dimension[0] == width &&
+                EGL14.eglQuerySurface(display, window, EGL14.EGL_HEIGHT, dimension, 0) &&
+                dimension[0] == height
+            if (!correctSize) {
+                releaseWindow()
+                error("Unexpected toolpath surface size")
+            }
             // Flutter drives frame pacing. Keep the producer free to deliver the newest camera pose.
             if (!EGL14.eglSwapInterval(display, 0)) EGL14.eglGetError()
         } else {
@@ -714,6 +730,8 @@ private class ToolpathEglRenderer(private val width: Int, private val height: In
 
     fun draw(
         surface: Surface,
+        width: Int,
+        height: Int,
         transform: FloatArray,
         first: Int,
         count: Int,
@@ -725,7 +743,15 @@ private class ToolpathEglRenderer(private val width: Int, private val height: In
         val size = requireNotNull(indexCount)
         check(first >= 0 && count >= 0 && first <= size - count)
         check(travelFirst >= 0 && travelCount >= 0 && travelFirst <= travelInstanceCount - travelCount)
+        if (this.width != width || this.height != height) {
+            // Recreate only the EGL window surface. Its context, programs and mesh
+            // buffers are kept resident even on SurfaceTexture-based devices.
+            releaseWindow()
+            this.width = width
+            this.height = height
+        }
         makeWindowCurrent(surface)
+        GLES30.glViewport(0, 0, width, height)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         if (count > 0) {
             GLES30.glUniformMatrix4fv(transformUniform, 1, false, transform, 0)
@@ -734,6 +760,7 @@ private class ToolpathEglRenderer(private val width: Int, private val height: In
         if (travelCount > 0) {
             GLES30.glUseProgram(travelProgram)
             GLES30.glUniformMatrix4fv(travelTransformUniform, 1, false, transform, 0)
+            GLES30.glUniform2f(viewportUniform, width.toFloat(), height.toFloat())
             GLES30.glUniform1f(travelScaleUniform, travelScale)
             GLES30.glUniform1f(travelMinWidthUniform, travelMinWidth)
             GLES30.glBindVertexArray(vaos[1])

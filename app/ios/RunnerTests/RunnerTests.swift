@@ -1242,3 +1242,149 @@ extension RunnerTests {
     }
   }
 }
+
+private final class ToolpathTextureRegistry: NSObject, FlutterTextureRegistry {
+  var texture: FlutterTexture?
+  var registrations = 0
+  var publications = 0
+  var unregistered: [Int64] = []
+
+  func register(_ texture: FlutterTexture) -> Int64 {
+    registrations += 1
+    self.texture = texture
+    return 0
+  }
+
+  func textureFrameAvailable(_ textureId: Int64) {
+    XCTAssertEqual(textureId, 0)
+    publications += 1
+  }
+
+  func unregisterTexture(_ textureId: Int64) {
+    unregistered.append(textureId)
+    texture = nil
+  }
+}
+
+extension RunnerTests {
+  func testToolpathGPUChangesPhysicalPixelSizeWithoutReplacingTheTextureOrMesh() throws {
+    try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil, "Metal is required for texture readback")
+    let registry = ToolpathTextureRegistry()
+    let plugin = ToolpathGPUPlugin(registry: registry)
+    // Drive lifecycle phases directly so the test is independent of its host window state.
+    plugin.perform(NSSelectorFromString("resumeRendering:"), with: Notification(name: UIApplication.didBecomeActiveNotification))
+    func invoke(_ method: String, _ arguments: [String: Any]) -> Any? {
+      let completed = expectation(description: method)
+      var response: Any?
+      plugin.handle(FlutterMethodCall(methodName: method, arguments: arguments)) {
+        response = $0
+        completed.fulfill()
+      }
+      wait(for: [completed], timeout: 10)
+      return response
+    }
+    let id = try XCTUnwrap(invoke("create", ["width": 320, "height": 240]) as? Int64)
+    defer { _ = invoke("dispose", ["id": id]) }
+    let texture = try XCTUnwrap(registry.texture)
+    var vertices = Data()
+    let positions: [[Float]] = [[-0.75, -0.75, 0.5], [0.75, -0.75, 0.5], [0, 0.75, 0.5]]
+    for position in positions {
+      vertices.append(position.withUnsafeBytes { Data($0) })
+      vertices.append(contentsOf: [240, 16, 8, 255])
+    }
+    let indices: [Int32] = [0, 1, 2]
+    let travels: [Float] = [-0.75, 0.5, 0.5, 0.75, 0.5, 0.5, 0]
+    XCTAssertEqual(invoke("upload", [
+      "id": id, "vertices": FlutterStandardTypedData(bytes: vertices),
+      "indices": FlutterStandardTypedData(int32: indices.withUnsafeBytes { Data($0) }),
+      "travels": FlutterStandardTypedData(float32: travels.withUnsafeBytes { Data($0) }),
+    ]) as? Bool, true)
+    let transform: [Float] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    let legacy: [String: Any] = [
+      "id": id, "transform": FlutterStandardTypedData(float32: transform.withUnsafeBytes { Data($0) }),
+      "first": 0, "count": 3, "travelFirst": 0, "travelCount": 1,
+      "travelScale": 1.0, "travelMinWidth": 8.0,
+    ]
+    func frame(width: Int, height: Int, travelWidth: Double) -> [String: Any] {
+      legacy.merging(["width": width, "height": height, "travelMinWidth": travelWidth]) { _, new in new }
+    }
+    func readback(_ width: Int, _ height: Int) throws -> CVPixelBuffer {
+      let buffer = try XCTUnwrap(texture.copyPixelBuffer()?.takeRetainedValue())
+      XCTAssertEqual(CVPixelBufferGetWidth(buffer), width)
+      XCTAssertEqual(CVPixelBufferGetHeight(buffer), height)
+      return buffer
+    }
+    func pixel(_ buffer: CVPixelBuffer, x: Int, y: Int) throws -> [UInt8] {
+      guard x >= 0, x < CVPixelBufferGetWidth(buffer), y >= 0, y < CVPixelBufferGetHeight(buffer) else {
+        XCTFail("Readback pixel is outside the actual render target")
+        return []
+      }
+      XCTAssertEqual(CVPixelBufferLockBaseAddress(buffer, .readOnly), kCVReturnSuccess)
+      defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+      let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(buffer))
+      let address = base.advanced(by: y * CVPixelBufferGetBytesPerRow(buffer) + x * 4)
+      return Array(UnsafeRawBufferPointer(start: address, count: 4))
+    }
+
+    XCTAssertEqual(invoke("render", legacy) as? Bool, true)
+    let full = try readback(320, 240)
+    XCTAssertEqual(try pixel(full, x: 160, y: 120), [8, 16, 240, 255])
+    XCTAssertEqual(try pixel(full, x: 250, y: 62), [109, 101, 96, 255])
+    XCTAssertEqual(try pixel(full, x: 250, y: 66), [0, 0, 0, 0])
+
+    // The existing IOSurface must remain valid while Flutter is holding it across a resize.
+    XCTAssertEqual(invoke("render", frame(width: 160, height: 120, travelWidth: 4)) as? Bool, true)
+    let reduced = try readback(160, 120)
+    XCTAssertEqual(try pixel(reduced, x: 80, y: 60), [8, 16, 240, 255])
+    XCTAssertEqual(try pixel(reduced, x: 125, y: 30), [109, 101, 96, 255])
+    XCTAssertEqual(try pixel(reduced, x: 125, y: 33), [0, 0, 0, 0])
+    XCTAssertEqual(try pixel(full, x: 160, y: 120), [8, 16, 240, 255])
+
+    XCTAssertEqual(invoke("render", frame(width: 240, height: 320, travelWidth: 8)) as? Bool, true)
+    _ = try readback(240, 320)
+    XCTAssertEqual(invoke("render", legacy) as? Bool, true)
+    _ = try readback(240, 320)
+    let invalidSizes: [[String: Any]] = [
+      ["width": 120], ["height": 120], ["width": 0, "height": 120],
+      ["width": 4097, "height": 120], ["width": 4096, "height": 4096],
+      ["width": true, "height": 120], ["width": 1.25, "height": 120],
+    ]
+    let beforeInvalid = registry.publications
+    for size in invalidSizes {
+      XCTAssertEqual(invoke("render", legacy.merging(size) { _, new in new }) as? Bool, false)
+    }
+    XCTAssertEqual(registry.publications, beforeInvalid)
+    _ = try readback(240, 320)
+
+    plugin.perform(NSSelectorFromString("suspendRendering:"), with: Notification(name: UIApplication.willResignActiveNotification))
+    var coalesced: Bool?
+    var newest: Bool?
+    let completed = expectation(description: "latest render after activation")
+    plugin.handle(FlutterMethodCall(methodName: "render", arguments: frame(width: 160, height: 120, travelWidth: 4))) {
+      coalesced = $0 as? Bool
+    }
+    plugin.handle(FlutterMethodCall(methodName: "render", arguments: frame(width: 320, height: 240, travelWidth: 8))) {
+      newest = $0 as? Bool
+      completed.fulfill()
+    }
+    XCTAssertEqual(coalesced, true)
+    XCTAssertNil(newest)
+    _ = try readback(240, 320)
+    plugin.perform(NSSelectorFromString("resumeRendering:"), with: Notification(name: UIApplication.didBecomeActiveNotification))
+    wait(for: [completed], timeout: 10)
+    XCTAssertEqual(newest, true)
+    _ = try readback(320, 240)
+
+    plugin.perform(NSSelectorFromString("suspendRendering:"), with: Notification(name: UIApplication.willResignActiveNotification))
+    var disposed: Bool?
+    plugin.handle(FlutterMethodCall(methodName: "render", arguments: frame(width: 160, height: 120, travelWidth: 4))) {
+      disposed = $0 as? Bool
+    }
+    _ = invoke("dispose", ["id": id])
+    XCTAssertEqual(disposed, false)
+    XCTAssertNil(texture.copyPixelBuffer()?.takeRetainedValue())
+    plugin.perform(NSSelectorFromString("resumeRendering:"), with: Notification(name: UIApplication.didBecomeActiveNotification))
+    XCTAssertEqual(registry.registrations, 1)
+    XCTAssertEqual(registry.unregistered, [id])
+  }
+}

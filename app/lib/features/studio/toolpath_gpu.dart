@@ -9,6 +9,27 @@ typedef _GpuFrameRange = ({
   double travelMinWidth,
 });
 
+// Reserve the mesh payload once. Growing the default message buffer can
+// temporarily duplicate hundreds of MiB during a large upload.
+class _GpuMethodCodec extends StandardMethodCodec {
+  const _GpuMethodCodec();
+
+  @override
+  ByteData encodeMethodCall(MethodCall call) {
+    if (call.method != 'upload') return super.encodeMethodCall(call);
+    final args = call.arguments as Map;
+    // The small header includes the method, map keys, texture ID and padding.
+    final capacity = args.values.whereType<TypedData>().fold<int>(
+      256,
+      (total, data) => total + data.lengthInBytes,
+    );
+    final buffer = WriteBuffer(startCapacity: capacity);
+    messageCodec.writeValue(buffer, call.method);
+    messageCodec.writeValue(buffer, args);
+    return buffer.done();
+  }
+}
+
 // The texture occupies the untransformed viewport. InteractiveViewer still
 // owns gestures and the scene-to-viewport transformation of the build plates.
 class _GpuViewport extends StatefulWidget {
@@ -29,11 +50,18 @@ class _GpuViewport extends StatefulWidget {
 }
 
 class _GpuViewportState extends State<_GpuViewport> {
-  static const _channel = MethodChannel('plate_studio/toolpath_gpu');
+  static const _channel = MethodChannel(
+    'plate_studio/toolpath_gpu',
+    _GpuMethodCodec(),
+  );
   _GpuTarget? _target, _failed;
   _GpuGeometry? _cachedGeometry, _uploadedGeometry;
   _GpuMeshData? _mesh, _uploadedMesh;
-  (int, int)? _textureSize;
+  (int, int)? _lastRenderSize;
+  Timer? _settle;
+  int _slowFrames = 0;
+  static const _idleDelay = Duration(milliseconds: 160);
+  static const _frameBudget = Duration(microseconds: 16667);
   int? _textureId;
   bool _unsupported = false, _ready = false;
   bool _busy = false, _scheduled = false, _dirty = false;
@@ -43,8 +71,8 @@ class _GpuViewportState extends State<_GpuViewport> {
   @override
   void initState() {
     super.initState();
-    widget.transform.addListener(_request);
-    widget.painter.camera.addListener(_request);
+    widget.transform.addListener(_motion);
+    widget.painter.camera.addListener(_motion);
   }
 
   @override
@@ -57,14 +85,43 @@ class _GpuViewportState extends State<_GpuViewport> {
   void didUpdateWidget(covariant _GpuViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.transform != oldWidget.transform) {
-      oldWidget.transform.removeListener(_request);
-      widget.transform.addListener(_request);
+      oldWidget.transform.removeListener(_motion);
+      widget.transform.addListener(_motion);
     }
     if (widget.painter.camera != oldWidget.painter.camera) {
-      oldWidget.painter.camera.removeListener(_request);
-      widget.painter.camera.addListener(_request);
+      oldWidget.painter.camera.removeListener(_motion);
+      widget.painter.camera.addListener(_motion);
     }
     _syncTarget();
+  }
+
+  // Only actual camera changes lower resolution. A layer or color change
+  // should still draw at full quality when the camera is stationary.
+  void _motion() {
+    if (!_pending) return;
+    _settle?.cancel();
+    _settle = Timer(_idleDelay, () {
+      _stopMotion();
+      _request();
+    });
+    _request();
+  }
+
+  void _stopMotion() {
+    _settle?.cancel();
+    _settle = null;
+    _slowFrames = 0;
+  }
+
+  (int, int) _renderSize((int, int) full) {
+    if (_settle == null) return full;
+    // Keep the cheaper tier until idle to avoid reallocating targets on
+    // alternating fast and slow frames.
+    final quarters = _slowFrames >= 2 ? 2 : 3;
+    return (
+      math.max(1, full.$1 * quarters ~/ 4),
+      math.max(1, full.$2 * quarters ~/ 4),
+    );
   }
 
   void _syncTarget() {
@@ -112,6 +169,7 @@ class _GpuViewportState extends State<_GpuViewport> {
       );
     } else {
       _target = null;
+      _stopMotion();
     }
     if (_target != null || _textureId != null || _mesh != null) _request();
   }
@@ -128,7 +186,6 @@ class _GpuViewportState extends State<_GpuViewport> {
       _pending &&
       _ready &&
       _textureId != null &&
-      _textureSize == _target!.size &&
       (_uploadedGeometry?.matches(_target!.geometry) ?? false);
 
   // Coalesce all camera/gesture changes in a Flutter frame. The method
@@ -159,7 +216,7 @@ class _GpuViewportState extends State<_GpuViewport> {
   Future<void> _releaseTexture() async {
     final id = _textureId;
     _textureId = null;
-    _textureSize = null;
+    _lastRenderSize = null;
     _uploadedGeometry = null;
     _uploadedMesh = null;
     _lastProjection = null;
@@ -179,8 +236,6 @@ class _GpuViewportState extends State<_GpuViewport> {
         await _releaseTexture();
         return;
       }
-      if (_textureSize != target.size) await _releaseTexture();
-      if (!_isCurrent(target)) return;
       if (_textureId == null) {
         final id = await _channel.invokeMethod<int>('create', {
           'width': target.size.$1,
@@ -197,7 +252,6 @@ class _GpuViewportState extends State<_GpuViewport> {
           return;
         }
         _textureId = id;
-        _textureSize = target.size;
       }
       final needsUpload =
           !(_uploadedGeometry?.matches(target.geometry) ?? false);
@@ -219,6 +273,19 @@ class _GpuViewportState extends State<_GpuViewport> {
       final id = _textureId!;
       if (needsUpload) {
         final mesh = _mesh!;
+        if (defaultTargetPlatform == TargetPlatform.android) {
+          // StandardMessageCodec materializes all three arrays on the JVM
+          // heap before the native upload handler can reject a large mesh.
+          final budget = await _channel.invokeMethod<int>('meshBudget');
+          if (!_isCurrent(target)) return;
+          final bytes =
+              mesh.vertices!.lengthInBytes +
+              mesh.indices!.lengthInBytes +
+              mesh.travels!.lengthInBytes;
+          if (budget == null || bytes > budget) {
+            throw StateError('Insufficient memory for GPU mesh upload');
+          }
+        }
         _ready = false;
         _uploadedGeometry = null;
         _uploadedMesh = null;
@@ -250,9 +317,10 @@ class _GpuViewportState extends State<_GpuViewport> {
       final projection = mesh.projection(p, size, viewer, scale);
       final first = mesh.layerOffsets[p.firstLayer];
       final travelFirst = mesh.travelOffsets[p.firstLayer];
+      final renderSize = _renderSize(target.size);
       final textureRatio = math.min(
-        target.size.$1 / size.width,
-        target.size.$2 / size.height,
+        renderSize.$1 / size.width,
+        renderSize.$2 / size.height,
       );
       final strokeScale = viewer.getMaxScaleOnAxis() * textureRatio;
       final range = (
@@ -266,12 +334,17 @@ class _GpuViewportState extends State<_GpuViewport> {
         travelMinWidth: .65 * strokeScale,
       );
       if (_ready &&
+          _lastRenderSize == renderSize &&
           listEquals(_lastProjection, projection) &&
           _lastRange == range) {
         return;
       }
+      final interactive = _settle != null;
+      final latency = Stopwatch()..start();
       final rendered = await _channel.invokeMethod<bool>('render', {
         'id': id,
+        'width': renderSize.$1,
+        'height': renderSize.$2,
         'transform': projection,
         'first': range.first,
         'count': range.count,
@@ -280,10 +353,18 @@ class _GpuViewportState extends State<_GpuViewport> {
         'travelScale': range.travelScale,
         'travelMinWidth': range.travelMinWidth,
       });
+      latency.stop();
       if (rendered != true) throw StateError('GPU mesh rendering failed');
-      if (!_isCurrent(target)) return;
+      if (!mounted || _textureId != id) return;
+      // Remember even a superseded frame. If the view changed twice while
+      // rendering, the next request must compare against the real surface.
+      _lastRenderSize = renderSize;
       _lastProjection = projection;
       _lastRange = range;
+      if (!_isCurrent(target)) return;
+      if (interactive && _settle != null && _slowFrames < 2) {
+        _slowFrames = latency.elapsed > _frameBudget ? _slowFrames + 1 : 0;
+      }
       if (!_ready) setState(() => _ready = true);
     } catch (error) {
       if (target != null && _isCurrent(target)) {
@@ -324,7 +405,7 @@ class _GpuViewportState extends State<_GpuViewport> {
             child: Texture(
               key: const Key('toolpath-gpu-texture'),
               textureId: _textureId!,
-              filterQuality: FilterQuality.none,
+              filterQuality: FilterQuality.low,
             ),
           ),
         if (_pending && !active)
@@ -343,8 +424,9 @@ class _GpuViewportState extends State<_GpuViewport> {
 
   @override
   void dispose() {
-    widget.transform.removeListener(_request);
-    widget.painter.camera.removeListener(_request);
+    _stopMotion();
+    widget.transform.removeListener(_motion);
+    widget.painter.camera.removeListener(_motion);
     _mesh = null;
     _cachedGeometry = null;
     unawaited(_releaseTexture());
@@ -578,7 +660,7 @@ class _GpuMeshBuilder {
       _travels = Float32List(plan.travelCount * 7),
       _nextExterior = plan.exteriorStarts.first;
 
-  static const _maximumBytes = 128 * 1024 * 1024;
+  static const _maximumBytes = 256 * 1024 * 1024;
   final _GpuMeshPlan _plan;
   final Uint8List? _vertices;
   final Int32List? _indices;

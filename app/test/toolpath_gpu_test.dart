@@ -38,6 +38,7 @@ class _GpuHost {
 
   Object? success(MethodCall call) => switch (call.method) {
     'create' => _nextId++,
+    'meshBudget' => 256 * 1024 * 1024,
     'upload' || 'render' => true,
     'dispose' => null,
     _ => throw StateError('Unexpected GPU method ${call.method}'),
@@ -131,7 +132,11 @@ Future<void> _until(WidgetTester tester, bool Function() condition) async {
 Future<void> _ready(WidgetTester tester) =>
     _until(tester, () => _texture.evaluate().isNotEmpty);
 
-Future<void> _settle(WidgetTester tester) => tester.pumpAndSettle();
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pumpAndSettle();
+  await tester.pump(const Duration(milliseconds: 170));
+  await tester.pumpAndSettle();
+}
 
 int _textureId(WidgetTester tester) =>
     tester.widget<Texture>(_texture).textureId;
@@ -810,7 +815,159 @@ void main() {
   );
 
   testWidgets(
-    'viewport resize retires the old texture and respects the native surface limits',
+    'orbit lowers resolution and restores detail without uploading again',
+    (tester) async {
+      final host = _GpuHost(tester);
+      await _preview(tester);
+      await _ready(tester);
+      final initial = host.arguments('render').single;
+      final gesture = await tester.startGesture(tester.getCenter(_viewer));
+      await gesture.moveBy(const Offset(35, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(90, 40));
+      await tester.pump();
+      await tester.pump();
+      final moving = host.arguments('render').last;
+      expect(moving['width'], (initial['width'] as int) * 3 ~/ 4);
+      expect(moving['height'], (initial['height'] as int) * 3 ~/ 4);
+      expect(moving['transform'], isNot(initial['transform']));
+      expect(
+        moving['travelScale'] as double,
+        closeTo((initial['travelScale'] as double) * .75, .01),
+      );
+      expect(_loading, findsNothing);
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 159));
+      expect(host.arguments('render').last, moving);
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.pump();
+      final idle = host.arguments('render').last;
+      expect(idle['width'], initial['width']);
+      expect(idle['height'], initial['height']);
+      expect(idle['transform'], moving['transform']);
+      expect(idle['id'], initial['id']);
+      expect(host.arguments('upload'), hasLength(1));
+      expect(host.arguments('create'), hasLength(1));
+      expect(host.arguments('dispose'), isEmpty);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets(
+    'zoom restores the latest full frame after a delayed reduced frame',
+    (tester) async {
+      final pending = Completer<Object?>();
+      late final _GpuHost host;
+      host = _GpuHost(
+        tester,
+        respond: (call) {
+          if (call.method == 'render' && host.arguments('render').length == 2) {
+            return pending.future;
+          }
+          return host.success(call);
+        },
+      );
+      await _preview(tester);
+      await _ready(tester);
+      final initial = host.arguments('render').single;
+      final viewer = tester
+          .widget<InteractiveViewer>(_viewer)
+          .transformationController!;
+      viewer.value = Matrix4.diagonal3Values(1.2, 1.2, 1);
+      await tester.pump();
+      final moving = host.arguments('render').last;
+      expect(moving['width'], (initial['width'] as int) * 3 ~/ 4);
+      await tester.pump(const Duration(milliseconds: 190));
+      expect(host.arguments('render'), hasLength(2));
+      pending.complete(true);
+      await _until(tester, () => host.arguments('render').length == 3);
+      expect(host.arguments('render').last['width'], initial['width']);
+      expect(host.arguments('render').last['height'], initial['height']);
+      expect(host.arguments('render').last['transform'], moving['transform']);
+      expect(host.arguments('upload'), hasLength(1));
+      expect(host.arguments('create'), hasLength(1));
+      expect(_textureId(tester), initial['id']);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets(
+    'two consecutive slow renders switch to half size until the next pause',
+    (tester) async {
+      final delays = [Completer<Object?>(), Completer<Object?>()];
+      late final _GpuHost host;
+      host = _GpuHost(
+        tester,
+        respond: (call) {
+          final index = host.arguments('render').length - 2;
+          if (call.method == 'render' && index >= 0 && index < delays.length) {
+            return delays[index].future;
+          }
+          return host.success(call);
+        },
+      );
+      await _preview(tester);
+      await _ready(tester);
+      final initial = host.arguments('render').single;
+      final viewer = tester
+          .widget<InteractiveViewer>(_viewer)
+          .transformationController!;
+      for (var i = 0; i < 4; i++) {
+        final zoom = 1.1 + i * .1;
+        viewer.value = Matrix4.diagonal3Values(zoom, zoom, 1);
+        await tester.pump();
+        final frame = host.arguments('render').last;
+        final quarters = i < 2 ? 3 : 2;
+        expect(frame['width'], (initial['width'] as int) * quarters ~/ 4);
+        expect(frame['height'], (initial['height'] as int) * quarters ~/ 4);
+        if (i < 2) {
+          // The renderer times platform replies with a monotonic clock.
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 25)),
+          );
+          delays[i].complete(true);
+        }
+        await tester.pump();
+      }
+      await tester.pump(const Duration(milliseconds: 170));
+      await tester.pump();
+      expect(host.arguments('render').last['width'], initial['width']);
+      viewer.value = Matrix4.identity();
+      await tester.pump();
+      expect(
+        host.arguments('render').last['width'],
+        (initial['width'] as int) * 3 ~/ 4,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(host.arguments('create'), hasLength(1));
+      expect(host.arguments('upload'), hasLength(1));
+      expect(host.arguments('dispose'), hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+    variant: _mobile,
+  );
+
+  testWidgets('Android skips uploads above the available Java heap budget', (
+    tester,
+  ) async {
+    late final _GpuHost host;
+    host = _GpuHost(
+      tester,
+      respond: (call) => call.method == 'meshBudget' ? 0 : host.success(call),
+    );
+    await _preview(tester);
+    await _until(
+      tester,
+      () => host.arguments('dispose').isNotEmpty && _loading.evaluate().isEmpty,
+    );
+    expect(host.arguments('upload'), isEmpty);
+    expect(_texture, findsNothing);
+    expect(await _cpuHasRoadColor(tester), isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+    'viewport resize reuses the texture and respects native surface limits',
     (tester) async {
       final host = _GpuHost(tester);
       await _preview(tester);
@@ -818,26 +975,23 @@ void main() {
       final first = _textureId(tester);
       tester.view.physicalSize = const Size(9000, 6400);
       tester.view.devicePixelRatio = 10;
-      await _until(
-        tester,
-        () =>
-            host.arguments('create').length == 2 &&
-            _texture.evaluate().isNotEmpty,
-      );
-      final second = _textureId(tester);
-      expect(second, isNot(first));
-      expect(host.arguments('dispose'), [
-        {'id': first},
-      ]);
+      await _until(tester, () => host.arguments('render').length >= 2);
+      expect(_textureId(tester), first);
+      expect(host.arguments('dispose'), isEmpty);
+      expect(host.arguments('create'), hasLength(1));
+      expect(host.arguments('upload'), hasLength(1));
       final viewport = tester.getSize(_viewer);
-      final args = host.arguments('create').last;
+      final args = host.arguments('render').last;
+      expect(args['id'], first);
+      expect(
+        args['width'],
+        greaterThan(host.arguments('create').single['width'] as int),
+      );
       final width = args['width'] as int, height = args['height'] as int;
       expect(width, inInclusiveRange(1, 4096));
       expect(height, inInclusiveRange(1, 4096));
       expect(width * height, lessThanOrEqualTo(8 * 1024 * 1024));
       expect(width / height, closeTo(viewport.width / viewport.height, .002));
-      expect(host.arguments('upload').last['id'], second);
-      expect(host.arguments('render').last['id'], second);
     },
     variant: _mobile,
   );

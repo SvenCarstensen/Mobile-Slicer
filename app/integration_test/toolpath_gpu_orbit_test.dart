@@ -67,6 +67,12 @@ void main() {
     );
     expect(probe.uploads, 1);
     expect(probe.frames.last.travelCount, 0);
+    final full = probe.frames.last.size;
+    expect('${full.$1}x${full.$2}', probe.textureSize);
+    final movingSizes = {
+      (full.$1 * 3 ~/ 4, full.$2 * 3 ~/ 4),
+      (full.$1 ~/ 2, full.$2 ~/ 2),
+    };
     final size = tester.getSize(viewer);
     final origin = tester.getTopLeft(viewer);
     final transform = tester
@@ -230,6 +236,11 @@ void main() {
           isTrue,
           reason: 'Orbit must change the rendered camera projection',
         );
+        expect(
+          renders.any((frame) => movingSizes.contains(frame.size)),
+          isTrue,
+        );
+        expect(probe.frames.last.size, full);
         expect(probe.failedRenders, 0);
         expect(probe.uploads, 1);
         expect(probe.creates, 1);
@@ -314,6 +325,7 @@ void main() {
               : 'debug'} '
           'viewport=${size.width.toStringAsFixed(1)}x${size.height.toStringAsFixed(1)} '
           'dpr=${tester.view.devicePixelRatio} texture=${probe.textureSize} zoom=${zoom.toStringAsFixed(3)} '
+          'motion=${renders.map((f) => f.size).toSet()} '
           'seconds=${seconds.toStringAsFixed(3)} uploads=${probe.uploads} pan_completions=${probe.completed - beforePan} '
           'travel_count=${travel ? travelMoves : 0} '
           'input_ticks=${input.length} input_hz=${(input.length / seconds).toStringAsFixed(1)} '
@@ -386,6 +398,7 @@ typedef _Render = ({
   int finished,
   Float32List projection,
   int travelCount,
+  (int, int) size,
 });
 
 typedef _OrbitSample = ({
@@ -422,9 +435,11 @@ class _GpuProbe {
     final rendering = method == 'render';
     Float32List? matrix;
     int? travelCount;
+    late (int, int) frameSize;
     if (rendering) {
       final args = codec.decodeMethodCall(message).arguments as Map;
       matrix = args['transform'] as Float32List;
+      frameSize = (args['width'] as int, args['height'] as int);
       travelCount = args['travelCount'] as int;
       _pendingRenders++;
       maxPendingRenders = math.max(maxPendingRenders, _pendingRenders);
@@ -451,6 +466,7 @@ class _GpuProbe {
             started: started,
             finished: finished,
             projection: matrix,
+            size: frameSize,
             travelCount: travelCount!,
           ));
         } else {
