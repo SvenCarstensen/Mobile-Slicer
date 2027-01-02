@@ -25,7 +25,7 @@ Both editions slice on the tablet by default. Choose a printer, import a model a
 
 **Use a computer with iPad.** Open [Mobile Slicer Helper](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/desktop-helpers.md) on your Mac, Windows PC or Linux computer. In the iPad’s slicing server settings, tap **Find a computer**, choose its name and compare the two six-digit codes. Approve the matching request on the computer. If discovery is blocked, open **Connect iPad** on the computer and scan its QR code from the app. A [self-hosted Docker service](https://github.com/SvenCarstensen/Mobile-Slicer-Core/blob/main/server/README.md) can also be configured with its address and token. Remote slicing sends the model and print settings to the selected computer. See [privacy](docs/privacy.md).
 
-On iPad, update to **0.4.2 (26)** in TestFlight. See the [TestFlight build history](docs/testflight.md).
+On iPad, update to **0.4.2 (27)** in TestFlight. See the [TestFlight build history](docs/testflight.md).
 
 Both the iPad and Android tablet platform integrations are implemented in this repository. The 0.4.2 interface supports **English, German, French and Spanish**. Documentation is in English.
 

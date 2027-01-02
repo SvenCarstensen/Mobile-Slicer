@@ -2,6 +2,12 @@
 
 This is an independent, unofficial project, not affiliated with or endorsed by OrcaSlicer or Bambu Lab.
 
+## Local-capable iPad build 0.4.2 (27)
+
+On January 2, 2027, App Store Connect showed **Testing** for build 27 in [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH). Automatic tester notifications were enabled.
+
+Build 27 doubles the GPU geometry limit to 256 MiB. The 3D toolpath preview lowers its resolution during rotation and zoom, then returns to full detail when you pause. Try seven, eight and nine copies of 3DBenchy with the same 0.20 mm profile and report when rotation starts to stutter. [Build 27 changes and Benchy testing guide](releases/0.4.2.md#build-27-on-ipad-and-android)
+
 ## Local-capable iPad build 0.4.2 (26)
 
 On December 31, 2026, App Store Connect showed **Testing** for build 26 in [Public beta (outside France)](https://testflight.apple.com/join/wng8ykQH). Automatic tester notifications were enabled.
